@@ -9,6 +9,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { openDb } from './db.ts';
 import { scanRoot } from './scan.ts';
 import {
+  UNDO_BATCHES,
   renderTemplate,
   sanitizeFilename,
   fitPathLength,
@@ -72,6 +73,60 @@ test('预览过期拒绝执行，数据库更新失败则补偿磁盘动作', as
   assert.equal((db.prepare("select count(*) n from rename_log where batch_id='failure'").get() as {n:number}).n,0);
 });
 
+test('只改大小写时，预览、执行和撤销都保留已占用目标里的内容', async (t) => {
+  const from = join(lib, '示例书Case.txt');
+  const to = join(lib, '示例书CASE.txt');
+  writeFileSync(from, '原书');
+  if (existsSync(to)) return t.skip('需要区分大小写的书库目录');
+
+  const book = Number(db.prepare('insert into book(title) values(?)').run('示例书CASE').lastInsertRowid);
+  db.prepare('insert into book_file(book_id,path,size,mtime,is_primary) values(?,?,0,0,1)').run(book, from);
+  const [row] = await previewRename(db, [book], { template: '{title}{ext}' });
+  assert.equal(row.status, 'ok');
+  writeFileSync(to, '另一本书');
+  assert.equal((await previewRename(db, [book], { template: '{title}{ext}' }))[0].status, 'conflict');
+  assert.equal((await applyRename(db, null, [row], 'case-conflict')).ok, 0);
+  assert.equal(readFileSync(from, 'utf8'), '原书');
+  assert.equal(readFileSync(to, 'utf8'), '另一本书');
+  assert.equal(pathOf(book), from);
+
+  rmSync(to);
+  assert.equal((await applyRename(db, null, [row], 'case-undo')).ok, 1);
+  writeFileSync(from, '撤销前出现的书');
+  assert.equal((await undoBatch(db, null, 'case-undo')).ok, 0);
+  assert.equal(readFileSync(from, 'utf8'), '撤销前出现的书');
+  assert.equal(readFileSync(to, 'utf8'), '原书');
+  assert.equal(pathOf(book), to);
+});
+
+test('只改大小写时，中转后出现的目标不被覆盖，原书可从日志恢复', async () => {
+  const from = join(lib, '示例书Case.txt');
+  const to = join(lib, '示例书CASE.txt');
+  writeFileSync(from, '原书');
+  const book = Number(db.prepare('insert into book(title) values(?)').run('示例书CASE').lastInsertRowid);
+  db.prepare('insert into book_file(book_id,path,size,mtime,is_primary) values(?,?,0,0,1)').run(book, from);
+  const [row] = await previewRename(db, [book], { template: '{title}{ext}' });
+  const unlink = fs.promises.unlink;
+  fs.promises.unlink = async (source) => {
+    await unlink(source);
+    if (source === from) writeFileSync(to, '中转后出现的书');
+  };
+  syncBuiltinESMExports();
+  try {
+    assert.equal((await applyRename(db, null, [row], 'case-staged')).ok, 0);
+  } finally {
+    fs.promises.unlink = unlink;
+    syncBuiltinESMExports();
+  }
+  assert.equal(readFileSync(to, 'utf8'), '中转后出现的书');
+  assert.equal(pathOf(book), from);
+  rmSync(to);
+  if (!existsSync(from)) {
+    assert.equal((await undoBatch(db, null, 'case-staged')).ok, 1);
+  }
+  assert.equal(readFileSync(from, 'utf8'), '原书');
+});
+
 test('大小写改名及补偿均失败时保留日志和中转文件，故障解除后仍可撤销', async () => {
   const from = join(lib,'source.txt');
   writeFileSync(from,'case bytes');
@@ -79,15 +134,15 @@ test('大小写改名及补偿均失败时保留日志和中转文件，故障�
   db.prepare("insert into reading_state(book_id,status) values(?,'none')").run(book);
   db.prepare('insert into book_file(book_id,path,size,mtime,is_primary) values(?,?,10,0,1)').run(book,from);
   const rows = await previewRename(db,[book],{template:'{title}{ext}'});
-  const rename = fs.promises.rename;
+  const link = fs.promises.link;
   let calls=0;
-  fs.promises.rename = async (...args) => {
+  fs.promises.link = async (...args) => {
     if (++calls > 1) throw new Error('故障注入：目标与补偿均失败');
-    await rename(...args);
+    await link(...args);
   };
   syncBuiltinESMExports();
   try { assert.equal((await applyRename(db,null,rows,'pending')).ok,0); }
-  finally { fs.promises.rename=rename; syncBuiltinESMExports(); }
+  finally { fs.promises.link=link; syncBuiltinESMExports(); }
   assert.equal((db.prepare("select count(*) n from rename_log where batch_id='pending'").get() as {n:number}).n,1);
   for (let i=0;i<21;i++) db.prepare('insert into rename_log(batch_id,file_id,old_path,new_path) values(?,?,?,?)')
     .run(`later-${i}`,rows[0].fileId,'unused-old','unused-new');
@@ -96,6 +151,61 @@ test('大小写改名及补偿均失败时保留日志和中转文件，故障�
   assert.equal(recovered.failed.length,0,JSON.stringify(recovered));
   assert.equal(recovered.ok,1);
   assert.equal(readFileSync(from,'utf8'),'case bytes');
+});
+
+test('目标在文件系统操作前一刻被占用时，改名和撤销都保全两份内容', async () => {
+  const [row] = await previewRename(db, ids(), { template: '新文件名-{index}{ext}' });
+  const from = join(row.dir, row.oldName);
+  const to = join(row.dir, row.newName);
+  const original = readFileSync(from);
+  const link = fs.promises.link;
+  let occupiedPath = to;
+  fs.promises.link = async (source, destination) => {
+    if (destination === occupiedPath) writeFileSync(occupiedPath, '同时写入的另一本书', { flag: 'wx' });
+    await link(source, destination);
+  };
+  syncBuiltinESMExports();
+  try {
+    assert.equal((await applyRename(db, null, [row], 'race')).ok, 0);
+    assert.deepEqual(readFileSync(from), original);
+    assert.equal(readFileSync(to, 'utf8'), '同时写入的另一本书');
+    rmSync(to);
+
+    occupiedPath = from;
+    assert.equal((await applyRename(db, null, [row], 'race')).ok, 1);
+    assert.equal((await undoBatch(db, null, 'race')).ok, 0);
+    assert.deepEqual(readFileSync(to), original);
+    assert.equal(readFileSync(from, 'utf8'), '同时写入的另一本书');
+  } finally {
+    fs.promises.link = link;
+    syncBuiltinESMExports();
+  }
+});
+
+test('目标已创建但移除原名失败时保留内容和撤销记录', async () => {
+  const [row] = await previewRename(db, ids(), { template: '中断-{index}{ext}' });
+  const from = join(row.dir, row.oldName);
+  const to = join(row.dir, row.newName);
+  const original = readFileSync(from);
+  const unlink = fs.promises.unlink;
+  fs.promises.unlink = async (path) => {
+    if (path === from) throw new Error('故障注入：原名未移除');
+    await unlink(path);
+  };
+  syncBuiltinESMExports();
+  try {
+    assert.equal((await applyRename(db, null, [row], 'unlink-failed')).ok, 0);
+  } finally {
+    fs.promises.unlink = unlink;
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(readFileSync(from), original);
+  assert.deepEqual(readFileSync(to), original);
+  assert.equal(undoableBatches(db)[0]?.batchId, 'unlink-failed');
+  const appendLog = db.prepare('insert into rename_log(batch_id, file_id, old_path, new_path) values(?, ?, ?, ?)');
+  for (let i = 0; i <= UNDO_BATCHES; i++) appendLog.run(`later-${i}`, row.fileId, join(lib, 'missing-old'), join(lib, 'missing-new'));
+  await applyRename(db, null, [], 'prune');
+  assert.ok(db.prepare("select id from rename_log where batch_id = 'unlink-failed'").get());
 });
 
 test('磁盘已改名而数据库未更新的中断状态可以从日志撤回', async () => {

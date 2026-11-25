@@ -6,7 +6,7 @@
 //
 // Windows 的坑在这个功能上格外密，逐条都在下面的常量和注释里写明了出处。
 
-import { rename, stat } from 'node:fs/promises';
+import { link, lstat, readdir, stat, unlink } from 'node:fs/promises';
 import { UNDO_BATCHES, CONFIRM_THRESHOLD } from './rename-options.ts';
 export { UNDO_BATCHES, CONFIRM_THRESHOLD, PRESETS } from './rename-options.ts';
 import { basename, dirname, extname, join } from 'node:path';
@@ -230,15 +230,13 @@ export async function previewRename(
         ? `扩展名不能改（原来 ${ext}）——书斋按扩展名认格式，改了它就认不出这本书了`
         : '改名后不能把扩展名去掉——书斋按扩展名认格式，去掉它就再也扫不回来了';
     } else {
-      const key = join(dir, newName).toLowerCase(); // Windows 大小写不敏感
-      const selfKey = join(dir, oldName).toLowerCase();
+      const from = join(dir, oldName);
+      const to = join(dir, newName);
+      const key = to.toLowerCase(); // 同批次保守地拦截大小写冲突
       let taken = claimed.has(key);
 
-      if (!taken && key !== selfKey) {
-        taken = await stat(join(dir, newName)).then(
-          () => true,
-          () => false,
-        );
+      if (!taken) {
+        taken = await destinationOccupied(from, to);
       }
 
       if (taken) {
@@ -292,11 +290,54 @@ export interface RenameReport {
  * 每成功一个立刻做两件事：更新 `book_file.path`、写一条 `rename_log`。
  * 不等整批结束——中途崩了的话，已改的那些必须在库里对得上。
  */
-/** 只改大小写：Windows 认为源和目标是同一个文件 */
 const caseOnly = (from: string, to: string): boolean => from.toLowerCase() === to.toLowerCase();
 
-/** 中转已成功，补偿失败；必须保留对应日志供下次撤销。 */
+async function entryAt(path: string) {
+  try {
+    return await lstat(path, { bigint: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+function sameFile(first: Awaited<ReturnType<typeof entryAt>>, second: Awaited<ReturnType<typeof entryAt>>): boolean {
+  return Boolean(first && second && first.dev === second.dev && first.ino === second.ino);
+}
+
+async function destinationOccupied(from: string, to: string): Promise<boolean> {
+  const destination = await entryAt(to);
+  if (!destination) return false;
+  if (!caseOnly(from, to)) return true;
+  const source = await entryAt(from);
+  if (!sameFile(source, destination)) return true;
+  // 不区分大小写的卷会用两个拼法解析出同一目录项。两个硬链接也有相同 inode，
+  // 所以还要确认目录没有单独存着目标名字。
+  return (await readdir(dirname(to))).includes(basename(to));
+}
+
+/** 文件移动只完成了一部分，需要保留对应日志供恢复。 */
 class PendingFileMove extends Error {}
+
+/** 同目录硬链接在创建名字时排斥已有目录项，并保留文件内容与元数据。 */
+async function moveToVacantName(from: string, to: string): Promise<void> {
+  try {
+    await link(from, to);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'EEXIST') throw new Error(`目标已经有一个 ${basename(to)} 了——不覆盖，这一个跳过了`);
+    if (code === 'ENOTSUP' || code === 'EOPNOTSUPP' || code === 'ENOSYS' || code === 'EXDEV') {
+      throw new Error('这个书库的文件系统不支持安全改名，原文件保留');
+    }
+    throw error;
+  }
+  try {
+    await unlink(from);
+  } catch (error) {
+    // 两个名字可能仍指向同一本书。保留记录和两边的内容，由用户检查后重试撤销。
+    throw new PendingFileMove(`改名未完成，请检查 ${from} 和 ${to}：${String(error)}`);
+  }
+}
 
 /**
  * 把文件挪到新名字上。**改名和撤销都从这儿走**——两边要的是同一件事，
@@ -314,31 +355,29 @@ class PendingFileMove extends Error {}
  * 而且预览和执行之间隔着一次用户点击，那期间目标位置可能刚被占上
  * （扫描、别的程序、上一批改名）。**撤销那头更要查**：把文件放回原路径时，
  * 原路径已经被重新占用是很平常的事。
- *
- * ponytail: 「同一个文件」用小写比较（Windows 语义）。大小写敏感的文件系统上
- * 要改成比 ino/dev，而这个应用只发 Windows。
  */
 async function moveFile(from: string, to: string, operationId?: string): Promise<void> {
-  const same = caseOnly(from, to);
-  if (!same && (await stat(to).then(() => true, () => false))) {
-    throw new Error(`目标已经有一个 ${basename(to)} 了——不覆盖，这一个跳过了`);
-  }
-  // 只改大小写时 Windows 会认为源和目标是同一个文件，必须借道临时名
-  if (same) {
+  // 只改大小写时通过临时名绕过不区分大小写的文件系统的同名判断。
+  if (caseOnly(from, to)) {
+    if (await destinationOccupied(from, to)) {
+      throw new Error(`目标已经有一个 ${basename(to)} 了——不覆盖，这一个跳过了`);
+    }
     const tmp = `${to}.renaming-${operationId ?? Date.now()}`;
-    if (await stat(tmp).then(() => true, () => false)) throw new Error('改名的暂存文件已存在，请先核对上次操作');
-    await rename(from, tmp);
+    await moveToVacantName(from, tmp);
     try {
-      await rename(tmp, to);
+      await moveToVacantName(tmp, to);
     } catch (error) {
-      try { await rename(tmp, from); }
+      if (error instanceof PendingFileMove) throw error;
+      try {
+        await moveToVacantName(tmp, from);
+      }
       catch (recoveryError) {
         throw new PendingFileMove(`改名未完成，原文件保留在 ${tmp}；恢复到 ${from} 失败：${String(recoveryError)}`);
       }
       throw error;
     }
   } else {
-    await rename(from, to);
+    await moveToVacantName(from, to);
   }
 }
 
@@ -409,7 +448,7 @@ async function applyRenameRows(db: DatabaseSync, cache: FileCache | null, rows: 
   return report;
 }
 
-/** 普通撤销只留最近 UNDO_BATCHES 批；尚有中转文件的故障记录不能轮换掉。 */
+/** 普通撤销只留最近 UNDO_BATCHES 批；尚有中转文件或两条硬链接的记录保留。 */
 async function pruneLog(db: DatabaseSync): Promise<void> {
   const old = db.prepare(
     `select id,old_path,new_path from rename_log where batch_id not in (
@@ -420,6 +459,15 @@ async function pruneLog(db: DatabaseSync): Promise<void> {
   for (const entry of old) {
     const pending = [`${entry.new_path}.renaming-${entry.id}`, `${entry.old_path}.renaming-undo-${entry.id}`];
     if ((await Promise.all(pending.map(path=>stat(path).then(()=>true,()=>false)))).some(Boolean)) continue;
+    const [source, destination] = await Promise.all([
+      entryAt(entry.old_path).catch(() => undefined),
+      entryAt(entry.new_path).catch(() => undefined),
+    ]);
+    if (sameFile(source, destination)) {
+      if (!caseOnly(entry.old_path, entry.new_path)) continue;
+      const names = await readdir(dirname(entry.old_path)).catch(() => undefined);
+      if (!names || (names.includes(basename(entry.old_path)) && names.includes(basename(entry.new_path)))) continue;
+    }
     db.prepare('delete from rename_log where id=?').run(entry.id);
   }
 }
@@ -468,8 +516,10 @@ async function undoBatchRows(db: DatabaseSync, cache: FileCache | null, batchId:
           await moveFile(path, e.old_path);
         }
       }
-      const oldExists = await stat(e.old_path).then(() => true, () => false);
-      const newExists = await stat(e.new_path).then(() => true, () => false);
+      // 在不区分大小写的卷上，查两个拼法都会命中。恢复时按实际目录项判断改名到了哪一步。
+      const names = caseOnly(e.old_path, e.new_path) ? await readdir(dirname(e.old_path)) : null;
+      const oldExists = names ? names.includes(basename(e.old_path)) : Boolean(await entryAt(e.old_path));
+      const newExists = names ? names.includes(basename(e.new_path)) : Boolean(await entryAt(e.new_path));
       if (oldExists && !newExists) {
         db.prepare('update book_file set path = ? where id = ?').run(e.old_path, e.file_id);
         db.prepare('update rename_log set undone = 1 where id = ?').run(e.id);

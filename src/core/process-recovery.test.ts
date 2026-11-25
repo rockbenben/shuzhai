@@ -34,13 +34,20 @@ if (childConfig) {
     }) as typeof statement.run;
     return statement;
   };
-  const originalRename = fs.promises.rename;
-  let renamed = 0;
-  fs.promises.rename = async (...args) => {
-    await originalRename(...args);
-    renamed++;
-    if ((point === 'first-move' && renamed === 1) || (point === 'second-move' && renamed === 2)) stop();
-  };
+  if (action === 'rename' || action === 'undo') {
+    const originalLink = fs.promises.link;
+    fs.promises.link = async (...args) => {
+      await originalLink(...args);
+      if (point === 'after-link') stop();
+    };
+    const originalUnlink = fs.promises.unlink;
+    let moved = 0;
+    fs.promises.unlink = async (...args) => {
+      await originalUnlink(...args);
+      moved++;
+      if ((point === 'first-move' && moved === 1) || (point === 'second-move' && moved === 2)) stop();
+    };
+  }
   const originalSyncRename = fs.renameSync;
   fs.renameSync = (...args) => {
     originalSyncRename(...args);
@@ -147,6 +154,26 @@ if (childConfig) {
       });
     }
   }
+
+  test('新名字已创建且原名未移除时强制终止，重开保留文件和恢复记录', async () => {
+    const root = fixture('normal-link');
+    try {
+      await killAt(root, 'rename', 'after-link');
+      const db = openDb(join(root, 'library.db'));
+      try {
+        const { undoBatch, undoableBatches } = await import('./rename.ts');
+        const source = join(root, 'source.txt');
+        const target = join(root, 'target.txt');
+        assert.equal(fs.readFileSync(source, 'utf8'), 'original bytes');
+        assert.equal(fs.readFileSync(target, 'utf8'), 'original bytes');
+        assert.equal(undoableBatches(db)[0]?.batchId, 'crash');
+        assert.equal((await undoBatch(db, null, 'crash')).failed.length, 1);
+        fs.unlinkSync(target);
+        assert.equal((await undoBatch(db, null, 'crash')).ok, 1);
+        assert.equal(fs.readFileSync(source, 'utf8'), 'original bytes');
+      } finally { db.close(); }
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
 
   for (const mode of ['normal', 'case']) {
     test(`撤销 ${mode} 时强制终止后可再次撤销`, async () => {
