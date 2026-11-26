@@ -821,6 +821,7 @@ button.toc-more:hover {
   --line: var(--read-edge);
   --muted: var(--read-muted);
   --accent: var(--read-accent);
+  --read-scroll-thumb: color-mix(in srgb, var(--read-ink) 65%, transparent);
   background: var(--bg);
   color: var(--fg);
 }
@@ -828,14 +829,26 @@ button.toc-more:hover {
 /*
  * 滚动条也跟着纸色走。**默认那条是浏览器画的、永远是浅灰**——夜间纸上一条
  * 亮灰色的滚动条格外扎眼，而它恰恰紧挨着正文。
- * `scrollbar-color` 是标准属性，Chromium 认；写在 `.reader` 上，
- * 目录、正文两个滚动区一起吃到。
+ * 轨道透明，滑块与滚动区底色合成后，内置浅色和深色主题的对比度均保持在 3:1 以上。
  */
 .reader,
 .reader .toc-list,
 .reader .reader-body {
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--fg) 28%, transparent) transparent;
+  scrollbar-color: var(--read-scroll-thumb) transparent;
+}
+
+@media (prefers-contrast: more) {
+  .reader { --read-scroll-thumb: var(--read-ink); }
+}
+
+@media (forced-colors: active) {
+  .reader,
+  .reader .toc-list,
+  .reader .reader-body {
+    scrollbar-color: auto;
+    scrollbar-width: auto;
+  }
 }
 
 .reader-main {
