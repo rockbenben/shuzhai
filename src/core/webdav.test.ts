@@ -49,8 +49,34 @@ async function fixture(
       res.writeHead(201).end();
     } else res.writeHead(405).end();
   });
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  const cfg: DavConfig = { url: `http://127.0.0.1:${(server.address() as {port:number}).port}/`, username:'', password:'' };
+  let url = '';
+  for (let attempt = 0; attempt < 8; attempt++) {
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => {
+        server.off('error', reject);
+        resolve();
+      });
+    });
+    const candidate = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
+    try {
+      // Windows 的动态端口范围可能包含 Fetch 禁止访问的端口。
+      await fetch(candidate, { method: 'OPTIONS' });
+      url = candidate;
+      break;
+    } catch (error) {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      if (!(error instanceof TypeError && error.cause instanceof Error && error.cause.message === 'bad port')) {
+        rmSync(dir, { recursive: true, force: true });
+        throw error;
+      }
+    }
+  }
+  if (!url) {
+    rmSync(dir, { recursive: true, force: true });
+    throw new Error('测试 WebDAV 无法分配 Fetch 可访问的端口');
+  }
+  const cfg: DavConfig = { url, username:'', password:'' };
   return { cfg, dir, main, original, puts: () => puts, async close() {
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
