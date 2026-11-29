@@ -12,10 +12,15 @@
       "revisitWhen": "有用户要 macOS/Linux，或 ci.yml 在 ubuntu 上第一次跑绿；那时补对应构建矩阵，并按发布流程从已安装的 N 实测更新到 N+1。"
     },
     {
-      "rule": "nsis-installer-language",
+      "rule": "installer-ui-language",
       "value": "zh_CN",
       "reason": "应用界面只有中文，安装/卸载向导跟着中文走（installerLanguages: [zh_CN]，displayLanguageSelector: false 避免随系统语言切换）。house style 默认的英文向导对这个用户群是一句外语。scripts/verify-release.mjs 用断言钉着这条配置，改它要连那条断言一起改。",
       "revisitWhen": "界面开始提供英文（i18n-landing）时，或 electron-builder 的 zh_CN 向导文案开始出现缺翻译、中英混排时。"
+    },
+    {
+      "rule": "windows-unsigned",
+      "reason": "安装包没有代码签名：每次打包 electron-builder 都打印「no code signing certificate configured, signing is skipped」，而 release 正文里已经写明首次运行会被 SmartScreen 拦一下（「未知发布者」→ 更多信息 → 仍要运行），并给了 SHA256SUMS.txt 和 gh attestation 两条自证路径。个人项目暂不买证书（一年几百块）、Azure Artifact Signing 这条签发链也没接，是现阶段的取舍。scripts/verify-release.mjs 核对的是更新清单、载体和中文向导，不核对签名。",
+      "revisitWhen": "有用户因为 SmartScreen 被挡下来而放弃安装、项目有了证书预算、或准备以 winget 为主渠道（winget 不消除这个告警）时；那时接 Azure Artifact Signing，并从已安装的 N 实测更新到 N+1。"
     }
   ]
 }

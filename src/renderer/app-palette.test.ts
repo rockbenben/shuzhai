@@ -69,6 +69,8 @@ test('这几条不是摆设：改之前的值确实过不了', () => {
   assert.ok(ratio(night.danger, night.panel) < 4.5, '夜间的填充红当文字本来就读不清');
   // 印泥两边不同值的**唯一**理由：日间那枚印压在夜间的深纸上就是个红点
   assert.ok(ratio('#a8332a', night.bg) < 3, '日间那枚印在夜间的纸上本来就看不见');
+  // 次要文字原来那档：压在 panel 上 4.56（刚好过），一掺进 accent 的淡底就掉到 4.07
+  assert.ok(ratio('#8d857a', tint(night.accent, night.panel, 0.07)) < 4.5, '旧的次要文字压在淡底上本来就不够');
 });
 
 for (const [name, v] of [['日间', day], ['夜间', night]] as const) {
@@ -122,5 +124,19 @@ for (const [name, v] of [['日间', day], ['夜间', night]] as const) {
     assert.ok(ratio(v.fg, v.bg) >= 7, `fg/bg = ${ratio(v.fg, v.bg).toFixed(2)}`);
     assert.ok(ratio(v.muted, v.bg) >= 4.5, `muted/bg = ${ratio(v.muted, v.bg).toFixed(2)}`);
     assert.ok(ratio(v.muted, v.panel) >= 4.5, `muted/panel = ${ratio(v.muted, v.panel).toFixed(2)}`);
+  });
+
+  /**
+   * **次要文字压在 accent 的淡底上**（`.backup-nudge` 那条备份说明横幅）。
+   *
+   * 它的底是 `color-mix(in srgb, var(--accent) 7%, var(--panel))`——夜间的 accent 是
+   * 浅金色，比 panel 亮，掺进去等于把底往字那头提。原来那档次要文字在 panel 上是
+   * 4.56、在这层淡底上只剩 **4.07**，而这条横幅在书架 / 书评 / 表格 / 筛选 / 编辑
+   * 六个界面上都挂着——`audit.mjs` 的暗色一档一口气报 6 条，亮色一档一条都不报。
+   * 只测 panel 和 bg 会放过它，和这个文件开头那条「两个都要测」是同一个病。
+   */
+  test(`${name}：次要文字压在 accent 的淡底上`, () => {
+    const wash = tint(v.accent, v.panel, 0.07);
+    assert.ok(ratio(v.muted, wash) >= 4.5, `muted/淡底 = ${ratio(v.muted, wash).toFixed(2)}`);
   });
 }

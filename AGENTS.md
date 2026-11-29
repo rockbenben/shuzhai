@@ -780,7 +780,7 @@ node scripts/ui-check/resume.mjs     # 端到端：继续阅读浮钮（悬停�
 - **打 tag 前先试包**。在 Actions 的 Release 流程选待发布的分支，填入将要发布的版本（如 `1.3.2`）。从该次运行的 Artifacts 下载 exe 和 zip，在本地运行确认。手动运行只出试包，版本留空时用 `package.json` 的版本。
 - **首次发布的正文由固定下载说明和 GitHub 自动生成的更新说明组成**。重跑同一 tag 时沿用现有正文，包括发布后手动编辑的内容。
 - **正式发版版本只由推送的 `v主版本.次版本.补丁` tag 决定**。`release.yml` 在 runner 的检出目录同步 `package.json` 和 `package-lock.json`。提交前无需手动升版本。
-- **有意为之的偏离写进 `.desktop-policy.json`**，不在注释里说了算：只发 windows-x64、安装包不签名、不装 Dependabot 这三条都写在那儿，**每条带 `reason` + `revisitWhen`**（缺一个就被巡检重新报成漂移）。**改了取舍就改那个文件**——注释是给人看的，那个文件是工具读的那份，两边说不一样时以文件为准。
+- **有意为之的偏离写进 `.desktop-policy.json`**，不在注释里说了算：只发 windows-x64、安装包不签名、安装向导固定中文这三条都写在那儿，**每条带 `reason` + `revisitWhen`**（缺一个就被巡检重新报成漂移）。**`rule` 填的是巡检那条发现的 id**（`platforms` / `windows-unsigned` / `installer-ui-language`），填一句自己发明的描述等于什么都没接受——原来那条中文向导就填成了 `nsis-installer-language`，巡检认的是 `installer-ui-language`。**不装 Dependabot 没有对应的发现 id**，那是仓库设置里的决定，只写在这里，不进那个文件。**改了取舍就改那个文件**——注释是给人看的，那个文件是工具读的那份，两边说不一样时以文件为准。
 - **发版资产里的文本文件一律 LF。** 用 PowerShell 的 `Set-Content` 写出来的是 CRLF，而 `sha256sum -c` 会把那个 `\r` 算进文件名 → 非 Windows 的用户按正文照做，第一条验证命令就报 FAILED，**摘要明明是对的**。`SHA256SUMS.txt` 撞过一次（判据在 `release.yml` 的「校验和」那一步，正本只在那儿）。
 - **YAML 块标量里不能放注释行。** `files: |` 里的 `#` 行是**内容**：action-gh-release 拿每一行当 glob 模式去匹配，匹配不到就按 `fail_on_unmatched_files` 把这一步打挂，release 根本建不出来。（2026-10-20 那次把 `latest.yml` 与 blockmap 加进上传清单时，注释就写进了块标量里——下一次发版会当场炸。）
 - 改过这个 workflow 或打包链之后，先用 `workflow_dispatch` 跑一次试包。来源证明和 GitHub Release 只由 tag push 触发。
