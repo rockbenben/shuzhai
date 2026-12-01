@@ -10,6 +10,7 @@
 // 需要 electron 能力的方法（选目录之类）由 main.ts 拼在这张表上。
 
 import { stat, readFile } from 'node:fs/promises';
+import { findReadingStatsBooks, readingStats, validReadingDay } from '../core/reading-statistics.ts';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { collectStats } from '../server/api.ts';
@@ -463,6 +464,19 @@ export function createRpc(
     'chapter.read': (params) => {
       return readChapter(db, cache, num(params, 'bookId'), num(params, 'idx'));
     },
+
+    'reading.stats': (params) => {
+      const { start, end, bookId, monthly } = asRecord(params);
+      if ((start !== undefined && !validReadingDay(start)) || (end !== undefined && !validReadingDay(end)) ||
+          (typeof start === 'string' && typeof end === 'string' && start >= end)) throw new Error('无效的统计日期范围');
+      return readingStats(db, {
+        start: typeof start === 'string' ? start : undefined,
+        end: typeof end === 'string' ? end : undefined,
+        bookId: bookId === undefined ? undefined : num(params, 'bookId'),
+        monthly: monthly === true,
+      });
+    },
+    'reading.statsBooks': (params) => findReadingStatsBooks(db, str(params, 'search').trim().slice(0, 120)),
 
     /** **写库**：记录阅读进度。百分比由服务端算，调用方不传 */
     'reading.save': (params) => {

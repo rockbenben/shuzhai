@@ -4,6 +4,7 @@
 // `node:sqlite` 也在（都实测过，见 AGENTS.md）。渲染进程那半才需要 Vite。
 
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, protocol, shell } from 'electron';
+import { watchReadingActivity } from './reading-activity.ts';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 import { createReadStream, existsSync, statSync } from 'node:fs';
@@ -518,6 +519,11 @@ app.whenReady().then(async () => {
 
   // 渲染进程入口。和 /api/rpc 共用 callRpc 那一处判据，不另写守卫
   const rendererEntry = process.env.VITE_DEV_SERVER_URL || pathToFileURL(join(here, '../../dist/index.html')).href;
+  const readingActivity = watchReadingActivity(db, win);
+  ipcMain.handle('readingActivity', (event, message: unknown) => {
+    assertRenderer(event, win.webContents, rendererEntry);
+    readingActivity.receive(message);
+  });
   ipcMain.handle('rpc', (event, method: string, params: unknown) => {
     assertRenderer(event, win.webContents, rendererEntry);
     return callRpc(rpc, method, params);
@@ -736,6 +742,7 @@ app.whenReady().then(async () => {
      * 所以进度取这本书当前的 `percent`（`saveProgress` 一路写着的那个）。
      * 判据和开机那次不一样，理由写在 `core/status.ts` 的 `closeOpenSessions` 上。
      */
+    readingActivity.close();
     closeOpenSessions(db, 'quit');
     globalShortcut.unregisterAll();
     if (timer) clearTimeout(timer);

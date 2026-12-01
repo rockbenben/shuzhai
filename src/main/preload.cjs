@@ -9,6 +9,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('novel', {
   rpc: (method, params) => ipcRenderer.invoke('rpc', method, params),
+  readingActivity: (message) => ipcRenderer.invoke('readingActivity', message),
 
   /**
    * 拖进来的文件在磁盘上的路径。

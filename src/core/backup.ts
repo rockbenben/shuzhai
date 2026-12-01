@@ -36,6 +36,9 @@ import { readOutline, writeOutline } from './outline.ts';
 import { saveBookRule } from './book-rule.ts';
 import { bookConvertMode, setBookConvertMode, type ConvertMode } from './convert.ts';
 import { addLink } from './links.ts';
+import {
+  readingDaysForBook, readingStatsStart, rememberReadingStatsStart, saveReadingDays, type ReadingDay,
+} from './reading-statistics.ts';
 
 /**
  * 备份格式版本。
@@ -61,6 +64,7 @@ export interface BackupFile {
   shelves: unknown[];
   settings: Record<string, string>;
   tagNamesById?: Record<string, string>;
+  readingStatsSince?: string;
 }
 
 /** 备份里那一份阅读状态。抽成具名类型，`sanitizeReading` 要用 */
@@ -112,6 +116,7 @@ export interface BackupBook {
   /** 认回本地文件靠这两样：hash 优先，路径次之 */
   files: Array<{ path: string; contentHash: string | null; isPrimary: boolean; encoding: string | null }>;
   reading: BackupReading | null;
+  readingDays?: ReadingDay[];
   /**
    * 划线和上面的笔记。**位置存「章号 + 章内偏移 + 长度」**，和 `highlight` 表一致。
    *
@@ -323,6 +328,8 @@ export function exportBackup(db: DatabaseSync): BackupFile {
       cleanRules: db.prepare("select name,pattern,replacement,enabled,flags,whole,sort_order from clean_rule where scope='book' and book_id=? order by sort_order,id").all(id) as unknown as BackupBook['cleanRules'],
       files: files.map((f) => ({ ...f, isPrimary: f.isPrimary === 1 })),
       reading: r ?? null,
+      // reading_stats_day 以可移植的会话标识和日期恢复，库内的 book_id 走本书现成的匹配。
+      readingDays: readingDaysForBook(db, id),
       bookmarks: db
         .prepare(
           'select chapter_idx as chapterIdx, char_offset as charOffset, excerpt, note, created_at as createdAt from bookmark where book_id = ? order by id',
@@ -377,6 +384,7 @@ export function exportBackup(db: DatabaseSync): BackupFile {
   return {
     version: BACKUP_VERSION,
     createdAt: new Date().toISOString(),
+    readingStatsSince: readingStatsStart(db) ?? undefined,
     books: out,
     cleanRules: db.prepare("select name, pattern, replacement, enabled, scope, flags,whole,sort_order from clean_rule where scope='global'").all(),
     tagNamesById: Object.fromEntries((db.prepare('select id,name from tag').all() as Array<{id:number;name:string}>).map(t => [String(t.id),t.name])),
@@ -722,6 +730,7 @@ function restoreUserData(
     }
   }
 
+  report.fixed += saveReadingDays(db, bookId, bb.readingDays);
   // 会话按「开始时间」去重：同一本书同一秒开两次会话不可能
   for (const ss of bb.sessions ?? []) {
     const dup = db
@@ -1046,6 +1055,7 @@ export function importBackup(db: DatabaseSync, backup: BackupFile): RestoreRepor
     }
 
     report.createdCategories = (db.prepare('select count(*) n from category').get() as {n:number}).n - categoriesBefore;
+    rememberReadingStatsStart(db, backup.readingStatsSince);
     db.exec('commit');
   } catch (e) {
     db.exec('rollback');

@@ -1585,7 +1585,8 @@ export function bookHasUserData(db: DatabaseSync, bookId: number, ignoreWant = f
                 or chapter_idx > 0 or char_offset > 0 or global_offset > 0 or percent > 0
                 or reread_count > 0 or finished_at is not null or rated_at is not null or last_read_at is not null
                 or rating is not null or comment is not null or drop_reason is not null)) as reading,
-         exists(select 1 from reading_session where book_id = ?) as sessions,
+         (exists(select 1 from reading_session where book_id = ?)
+          or exists(select 1 from reading_stats_day where book_id = ?)) as sessions,
          exists(select 1 from app_setting where key = ?) as viewerPos,
          exists(select 1 from app_setting where key = ?) as outline,
          exists(select 1 from shelf_member where book_id = ?) as shelves,
@@ -1595,7 +1596,7 @@ export function bookHasUserData(db: DatabaseSync, bookId: number, ignoreWant = f
          exists(select 1 from parse_rule where book_id = ?) as parseRules`,
     )
     .get(
-      bookId, bookId, bookId, bookId, ignoreWant ? 1 : 0, bookId,
+      bookId, bookId, bookId, bookId, ignoreWant ? 1 : 0, bookId, bookId,
       `viewer.${bookId}`, `outline.${bookId}`,
       bookId, bookId, bookId, bookId, bookId,
     ) as Record<string, number>;

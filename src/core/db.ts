@@ -667,6 +667,17 @@ const MIGRATIONS: Array<(db: DatabaseSync) => void> = [
       db.exec('alter table parse_rule add column keep_short_chapters integer not null default 0');
     }
   },
+  (db) => db.exec(`
+    create table if not exists reading_stats_day(
+      session_id text not null,
+      day text not null,
+      book_id integer not null references book(id) on delete cascade,
+      duration_ms integer not null check(duration_ms > 0),
+      primary key(session_id, day)
+    );
+    create index if not exists idx_reading_stats_day on reading_stats_day(day, book_id);
+    create index if not exists idx_reading_stats_book on reading_stats_day(book_id, day);
+  `),
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

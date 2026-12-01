@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useReadingActivity } from './useReadingActivity.ts';
 import { ICO } from './icons.tsx';
 import { rpc } from './rpc.ts';
 import {
@@ -151,6 +152,10 @@ function 找滚的(stage: HTMLElement | null): HTMLElement | null {
 
 export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBook, onEdit, modalOpen = false, onExit }: Props) {
   const box = useRef<HTMLDivElement>(null);
+  const readingBody = useRef<HTMLDivElement>(null);
+  const [readyBook, setReadyBook] = useState<number>();
+  const { activity: readingActivity, watchScroll } = useReadingActivity(bookId, readyBook === bookId, readingBody);
+  const epubHandTurn = useRef(0);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
   /** busy 拖过 6 秒——只用来把「用系统程序打开」提前摆出来，不影响打开流程 */
@@ -164,6 +169,16 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
   const [滚着, set滚着] = useState(false);
   /** 翻页要用到的东西，存在 ref 里——它们不参与渲染 */
   const api = useRef<{ goto?: (n: number) => void; prev?: () => void; next?: () => void }>({});
+  const 手动定位 = (action: 'prev' | 'next' | 'goto', index?: number) => {
+    if (api.current[action] && readyBook === bookId && viewer === 'pdf') {
+      const next = index ?? page + (action === 'prev' ? -1 : 1);
+      if (next >= 1 && next <= pages && next !== page) readingActivity();
+    } else if (api.current[action] && readyBook === bookId) {
+      epubHandTurn.current = performance.now() + 2000;
+    }
+    if (action === 'goto' && index !== undefined) api.current.goto?.(index);
+    else if (action !== 'goto') api.current[action]?.();
+  };
   const { reviewing, setReviewing, askReview, openReview, closeReview } = useReview(bookId);
   /**
    * **EPUB 的目录。** PDF 没有，永远是空数组——右轨那个键也就不出现。
@@ -457,6 +472,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
   useEffect(() => {
     let 死了 = false;
     let 收尾: (() => void) | undefined;
+    epubHandTurn.current = 0;
     /*
      * **这一趟按哪种阅读方式画。** 取一次存进局部量，底下几处都读它——
      * 不直接读 `settings.mode` 是因为这个 effect 的闭包只建一次，
@@ -594,8 +610,9 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
             const 这一次 = p.render({ canvas, canvasContext: ctx, viewport: vp });
             画着 = 这一次;
             // cancel 掉的那次会 reject，那是正常路径；真的画失败也不该让页码卡住不动
-            await 这一次.promise.catch(() => {});
+            const 画成 = await 这一次.promise.then(() => true, () => false);
             if (死了 || 这次 !== 画到第几页) return;
+            if (画成) setReadyBook(bookId);
             单页.壳.dataset.n = String(当前);
             await 铺字(单页.文字层, p, vp, 单页.壳);
             if (死了 || 这次 !== 画到第几页) return;
@@ -793,8 +810,9 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
               const 壳 = c.parentElement as HTMLElement;
               壳.style.aspectRatio = `${Math.round(vp.width)} / ${Math.round(vp.height)}`;
               // 画失败不该连累别的页；被 cancel 掉也走这条
-              await p.render({ canvas: c, canvasContext: ctx, viewport: vp }).promise.catch(() => {});
+              const 画成 = await p.render({ canvas: c, canvasContext: ctx, viewport: vp }).promise.then(() => true, () => false);
               if (死了) return;
+              if (画成 && n === 当前) setReadyBook(bookId);
               await 铺字(字层[n - 1], p, vp, 壳);
               if (死了) return;
               // 滚到哪画到哪，划线也跟着补上——不补的话滚过去那几页是空的
@@ -877,7 +895,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
 
             // 先把要看的那一页画出来再滚过去——滚到一张空 canvas 上会闪一下白
             await Promise.race([
-              画一页(当前).then(() => 滚到(当前)),
+              画一页(当前).then(() => { if (!死了) 滚到(当前); }),
               new Promise<void>((r) => setTimeout(r, 15000)),
             ]);
             /*
@@ -1071,6 +1089,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
            */
           try {
             const 挂 = (doc: Document) => {
+              watchScroll(doc);
               doc.addEventListener('keydown', (e) => 按键.current(e));
               // 书内的 iframe 保持禁用弹窗，由阅读器把用户点的网页链接交给主进程。
               doc.addEventListener('click', (e) => {
@@ -1398,8 +1417,9 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
             } catch { /* 没目录就没目录，右轨那个键自己不出现 */ }
           })();
 
+          let epubPosition: string | undefined;
           rend.on('relocated', (loc: {
-            start?: { index?: number; percentage?: number; displayed?: { page?: number; total?: number } };
+            start?: { index?: number; cfi?: string; percentage?: number; displayed?: { page?: number; total?: number } };
           }) => {
             /*
              * **每翻一页都会响**，所以位置、百分比、「读完了」三件事都收在这儿，
@@ -1411,6 +1431,14 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
             const 页 = loc.start?.displayed?.page ?? 1;
             const 总 = loc.start?.displayed?.total ?? 0;
             if (typeof 节 === 'number') {
+              const position = loc.start?.cfi ?? `${节}:${页}`;
+              if (死了) return;
+              if (epubPosition !== position && performance.now() < epubHandTurn.current) {
+                epubHandTurn.current = 0;
+                readingActivity();
+              }
+              epubPosition = position;
+              if (el.querySelector('iframe')?.contentDocument?.body?.childNodes.length) setReadyBook(bookId);
               当前章 = 节;
               // ⚠️ 滚动那两档没有「第几页」这回事，只存节号。
               // 存成 `节:1/1` 的话下面那段按页回放会照着走，白等一轮
@@ -1513,6 +1541,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
             收尾 = () => { ro.disconnect(); clearTimeout(计时); 前一个收尾?.(); };
           }
           重画.current = () => { /* 尺寸由上面那个 ResizeObserver 跟，这里不用再画一次 */ };
+          if (!死了 && el.querySelector('iframe')?.contentDocument?.body?.childNodes.length) setReadyBook(bookId);
         }
         if (!死了) setBusy(false);
       } catch (e) {
@@ -1546,7 +1575,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
     })();
 
     return () => { 死了 = true; 收尾?.(); };
-  }, [bookId, viewer, 存位置, settings.mode]);
+  }, [bookId, viewer, 存位置, settings.mode, watchScroll, readingActivity]);
 
   /** 缩放要能被上面那个 effect 里的闭包读到，而它只跑一次 */
   const zoomRef = useRef(1);
@@ -1802,13 +1831,14 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
         ...(待划.rect ? { rect: 待划.rect } : {}),
         ...(note?.trim() ? { note: note.trim() } : {}),
       });
+      readingActivity();
       当前内容()?.document.getSelection?.()?.removeAllRanges();
       window.getSelection()?.removeAllRanges();
       set待划(null);
       set笔记草稿(null);
       重取划线();
     } catch { set待划(null); set笔记草稿(null); }
-  }, [待划, bookId, 重取划线]);
+  }, [待划, bookId, 重取划线, readingActivity]);
 
   /**
    * 查看器里**同一时刻只留一个浮层**。
@@ -2247,8 +2277,8 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
       t.tagName === 'TEXTAREA' || t.isContentEditable
     ) return;
     const act = actionFor(键表.current, e.key);
-    if (act === 'prev') { e.preventDefault(); api.current.prev?.(); }
-    if (act === 'next') { e.preventDefault(); api.current.next?.(); }
+    if (act === 'prev') { e.preventDefault(); 手动定位('prev'); }
+    if (act === 'next') { e.preventDefault(); 手动定位('next'); }
     /*
      * 目录 / 书内搜索 / 书签。**这三行在设置的快捷键表里是摆给全部三个界面的**，
      * 而原来这一侧只有上面两个 `if`——实测同一个测试库、同一套默认键位：
@@ -2312,8 +2342,8 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
     if (settings.mode !== 'page') return;
     if (目标?.closest?.('a, button, input, textarea, select')) return;
     const 边 = 点到哪边(x, w);
-    if (边 === -1) api.current.prev?.();
-    else if (边 === 1) api.current.next?.();
+    if (边 === -1) 手动定位('prev');
+    else if (边 === 1) 手动定位('next');
   };
 
   // 只注册一次：两个处理器都在 ref 里，不用跟着浮层状态重新挂
@@ -2436,10 +2466,11 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
           chapterIdx: 当前位置,
           excerpt: 正文.trim().slice(0, 60) || undefined,
         });
+        readingActivity();
       }
       重取书签();
     } catch { /* 加不上不该连累读书 */ }
-  }, [这屏的书签, bookId, 当前位置, 正文, 重取书签]);
+  }, [这屏的书签, bookId, 当前位置, 正文, 重取书签, readingActivity]);
   /**
    * 现在停在目录的哪一条：**序号不超过当前位置的最后一条**。
    *
@@ -2557,7 +2588,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
                  * Esc 从不扔掉你做过的事，做完了的动作才顺手收拾。
                  * 没找到就按 Esc 走开的人，回来还想接着搜那个词。
                  */
-                onClick={() => { api.current.goto?.(c.index); setTocOpen(false); setTocFilter(''); }}
+                onClick={() => { 手动定位('goto', c.index); setTocOpen(false); setTocFilter(''); }}
                 title={记号(c.index) ? c.label.trim() + '（' + 记号(c.index) + '）' : c.label.trim()}
               >
                 {/* ⚠️ **标题必须包在 `.toc-t` 里。** `.toc-item` 已经改成 flex
@@ -2945,7 +2976,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
           />
         )}
 
-        <div className="reader-body viewer-body">
+        <div className="reader-body viewer-body" ref={readingBody}>
           {err && (
             <p className="danger">
               {err}
@@ -3012,8 +3043,8 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
         <ReaderPager
           unit="页"
           position={viewer === 'pdf' ? `${page} / ${pages || '…'} 页` : pct == null ? undefined : `${pct}%`}
-          previous={{ run: () => api.current.prev?.(), disabled: viewer === 'pdf' && page <= 1, title: `上一页（${键('prev')}）` }}
-          next={{ run: () => api.current.next?.(), disabled: viewer === 'pdf' && page >= pages, title: `下一页（${键('next')}）` }}
+          previous={{ run: () => 手动定位('prev'), disabled: viewer === 'pdf' && page <= 1, title: `上一页（${键('prev')}）` }}
+          next={{ run: () => 手动定位('next'), disabled: viewer === 'pdf' && page >= pages, title: `下一页（${键('next')}）` }}
         >
           <span className="foot-at" title={当前章名 ?? undefined}>{当前章名 !== bookTitle ? 当前章名 : null}</span>
           {/*
@@ -3044,7 +3075,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
               value={page}
               aria-label="跳到第几页"
               aria-valuetext={`第 ${page} 页`}
-              onChange={(e) => api.current.goto?.(Number(e.target.value))}
+              onChange={(e) => 手动定位('goto', Number(e.target.value))}
             />
           )}
           {viewer === 'pdf' && <span className="foot-pct" title="缩放比例">{Math.round(zoom * 100)}%</span>}

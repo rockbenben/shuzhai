@@ -204,7 +204,7 @@ export function setPrimary(db: DatabaseSync, fileId: number): void {
  * - `cover_fetch` —— 可重新生成的抓取状态。
  * `online_link` 可能带手写网址和备注，合并时按规范化 URL 迁移。
  */
-const MOVED_TABLES = ['bookmark', 'highlight', 'reading_session'] as const;
+const MOVED_TABLES = ['bookmark', 'highlight', 'reading_session', 'reading_stats_day'] as const;
 
 /*
  * 书自己的这几列：**keeper 空着、败方有值就补过来**。

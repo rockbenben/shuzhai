@@ -596,8 +596,7 @@ export function removeBookmark(
 
 /**
  * 开始一次阅读会话（spec §5.2）。返回会话 id，结束时用它回填。
- * 只记「书、起止时间、起止进度」——spec §14 明确不做阅读时长统计报告，
- * 这些数据是给「最近在读」用的，不是给年度总结用的。
+ * 只记「书、起止时间、起止进度」，给「最近在读」用。估算阅读时长另见 spec §5.3。
  */
 export function startSession(db: DatabaseSync, bookId: number): { id: number } {
   const percent =

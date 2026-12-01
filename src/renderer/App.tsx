@@ -17,6 +17,7 @@ import { Settings } from './Settings.tsx';
 import { LinksDialog } from './LinksDialog.tsx';
 import { VersionsDialog } from './VersionsDialog.tsx';
 import { BackupDialog } from './BackupDialog.tsx';
+import { ReadingStatistics } from './ReadingStatistics.tsx';
 import { Cover } from './Cover.tsx';
 import { ICO } from './icons.tsx';
 import { 续读进度, 续读提示, 选续读, type ResumeRow } from './resume.ts';
@@ -551,7 +552,7 @@ export function App() {
    */
   // `minRating` 不再是一个独立开关——它是分类规则里的一个字段（见 `cats`）
   const [dialog, setDialog] = useState<
-    'settings' | 'clean' | 'search' | 'notes' | 'versions' | 'backup' | 'extract' | 'dirs' | 'batchTag' | 'batchStatus' | 'tags' | 'keywords' | 'addBook' | 'exportMeta' | null
+    'settings' | 'clean' | 'search' | 'notes' | 'readingStats' | 'versions' | 'backup' | 'extract' | 'dirs' | 'batchTag' | 'batchStatus' | 'tags' | 'keywords' | 'addBook' | 'exportMeta' | null
   >(null);
 
   /** 收起正常备份说明；写过这个键之后不再弹，但失败状态不受它影响 */
@@ -1494,6 +1495,7 @@ export function App() {
         <TagManager onClose={(c) => { setDialog(null); if (c) void refresh(); }} />
       )}
       {dialog === 'settings' && <Settings onClose={() => setDialog(null)} />}
+      {dialog === 'readingStats' && <ReadingStatistics onClose={() => setDialog(null)} />}
       {dialog === 'dirs' && (
         <LibraryDirs onClose={(c) => { setDialog(null); if (c) void refresh(); }} />
       )}
@@ -1671,6 +1673,7 @@ export function App() {
               更要紧的是：**在它之前，笔记压根没有顶层入口**，
               想看自己记过什么得先随便打开一本书。那不是「收进更多工具」，是没有门。 */}
           <button className="nav-tool" onClick={() => setDialog('notes')}>我的笔记</button>
+          <button className="nav-tool" onClick={() => setDialog('readingStats')}>阅读统计</button>
           {/*
             * **书从哪儿来，是这个应用最根本的一件事，不该埋在折叠里。**（用户提的）
             *

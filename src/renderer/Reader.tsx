@@ -30,6 +30,7 @@ import { HighlightsPanel } from './HighlightsPanel.tsx';
 import { splitParagraphs, sliceByMarks, speakingParagraph, splitImages, 第n处, type Mark } from '../core/paragraphs.ts';
 import { 是机械分段 } from '../core/labels.ts';
 import { useTts } from './useTts.ts';
+import { useReadingActivity } from './useReadingActivity.ts';
 
 interface TocEntry {
   idx: number;
@@ -433,6 +434,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
    */
   const [notice, setNotice] = useState<string | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const { activity: readingActivity } = useReadingActivity(bookId, chapter?.bookId === bookId, bodyRef);
 
   /**
    * **追更覆盖写**：文件在外部被换过、库里还是旧章节时，章顶挂一条
@@ -983,6 +985,11 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
     go(回跳起点.idx, 回跳起点.offset);
   };
 
+  const 手动跳章 = (to: number, offset?: number) => {
+    if (chapter && to >= 0 && to < chapter.total && (to !== idx || offset === 0)) readingActivity();
+    go(to, offset);
+  };
+
   /**
    * 重新从磁盘读这本书（追更覆盖写之后）。后端和扫描走同一份 `parseAndStore`：
    * 重切章、按标题恢复进度、已读完遇新章自动退回在读。
@@ -1142,11 +1149,12 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
       charOffset: pending.offset, length: pending.length,
       excerpt: pending.text, note: noteDraft,
     });
+    readingActivity();
     setNoteDraft(null);
     setPending(null);
     window.getSelection()?.removeAllRanges();
     await reloadMarks(pending.chapterIdx);
-  }, [pending, noteDraft, bookId, reloadMarks]);
+  }, [pending, noteDraft, bookId, reloadMarks, readingActivity]);
 
   /**
    * 窗口里每一章都要把划线核对一遍（`highlight.resolve` 会说它漂没漂）。
@@ -1233,9 +1241,10 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
         chapterIdx: idx,
         excerpt: chapter?.text.slice(chapter.title.length).trim().slice(0, 40),
       });
+      readingActivity();
     }
     setBookmarks(await rpc<Bookmark[]>('bookmark.list', { bookId }));
-  }, [bookId, idx, chapter, bookmarks]);
+  }, [bookId, idx, chapter, bookmarks, readingActivity]);
 
   // 左右翻页：一页就是 CSS 多列里的一列，靠位移换页。
   // 不自己按行高算分页——字号行距一变就得重算，而多列由浏览器负责
@@ -1272,6 +1281,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
         const next = page + dir;
         if (next >= 0 && next < pages) {
           setPage(next);
+          readingActivity();
           return;
         }
         // **往前翻出章首要落在上一章的最后一页。** 原来这里直接 `go(idx - 1)`，
@@ -1279,9 +1289,10 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
         // 第一页，**中间整章被跳过**。于是翻页模式下根本没法往回读。
         if (dir === -1 && idx > 0) toLastPage.current = true;
       }
+      if (chapter && idx + dir >= 0 && idx + dir < chapter.total) readingActivity();
       go(idx + dir);
     },
-    [settings.mode, page, pages, go, idx],
+    [settings.mode, page, pages, go, idx, chapter, readingActivity],
   );
 
   /**
@@ -1728,7 +1739,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
                    */
                   onClick={() => {
                     记下跳转起点(c.idx, 0);
-                    go(c.idx, 0);
+                    手动跳章(c.idx, 0);
                     setTocOpen(false);
                     setTocFilter('');
                   }}
@@ -1784,11 +1795,11 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
           >{ICO.toc}<span>目录</span></button>
           {settings.mode === 'page' && (
             <>
-              <button onClick={() => go(idx - 1)} disabled={idx <= 0} title="直接跳到上一章">
+              <button onClick={() => 手动跳章(idx - 1)} disabled={idx <= 0} title="直接跳到上一章">
                 {ICO.prev}<span>上一章</span>
               </button>
               <button
-                onClick={() => go(idx + 1)}
+                onClick={() => 手动跳章(idx + 1)}
                 disabled={!chapter || idx >= chapter.total - 1}
                 title="直接跳到下一章"
               >
@@ -2020,6 +2031,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
                     charOffset: pending.offset, length: pending.length,
                     excerpt: pending.text, color: c,
                   });
+                  readingActivity();
                   setPending(null);
                   window.getSelection()?.removeAllRanges();
                   await reloadMarks(pending.chapterIdx);
@@ -2357,10 +2369,10 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
           position={settings.mode === 'page' ? `${page + 1} / ${pages} 页` : undefined}
           previous={settings.mode === 'page'
             ? { run: () => turn(-1), disabled: idx <= 0 && page <= 0, title: '上一页（翻到头会退到上一章）' }
-            : { run: () => go(idx - 1), disabled: idx <= 0, title: `上一章（${键('prev')}）` }}
+            : { run: () => 手动跳章(idx - 1), disabled: idx <= 0, title: `上一章（${键('prev')}）` }}
           next={settings.mode === 'page'
             ? { run: () => turn(1), disabled: !chapter || (idx >= chapter.total - 1 && page >= pages - 1), title: '下一页（翻到底会进下一章）' }
-            : { run: () => go(idx + 1), disabled: !chapter || idx >= chapter.total - 1, title: `下一章（${键('next')}）` }}
+            : { run: () => 手动跳章(idx + 1), disabled: !chapter || idx >= chapter.total - 1, title: `下一章（${键('next')}）` }}
         >
           {回跳起点?.bookId === bookId && (
             <button
@@ -2395,8 +2407,8 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
             max={Math.max(0, (chapter?.total ?? 1) - 1)}
             value={footIdx}
             onChange={(e) => setDragIdx(Number(e.target.value))}
-            onPointerUp={() => { if (dragIdx !== null) { go(dragIdx); setDragIdx(null); } }}
-            onKeyUp={() => { if (dragIdx !== null) { go(dragIdx); setDragIdx(null); } }}
+            onPointerUp={() => { if (dragIdx !== null) { 手动跳章(dragIdx); setDragIdx(null); } }}
+            onKeyUp={() => { if (dragIdx !== null) { 手动跳章(dragIdx); setDragIdx(null); } }}
             onBlur={() => setDragIdx(null)}
             title="拖到哪一章，松手才跳"
           />

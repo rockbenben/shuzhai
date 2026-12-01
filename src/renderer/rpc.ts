@@ -15,6 +15,7 @@ declare global {
   interface Window {
     novel: {
       rpc: (method: string, params?: unknown) => Promise<unknown>;
+      readingActivity: (message: { action: 'open' | 'activity' | 'close'; sessionId: string; bookId?: number }) => Promise<void>;
       /** 拖进来的文件在磁盘上的路径。Electron 32+ 拿不到 File.path 了 */
       pathForFile: (file: File) => string | null;
       /** 改完要主进程重新应用一次的设置（排程 / 文件监听 / 老板键）都叫这一声 */
