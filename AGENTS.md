@@ -503,6 +503,8 @@ npx install-electron            # 或 node node_modules/electron/install.js
 
 `src/main/renderer-policy.ts` 校验 IPC 的主窗口、主框架和入口 URL，并限制系统浏览器外链协议；主窗口和隐藏窗口均默认拒绝权限请求与权限查询。
 
+`src/main/isolated-profile.ts` 校验走查启动用的档案路径。主进程在加锁、迁移和开库之前遇到无效路径就退出。走查使用 `scripts/ui-check/launch.mjs`。
+
 ⚠️ **本节不记任何版本号。** 这一节先后写过「停在 43.4.1，44 只有 beta」和「停在 43.x 是有意的」，两句都在几天内变成假的。要看当下的数就当场查：
 
 ```powershell

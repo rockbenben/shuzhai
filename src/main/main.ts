@@ -33,6 +33,7 @@ import { applyIgnoreToLibrary } from '../core/ignore.ts';
 import { UPDATE_CHECK_KEY } from '../core/update.ts';
 import { assertRenderer, externalUrl } from './renderer-policy.ts';
 import { isBookFile } from '../core/book-format.ts';
+import { ISOLATED_PROFILE_SWITCH, requireIsolatedProfile } from './isolated-profile.ts';
 
 /**
  * **断管道时一句日志都不许崩主进程。** 应用从终端或后台启动器里拉起来、而那个
@@ -49,6 +50,27 @@ for (const stream of [process.stdout, process.stderr] as const) {
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
+
+// Chromium 会在主脚本运行前处理 --user-data-dir。走查用应用自己的参数，验证后再切换。
+let isolatedProfile: string | undefined;
+let launchAllowed = true;
+const isolatedLaunch = [ISOLATED_PROFILE_SWITCH, 'user-data-dir', 'remote-debugging-port', 'remote-debugging-pipe',
+  'inspect', 'inspect-brk', 'inspect-wait'].some((name) => app.commandLine.hasSwitch(name))
+  || process.execArgv.some((arg) => /^--inspect(?:-brk|-wait)?(?:=|$)/.test(arg));
+if (isolatedLaunch) {
+  try {
+    if (app.commandLine.hasSwitch('user-data-dir')) {
+      throw new Error(`请用 --${ISOLATED_PROFILE_SWITCH} 指定隔离档案，走查可用 scripts/ui-check/launch.mjs`);
+    }
+    isolatedProfile = requireIsolatedProfile(app.commandLine.getSwitchValue(ISOLATED_PROFILE_SWITCH), app.getPath('appData'));
+    app.setPath('userData', isolatedProfile);
+    app.setPath('sessionData', isolatedProfile);
+  } catch (error) {
+    launchAllowed = false;
+    console.error('[隔离启动] ' + (error as Error).message);
+    app.exit(1);
+  }
+}
 
 /** 没打包时的窗口图标。打包后 `build/` 不在 asar 里，这个路径不存在 */
 const DEV_ICON = join(here, '..', '..', 'build', 'icon.ico');
@@ -199,6 +221,7 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 app.whenReady().then(async () => {
+  if (!launchAllowed) return;
   /**
    * **只允许跑一个实例。** 这不是洁癖，是两处实际后果：
    *
@@ -223,13 +246,13 @@ app.whenReady().then(async () => {
 
   // 改名「小说管理器 → 书斋」把数据目录也换了（novel-manager → shuzhai）。
   // **必须在 openDb 之前搬**，否则会在空目录里建一个新库，而用户看到的是书库消失
-  const migrated = migrateUserData(
+  const migrated = !isolatedProfile && migrateUserData(
     join(app.getPath('appData'), 'novel-manager'),
     app.getPath('userData'),
   );
   if (migrated) console.log(`[migrate] 书库已从 novel-manager 搬到 shuzhai：${migrated.moved.join('、')}`);
 
-  const dbPath = join(app.getPath('userData'), 'library.db');
+  const dbPath = join(isolatedProfile ?? app.getPath('userData'), 'library.db');
   let db;
   try {
     db = openDb(dbPath);
@@ -264,7 +287,9 @@ app.whenReady().then(async () => {
    * 而且盘坏了会和书库一起没；「文档」通常还会被 OneDrive / 坚果云一起同步。
    * 只给从没配过、也从没备份过的库打开自动备份，用户明确关过的不动。
    */
-  ensureDefaultBackupConfig(db, join(app.getPath('documents'), DEFAULT_BACKUP_FOLDER));
+  ensureDefaultBackupConfig(db, isolatedProfile
+    ? join(isolatedProfile, 'backups')
+    : join(app.getPath('documents'), DEFAULT_BACKUP_FOLDER));
 
   /*
    * `book://f/<bookId>` 的处理器。查的是**主文件**，和 `book.list` 的 `path`
@@ -554,7 +579,7 @@ app.whenReady().then(async () => {
    * ⚠️ **端口可以用 `SHUZHAI_API_PORT` 换一个。**
    *
    * 不是为了配置而配置：30036 写死时，**用户自己开着应用就没法跑走查**——
-   * 第二个实例（独立 `--user-data-dir`）绑不上端口，于是它压根儿没有接口，
+   * 第二个实例（独立档案）绑不上端口，于是它压根儿没有接口，
    * 而 `scripts/ui-check/` 那套写死了地址——实测结果是
    * **每一句 rpc 都打到了用户的真实库上**（往里面写过两条测试划线）。
    * 现在两头读同一个环境变量，走查实例自己占一个口，互不干扰。

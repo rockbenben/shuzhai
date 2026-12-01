@@ -128,7 +128,7 @@ console.log(`造好了：${ROOT}`);
 console.log('  9 本 txt（含带卷的、长章、没有章节标题的、书名超长的、子目录里的、和 epub 同名的）'
   + ' + 1 个 pdf + 2 个 epub');
 console.log('\n接着就可以：');
-console.log(`  node_modules\\electron\\dist\\electron.exe --user-data-dir=<测试档案> --remote-debugging-port=9876 .`);
+console.log(`  node scripts/ui-check/launch.mjs <已存在的测试档案目录绝对路径>`);
 console.log(`  node scripts/ui-check/walk.mjs "${ROOT}"`);
 
 

@@ -544,7 +544,7 @@ const cardOf2 = (id) => `document.querySelector('.book[data-book-id="${id}"]')`;
    *
    * ⚠️ **原来这儿写的是 `setItem('novel.sort', 'time')`——那个键已经没人读了**
    * （`settings.ts` 换成了每档一份的 `shelf.sorts`），于是这句「收拾」是个空操作，
-   * 而真正的偏好原样留给了后面每一个脚本：它们共用一个 `--user-data-dir`，
+   * 而真正的偏好原样留给了后面每一个脚本：它们共用一个隔离档案，
    * 于是「全部」在后面几屏里一直按书名排，而 `walk.mjs` 有一条
    * 「切到「我的书评」，排序跟着变成按评价时间」会因此变红——
    * 报出来的症状和原因隔着两个脚本。

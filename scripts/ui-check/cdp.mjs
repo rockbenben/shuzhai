@@ -7,7 +7,7 @@
  *
  * 用法：应用要**先跑起来**并开着调试端口——
  *   node_modules/electron/dist/electron.exe \
- *     --user-data-dir=<测试档案> --remote-debugging-port=9876 .
+ *     node scripts/ui-check/launch.mjs <已存在的测试档案目录>
  */
 
 import { pathToFileURL } from 'node:url';
@@ -22,10 +22,11 @@ export const CDP_PORT = 9876;
  * 写死 30036 时有一个真事故：用户自己开着应用时，走查实例绑不上那个口，
  * 于是这里每一句 rpc **全打到了真实库上**。换个口就互不干扰：
  *
- *   $env:SHUZHAI_API_PORT=30037; electron --user-data-dir=... --remote-debugging-port=9876 .
+ *   $env:SHUZHAI_API_PORT=30037; node scripts/ui-check/launch.mjs D:/tmp/testdata
  *   $env:SHUZHAI_API_PORT=30037; node scripts/ui-check/notes.mjs
  */
-export const API = 'http://127.0.0.1:' + (process.env.SHUZHAI_API_PORT || '30036');
+export const API_PORT = process.env.SHUZHAI_API_PORT || '30036';
+export const API = 'http://127.0.0.1:' + API_PORT;
 
 /**
  * **闸门：默认拒绝在真实书库上跑。**
@@ -47,7 +48,7 @@ export const API = 'http://127.0.0.1:' + (process.env.SHUZHAI_API_PORT || '30036
  * 而测试实例那边因为端口被占，压根儿没有自己的接口。
  *
  * 所以把它挪到了**绕不过去的地方**：只要连上、或者发一句 rpc，就先问一句
- * 「这个库多少本书」。这条和 README 里那句「用独立的 --user-data-dir」不重复：
+ * 「这个库多少本书」。这条和 README 里那句「用独立的隔离档案」不重复：
  * 那句管的是**档案目录**，而这里出事的是**端口**。
  */
 let 把关过 = null;
@@ -74,7 +75,7 @@ export async function guardTestLibrary(argv = process.argv) {
     console.error(
       `✗ 拒绝运行：连上的这个库有 ${stats.books} 本书，看着像真实书库。\n`
       + '  这些脚本会点开书、翻章、改状态——那会写进 reading_state，重扫恢复不了。\n'
-      + '  要在测试库上跑：用 --user-data-dir 指一个测试档案。\n'
+      + '  要在测试库上跑：用 scripts/ui-check/launch.mjs 启动一个隔离档案。\n'
       + '  真要在大库上量性能：加 --big（并且自己确认那是个副本）。',
     );
     process.exit(1);
@@ -449,7 +450,7 @@ export async function connect() {
       console.error(
         `✗ 拒绝运行：CDP 连上的这个实例有 ${n} 本书，看着像真实书库。` + '\n'
         + '  这些脚本会点开书、翻章、改状态——那会写进 reading_state，重扫恢复不了。\n'
-        + '  要在测试库上跑：用 --user-data-dir 开一个测试档案，并且连到那个实例的调试端口。\n'
+        + '  要在测试库上跑：先用 scripts/ui-check/launch.mjs 启动隔离档案，再连接该实例。\n'
         + '  真要在大库上量性能：加 --big（它现在要验测台封条，见下面那段）。',
       );
       process.exit(1);

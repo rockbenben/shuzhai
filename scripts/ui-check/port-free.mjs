@@ -21,7 +21,7 @@
  *
  * ⚠️ 端口空了**仍然不等于起得来**：单实例锁是**档案目录里的一个文件**，
  * 由进程持有（`Lock file can not be created! Error code: 32` 就是它）。
- * 稳妥的重启还要等 electron 进程一个都不剩，见 README 那节。
+ * 重启前还要等持有该档案单实例锁的走查进程退出，见 README 那节。
  */
 import { createServer } from 'node:net';
 import { pathToFileURL } from 'node:url';

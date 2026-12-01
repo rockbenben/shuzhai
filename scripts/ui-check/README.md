@@ -6,13 +6,17 @@
 
 ⚠️ **你自己开着应用时，给走查实例换一个接口端口。**
 
-维护接口默认 30036，而那个口「谁先绑上谁占着」。你的应用占着它的时候，走查实例（就算用了独立的 `--user-data-dir`）**压根儿没有自己的接口**——而这里的 `rpc()` 说的就是那个地址。实测后果：**每一句 rpc 都打到真实库上**（往里面写进去过两条测试划线）。`guardTestLibrary()` 现在会拦住，但拦住的意思是「跑不了」。要同时跑，两头读同一个环境变量：
+维护接口默认 30036。启动器会先确认端口可用，走查脚本也会检查实际连上的库。要和日常实例同时跑，两头读同一个环境变量：
 
 ```powershell
 $env:SHUZHAI_API_PORT = '30037'
-node_modules/electron/dist/electron.exe --user-data-dir=D:/tmp/testdata --remote-debugging-port=9876 .
+New-Item -ItemType Directory -Path 'D:/tmp/testdata' -Force
+node scripts/ui-check/launch.mjs 'D:/tmp/testdata'
+# 另开一个终端跑走查
 $env:SHUZHAI_API_PORT = '30037'; node scripts/ui-check/notes.mjs
 ```
+
+启动器要求档案目录已存在，按单个参数传递路径，支持目录名包含空格。它用书斋的 `--shuzhai-test-profile` 参数传递路径。主进程在加锁、迁移和开库前验证，远程调试缺少有效的隔离路径时退出并返回非零状态。旧的 `--user-data-dir` 会被拒绝，因为 Chromium 会先处理它，有可能自动创建缺失目录或回到默认档案。引用真实档案的路径别名以及数据库硬链接也会被拒绝。
 
 ⚠️ **手上有第二个检出（worktree）时，先确认 9876 那头是谁。**
 
@@ -35,17 +39,17 @@ node scripts/bench.mjs          # 分段：snapshot → seed → run → kill �
 
 ## 三步跑起来
 
-`walk.mjs` 会在首次扫描前将自动备份指到独立临时目录。手动添加夹具目录时，也应先在测试实例的「备份与恢复」里选一个独立目录。Electron 的文档目录由系统提供，单独的 `--user-data-dir` 仍会使用同一默认备份位置。
+隔离实例的新档案默认把备份放在档案内的 `backups/`。`walk.mjs` 会在首次扫描前选一个独立临时备份目录。复用旧档案时，检查其已有备份设置是否也指向测试目录。
 
 ```powershell
 # ① 造一个假书库（十来本，几百 KB；确切构成看它自己打印的那行）——**绝不能拿真实书库跑走查**，理由见下
 node scripts\ui-check\make-testlib.mjs D:\tmp\testlib
 
 # ② 用一个独立的档案目录开应用（不是你平时用的那个）
-node_modules\electron\dist\electron.exe `
-  --user-data-dir=D:\tmp\testdata --remote-debugging-port=9876 .
+New-Item -ItemType Directory -Path 'D:/tmp/testdata' -Force
+node scripts/ui-check/launch.mjs 'D:/tmp/testdata'
 
-# ③ 跑体检
+# ③ 另开终端跑体检
 node scripts\ui-check\audit.mjs
 node scripts\ui-check\keyboard.mjs
 node scripts\ui-check\walk.mjs D:\tmp\testlib
@@ -85,7 +89,7 @@ node scripts\ui-check\resume.mjs
 （**这里不记脚本个数**——本文件开头那条警告算数：它原来写「五个」，加一条就成假的。名单就是上面那张表。）
 
 ```
-① walk.mjs <书库目录>   ← 必须**全新的 --user-data-dir**
+① walk.mjs <书库目录>   ← 必须用全新的隔离档案
 ② review.mjs
 ③ keyboard.mjs
 ④ notes.mjs             ← 它自己清干净，放哪儿都行；摆这儿是因为前面那两条会造出书
@@ -101,20 +105,15 @@ node scripts\ui-check\resume.mjs
 ## 重启那个实例：先等进程没了，再等端口绑得上
 
 ```powershell
-Get-Process electron -ErrorAction SilentlyContinue | Stop-Process -Force
-while (Get-Process electron -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 500 }
-node scripts/ui-check/port-free.mjs 9876     # 等到真的 bind 得上
-node scripts/ui-check/port-free.mjs 30036
-node_modules/electron/dist/electron.exe --user-data-dir=D:/tmp/tdW9 --remote-debugging-port=9876 .
+# 关闭刚才的走查窗口，等启动命令退出后再重启。
+node scripts/ui-check/launch.mjs 'D:/tmp/testdata'
 ```
 
 ⚠️ **三层，一层比一层深，每一层都各栽过一次：**
 
 1. **「HTTP 不应答」不等于端口空了。** 正在退出的进程还占着 socket，只是不答 HTTP——`curl` 超时和「没人监听」长得一模一样。照它起新进程，日志里就是一片`bind() returned an error`，而你在外面等一个永远不会就绪的接口。
 2. **「connect 被拒绝」也不够。** 刚关掉的监听 socket 会拒绝连接、却仍占着地址。`port-free.mjs` 因此改成**直接试着 bind**——问的是真正那个问题，不是找一个和它相关的代理指标。
-3. **端口空了仍然不等于起得来。** 单实例锁是**档案目录里的一个文件**，由进程持有：`Lock file can not be created! Error code: 32`。所以第一步是等 electron 进程一个都不剩——`taskkill /IM` 不等人，返回时进程往往还在死。
-
-⚠️ **档案目录一律用正斜杠。** 那个参数里的反斜杠经过一层 shell 转义就可能被吃掉，变成一个没有分隔符的怪路径——**而应用照样起得来**，只是在一个不存在的目录里开了个空库，`/api/stats` 报 `books: 0`，一句错都不报。看起来和「走查库被清空了」一模一样，我据此差点去查数据库。Windows 认正斜杠，写 `D:/tmp/tdW9` 就没这一出。（同这个仓库里那两个路径分隔符写反的坑：**工具静默地什么都没找到，而「没找到」看起来和「没问题」一模一样**。）
+3. **端口空了仍然不等于起得来。** 单实例锁由档案对应的进程持有。先等刚才的走查实例退出；启动器会再检查两个端口能否绑定。
 
 ## ⚠️ 七条只有踩过才知道的
 

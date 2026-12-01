@@ -4,6 +4,7 @@ import { existsSync, writeFileSync, readFileSync, rmSync, readdirSync } from 'no
 import { basename, join } from 'node:path';
 import { ROOT } from '../repo-root.mjs';
 import { waitPortFree } from '../ui-check/port-free.mjs';
+import { ISOLATED_PROFILE_SWITCH } from '../../src/main/isolated-profile.ts';
 import { snapshotDir, userDataDir, assertSnapshotReady } from './snapshot.mjs';
 
 export const CDP_PORT = process.env.SHUZHAI_BENCH_CDP || '9876';
@@ -66,7 +67,7 @@ export async function launch({ dir = userDataDir() } = {}) {
     }
   }
   const child = spawn(exe(), [
-    `--user-data-dir=${dir}`,
+    `--${ISOLATED_PROFILE_SWITCH}=${dir}`,
     `--remote-debugging-port=${CDP_PORT}`,
     '.',
   ], {
@@ -146,7 +147,7 @@ export async function kill({ dir = userDataDir() } = {}) {
  * 没人认领的实例占着，下一个脚本连上的就是它。实测踩过一次，卡住了整趟 guard-check。
  *
  * 认孤儿的依据是**命令行里带着这个快照目录的绝对路径**，不是「是 electron 就行」：
- * 用户自己那个实例的 `--user-data-dir` 是默认的 `%APPDATA%\shuzhai`，匹配不上，
+ * 普通实例的档案在 `%APPDATA%\shuzhai`，命令行匹配不上，
  * 所以这条不会误伤（这也正是它不能写成 `taskkill /IM electron.exe` 的原因）。
  */
 export async function killAll() {

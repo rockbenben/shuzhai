@@ -17,7 +17,7 @@ const 没封条 = () => join(snapshotDir(), 'userdata-noseal');
 function 造没封条的副本() {
   const to = 没封条();
   rmSync(to, { recursive: true, force: true });
-  // 平铺：和 snapshotDbPath 同一个形状（--user-data-dir 就是 userData 本身，不套应用名）
+  // 平铺：和 snapshotDbPath 同一个形状，隔离档案本身就是 userData。
   mkdirSync(to, { recursive: true });
   for (const f of readdirSync(userDataDir())) {
     if (f.startsWith('library.db')) copyFileSync(join(userDataDir(), f), join(to, f));

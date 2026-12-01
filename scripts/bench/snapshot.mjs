@@ -16,14 +16,12 @@ export const SIDECARS = [DB + '-wal', DB + '-shm'];
 export function snapshotDir() {
   return process.env.SHUZHAI_BENCH_DIR || join('D:', 'tmp', 'szperf');
 }
-/** Electron 的 --user-data-dir 要的是那个目录，库在它下面的 shuzhai/ 里 */
+/** 隔离启动要的是档案目录，library.db 直接放在该目录下。 */
 export function userDataDir() {
   return join(snapshotDir(), 'userdata');
 }
 /**
- * 快照的库在哪。**平铺在 --user-data-dir 给的那个目录下，不再套一层应用名**：
- * Electron 的 `--user-data-dir` 就是**直接**把 userData 定成那个目录，
- * 应用名那一层只在没传这个参数时才套（`%APPDATA%\shuzhai\`）。
+ * 快照的库在哪。**平铺在 --shuzhai-test-profile 给的那个目录下，不再套一层应用名**。
  *
  * 第一版照抄了真实库的形状，写成 `userdata/shuzhai/library.db`——
  * 于是应用对着 `userdata/library.db` **新建了一个空库**并跑完迁移，
