@@ -1621,7 +1621,8 @@ button.toc-more:hover {
   justify-content: center;
   gap: 0.65rem;
 }
-.reader-foot > button {
+.reader-foot > button,
+.reader-foot .foot-return {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
@@ -1631,6 +1632,7 @@ button.toc-more:hover {
   font-size: 0.78rem;
   white-space: nowrap;
 }
+.reader-foot .foot-return { flex: none; }
 .reader-foot > button svg {
   width: 0.9rem;
   height: 0.9rem;

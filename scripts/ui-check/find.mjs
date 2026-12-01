@@ -25,7 +25,7 @@
 import { connect, guardTestLibrary, rpc, setInput } from './cdp.mjs';
 
 await guardTestLibrary();
-const { ev, wait, reload, close } = await connect();
+const { ev, wait, reload, close, key } = await connect();
 // 同 notes.mjs：先刷新，别接在别人留下的那一屏上跑
 await reload();
 await wait(1800);
@@ -38,7 +38,10 @@ const step = (name, ok, detail = '') => {
 /** 等一个条件成立。固定等待是走查里最常见的假失败来源 */
 const until = async (expr, ms = 12000) => {
   const t0 = Date.now();
-  while (Date.now() - t0 < ms) { if (await ev(expr)) return true; await wait(300); }
+  while (Date.now() - t0 < ms) {
+    if (await (typeof expr === 'function' ? expr() : ev(expr))) return true;
+    await wait(300);
+  }
   return false;
 };
 
@@ -230,6 +233,7 @@ step(
 const 全 = (await rpc('search.inBook', { bookId: 本.id, query: txt词 })).r;
 const 跨 = 全.findIndex((h, i) => i > 0 && h.chapterIdx !== 全[0].chapterIdx);
 const 跨条 = 跨 >= 0 ? 全[跨] : null;
+const 起点 = await 点一处(txt词, 2);
 await 搜(txt词);
 const 跨点 = 跨条 && await 点第k条(跨 + 1);
 await wait(1600);
@@ -238,6 +242,23 @@ step(
   `点第 ${跨 + 1} 条（第 ${跨条?.chapterIdx} 章的第 ${跨条?.ordinal} 处），那一段在视口里`,
   !!跨点 && !!落在 && 落在.章 === 跨条.chapterIdx && 落在.可见,
   落在 ? `第 ${落在.章} 章，差 ${落在.差}px，可见 ${落在.可见}` : '量不到',
+);
+
+const 回跳键 = '.reader-foot .foot-return';
+const 翻了 = await ev("(() => { const b=document.querySelector('.reader-foot > button:last-child');"
+  + " if (!b || b.disabled) return false; b.click(); return true; })()");
+const 翻到下一章 = 跨条 && await until(`!!document.querySelector('article[data-chapter="${跨条.chapterIdx + 1}"]')`);
+const 能回跳 = await ev(`(() => { const b=document.querySelector('${回跳键}'); if (!b) return false; b.focus(); return true; })()`);
+if (能回跳) await key(' ', 'Space', 32);
+let 回跳落点;
+const 已回跳 = 起点 && 能回跳 && await until(async () => {
+  if (await ev(`!!document.querySelector('${回跳键}')`)) return false;
+  回跳落点 = await 读落点(txt词, 2);
+  return 回跳落点?.章 === 起点.章 && 回跳落点.差 !== null && Math.abs(回跳落点.差) <= 4;
+});
+step('搜索跨章后翻页，仍可用空格返回原段落',
+  !!起点 && !!翻了 && !!翻到下一章 && !!已回跳,
+  回跳落点 ? `第 ${回跳落点.章} 章，差 ${回跳落点.差}px` : '量不到',
 );
 
 /*

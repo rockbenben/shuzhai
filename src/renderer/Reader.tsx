@@ -71,13 +71,38 @@ function prepareChapter(chapter: ChapterText) {
 
 type ReaderChapter = ReturnType<typeof prepareChapter>;
 
-function scrollCharacterOffset(box: HTMLElement, article: HTMLElement): number {
+const SCROLL_TARGET_INSET_PX = 8;
+
+function topChapter(box: HTMLElement): HTMLElement | null {
+  const articles = [...box.querySelectorAll<HTMLElement>('article[data-chapter]')];
+  return articles.findLast((art) => art.offsetTop - box.offsetTop <= box.scrollTop + ANCHOR_SLACK_PX)
+    ?? articles[0] ?? null;
+}
+
+function scrollCharacterOffset(box: HTMLElement, article: HTMLElement, inset = 0): number {
   return anchorOffset(
     [...article.querySelectorAll<HTMLElement>('p[data-offset]')].map((el) => ({
       offset: Number(el.dataset.offset),
       pos: el.offsetTop - box.offsetTop,
     })),
-    box.scrollTop + ANCHOR_SLACK_PX,
+    box.scrollTop + inset + ANCHOR_SLACK_PX,
+  );
+}
+
+// 量一列宽加列间隙，避免把滚动容器的 padding 算进每次翻页的位移。
+function pageStride(article: HTMLElement): number {
+  const gap = Number.parseFloat(getComputedStyle(article).columnGap);
+  return article.offsetWidth + (Number.isFinite(gap) ? gap : 64);
+}
+
+function pageCharacterOffset(article: HTMLElement, page: number): number {
+  const stride = pageStride(article);
+  return anchorOffset(
+    [...article.querySelectorAll<HTMLElement>('p[data-offset]')].map((el) => ({
+      offset: Number(el.dataset.offset),
+      pos: Math.floor(el.offsetLeft / stride),
+    })),
+    page,
   );
 }
 
@@ -85,7 +110,7 @@ function settleScrollTarget(
   box: HTMLElement, article: HTMLElement, target: HTMLElement, onRelease: () => void,
 ): () => void {
   const align = () => {
-    const top = Math.max(0, Math.min(target.offsetTop - box.offsetTop - 8, box.scrollHeight - box.clientHeight));
+    const top = Math.max(0, Math.min(target.offsetTop - box.offsetTop - SCROLL_TARGET_INSET_PX, box.scrollHeight - box.clientHeight));
     if (Math.abs(box.scrollTop - top) >= 1) box.scrollTop = top;
   };
   const observer = new ResizeObserver(align);
@@ -260,6 +285,8 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
   const [scrolling, setScrolling] = useState(false);
   const [page, setPage] = useState(0);
   const [pages, setPages] = useState(1);
+  const [回跳起点, set回跳起点] = useState<{ bookId: number; idx: number; offset: number } | null>(null);
+  useEffect(() => { set回跳起点(null); }, [bookId]);
   /** 划线按章存。**无限下滑时屏幕上不止一章**，一个数组装不下——
    *  而滚过去的那几章上的划线不该凭空消失 */
   const [marks, setMarks] = useState<Record<number, Mark[]>>({});
@@ -826,12 +853,6 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
     const box = bodyRef.current;
     if (!box || !有没有正文 || settings.mode === 'page') return;
 
-    /** 顶着视口上沿的那一章 ——「现在读到哪一章」的唯一来源 */
-    const 顶上那一章 = () => {
-      const arts = [...box.querySelectorAll<HTMLElement>('article[data-chapter]')];
-      return arts.findLast((a) => a.offsetTop - box.offsetTop <= box.scrollTop + ANCHOR_SLACK_PX) ?? arts[0] ?? null;
-    };
-
     const onScroll = () => {
       // **接下一章不等那 700ms 的节流**：那个节流是给写库用的，
       // 而这一下要赶在用户真滚到底之前，不然章节交界处会顿一下
@@ -852,7 +873,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
        * `MAX_WINDOW` 那条安全绳当场失效。也别把 `idx` 写回下面那个 effect
        * 的依赖——那等于每认一次章重建一次监听，理由在 `有没有正文` 上面。
        */
-      const art = 顶上那一章();
+      const art = topChapter(box);
       if (art) {
         const ci = Number(art.dataset.chapter);
         if (ci !== idxRef.current) { idxRef.current = ci; setIdx(ci); }
@@ -864,7 +885,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
         if (!box.isConnected) return;
         // 「顶上是哪一段」和「到底了吗」两条判据都在 `core/reading-pos.ts`，
         // 和翻页模式共用同一份——这两件事以前在两个 effect 里各写了一遍
-        const a = 顶上那一章();
+        const a = topChapter(box);
         if (!a) return;
         const ci = Number(a.dataset.chapter);
         const offset = scrollCharacterOffset(box, a);
@@ -907,16 +928,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
     const t = setTimeout(() => {
       const textEl = textRef.current;
       if (!textEl) return;
-      const stride = pageStride(textEl);
-      // 当前这一页第一个露出来的段落。判据和滚动模式是同一条——
-      // 只是「位置」在这里是「第几页」而不是「多少像素」
-      const offset = anchorOffset(
-        [...box.querySelectorAll<HTMLElement>('p[data-offset]')].map((el) => ({
-          offset: Number(el.dataset.offset),
-          pos: Math.floor(el.offsetLeft / stride),
-        })),
-        page,
-      );
+      const offset = pageCharacterOffset(textEl, page);
       // ⚠️ **这个 effect 在刚打开章节时也会跑一次**（page = 0）——
       // `atEndPaging` 里那条 `page > 0` 就是为它设的，理由写在那个函数上面，
       // `reading-pos.test.ts` 钉着
@@ -950,6 +962,27 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
     [chapter, chapters, scrollToChapter],
   );
 
+  const 记下跳转起点 = (to: number, targetOffset?: number) => {
+    const box = bodyRef.current;
+    if (!box || !chapter || to < 0 || to >= chapter.total) return;
+    // 当场读视口，滚动进度写库还有 700ms 的节流。
+    const 分页 = settings.mode === 'page';
+    const article = 分页 ? textRef.current : topChapter(box);
+    if (!article) return;
+    const from = Number(article.dataset.chapter);
+    // 跳转会在目标段上方留白，再跳时仍应记住这一段。
+    const offset = 分页 ? pageCharacterOffset(article, page) : scrollCharacterOffset(box, article, SCROLL_TARGET_INSET_PX);
+    if (from !== to || offset !== targetOffset) set回跳起点({ bookId, idx: from, offset });
+  };
+
+  const 回到刚才 = () => {
+    if (回跳起点?.bookId !== bookId) return;
+    set回跳起点(null);
+    set落点计划(null);
+    bodyRef.current?.focus({ preventScroll: true });
+    go(回跳起点.idx, 回跳起点.offset);
+  };
+
   /**
    * 重新从磁盘读这本书（追更覆盖写之后）。后端和扫描走同一份 `parseAndStore`：
    * 重切章、按标题恢复进度、已读完遇新章自动退回在读。
@@ -974,6 +1007,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
         // 旧章数 = 第一个新章的序号；停在旧最后一章（或更后）才跳
         const newCount = r.from !== null && r.to !== null && r.to > r.from ? r.to - r.from : 0;
         const target = newCount > 0 && cur >= r.from! - 1 ? r.from! : cur;
+        set回跳起点(null);
         setChapters([]);
         setMarks({});
         setIdx(target);
@@ -1202,23 +1236,6 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
     }
     setBookmarks(await rpc<Bookmark[]>('bookmark.list', { bookId }));
   }, [bookId, idx, chapter, bookmarks]);
-
-  /** 一「页」的位移量 = 容器宽 + 列间距（styles.css 里的 4rem） */
-  /**
-   * 一页到下一页的位移 = **一列的宽度 + 列间隙**。
-   *
-   * 原来写的是 `box.clientWidth + 64`，两处都错：
-   *   - `clientWidth` **包含 padding**，而左右翻页模式的 padding 正是用来把内容盒
-   *     收成一列宽的，所以它比一列宽出两倍 padding（实测 914 vs 684）；
-   *   - 间隙硬编码 64，改了 `column-gap` 就对不上。
-   * 位移比列距大 230px 的后果是每翻一页都多走一截：越翻越错位，还会跳过内容。
-   *
-   * 现在直接量文本元素（它就是一列宽）和它自己的 column-gap。
-   */
-  const pageStride = (el: HTMLElement) => {
-    const gap = Number.parseFloat(getComputedStyle(el).columnGap);
-    return el.offsetWidth + (Number.isFinite(gap) ? gap : 64);
-  };
 
   // 左右翻页：一页就是 CSS 多列里的一列，靠位移换页。
   // 不自己按行高算分页——字号行距一变就得重算，而多列由浏览器负责
@@ -1709,7 +1726,12 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
                    * 做完了的动作才顺手收拾。** 没找到就按 Esc 走开的人，
                    * 回来还想接着搜那个词。
                    */
-                  onClick={() => { go(c.idx); setTocOpen(false); setTocFilter(''); }}
+                  onClick={() => {
+                    记下跳转起点(c.idx, 0);
+                    go(c.idx, 0);
+                    setTocOpen(false);
+                    setTocFilter('');
+                  }}
                   title={记号(c.idx) ? c.title + '（' + 记号(c.idx) + '）' : c.title}
                 >
                   <span className="toc-t">{c.title}</span>
@@ -2100,7 +2122,8 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
             层Ref={搜索层}
             搜={(query) => rpc<Hit[]>('search.inBook', { bookId, query })}
             onJump={(h, 词) => {
-              if (h.ordinal === undefined) { go(h.chapterIdx); return; }
+              记下跳转起点(h.chapterIdx, h.ordinal === undefined ? 0 : undefined);
+              if (h.ordinal === undefined) { go(h.chapterIdx, 0); return; }
               set落点计划({ 章: h.chapterIdx, 词, 第几: h.ordinal });
               if (h.chapterIdx !== idx) go(h.chapterIdx);
             }}
@@ -2111,6 +2134,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
         <div
           className={`reader-body${settings.mode === 'page' ? ' page-mode' : settings.mode === 'flow' ? ' flow-mode' : ''}`}
           ref={bodyRef}
+          tabIndex={-1}
           style={{ position: 'relative' }}
           onWheel={onWheel}
           onClick={onBodyClick}
@@ -2338,6 +2362,18 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
             ? { run: () => turn(1), disabled: !chapter || (idx >= chapter.total - 1 && page >= pages - 1), title: '下一页（翻到底会进下一章）' }
             : { run: () => go(idx + 1), disabled: !chapter || idx >= chapter.total - 1, title: `下一章（${键('next')}）` }}
         >
+          {回跳起点?.bookId === bookId && (
+            <button
+              type="button"
+              className="foot-return"
+              onClick={回到刚才}
+              onKeyDown={(e) => {
+                if (e.key === ' ' || e.key === 'Enter') e.stopPropagation();
+              }}
+            >
+              回到刚才的位置
+            </button>
+          )}
           <span className="foot-at">第 {footIdx + 1} / {chapter?.total ?? '…'} 章</span>
           {/* 拖动条**只在松手时才跳章**。原来绑 onChange，拖过去的每一章都会真的
               去读一次正文——12058 章的书上拖一下发几十次请求，界面直接卡住。
@@ -2384,7 +2420,10 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
             // 面板里能删书签，删完右轨那个图标得跟着灭
             void rpc<Bookmark[]>('bookmark.list', { bookId }).then(setBookmarks);
           }}
-          onJump={go}
+          onJump={(to, offset, 划线id) => {
+            if (划线id === undefined) 记下跳转起点(to, offset);
+            go(to, offset);
+          }}
         />
       )}
     </div>
