@@ -22,6 +22,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createRequire } from 'node:module';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 
@@ -58,4 +59,20 @@ test('自检：合成一份坏的，判据要认出来', () => {
   const 出 = 用了产物名模板(坏);
   assert.equal(出.length, 2);
   assert.deepEqual(出.map((x) => x.坏), [true, false]);
+});
+
+test('标签推送才会签来源证明、写草稿和发布，手动运行只上传试包', () => {
+  const { load } = createRequire(import.meta.url)('js-yaml');
+  const workflow = load(readFileSync(join(ROOT, '.github/workflows/release.yml'), 'utf8'));
+  const steps = workflow.jobs.build.steps as Array<{ uses?: string; run?: string; if?: string }>;
+  const guard = "github.event_name == 'push' && github.ref_type == 'tag'";
+  for (const [label, matches] of [
+    ['来源证明', (step: typeof steps[number]) => step.uses?.startsWith('actions/attest-build-provenance@')],
+    ['发布草稿', (step: typeof steps[number]) => step.uses?.startsWith('softprops/action-gh-release@')],
+    ['发布验证后的草稿', (step: typeof steps[number]) => step.run?.includes('release-state.mjs publish')],
+  ] as const) {
+    assert.equal(steps.find(matches)?.if, guard, label);
+  }
+  assert.equal(steps.find((s) => s.uses?.startsWith('actions/upload-artifact@'))?.if,
+    "github.event_name == 'workflow_dispatch'");
 });

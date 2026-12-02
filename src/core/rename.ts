@@ -6,7 +6,9 @@
 //
 // Windows 的坑在这个功能上格外密，逐条都在下面的常量和注释里写明了出处。
 
-import { link, lstat, readdir, stat, unlink } from 'node:fs/promises';
+import { lstat, readdir, stat } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { UNDO_BATCHES, CONFIRM_THRESHOLD } from './rename-options.ts';
 export { UNDO_BATCHES, CONFIRM_THRESHOLD, PRESETS } from './rename-options.ts';
 import { basename, dirname, extname, join } from 'node:path';
@@ -302,7 +304,7 @@ async function entryAt(path: string) {
 }
 
 function sameFile(first: Awaited<ReturnType<typeof entryAt>>, second: Awaited<ReturnType<typeof entryAt>>): boolean {
-  return Boolean(first && second && first.dev === second.dev && first.ino === second.ino);
+  return Boolean(first && second && first.ino !== 0n && first.dev === second.dev && first.ino === second.ino);
 }
 
 async function destinationOccupied(from: string, to: string): Promise<boolean> {
@@ -319,25 +321,75 @@ async function destinationOccupied(from: string, to: string): Promise<boolean> {
 /** 文件移动只完成了一部分，需要保留对应日志供恢复。 */
 class PendingFileMove extends Error {}
 
-/** 同目录硬链接在创建名字时排斥已有目录项，并保留文件内容与元数据。 */
+async function windowsFileOperation(script: string, from: string, to: string): Promise<void> {
+  if (process.platform !== 'win32' || !process.env.SystemRoot) throw new Error('当前平台不支持此安全文件操作');
+  const shell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const command = Buffer.from("$ErrorActionPreference = 'Stop'; " + script, 'utf16le').toString('base64');
+  await promisify(execFile)(shell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', command], {
+    windowsHide: true,
+    env: { ...process.env, SHUZHAI_MOVE_FROM: from, SHUZHAI_MOVE_TO: to },
+  });
+}
+
+// 在 Windows 上，同卷 File.Move 由系统一次完成，目标存在时会失败。
 async function moveToVacantName(from: string, to: string): Promise<void> {
+  if (dirname(from) !== dirname(to)) throw new Error('安全改名只允许在同一目录内执行');
+  const source = await entryAt(from);
   try {
-    await link(from, to);
+    await windowsFileOperation('[IO.File]::Move($env:SHUZHAI_MOVE_FROM, $env:SHUZHAI_MOVE_TO)', from, to);
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'EEXIST') throw new Error(`目标已经有一个 ${basename(to)} 了——不覆盖，这一个跳过了`);
-    if (code === 'ENOTSUP' || code === 'EOPNOTSUPP' || code === 'ENOSYS' || code === 'EXDEV') {
-      throw new Error('这个书库的文件系统不支持安全改名，原文件保留');
+    let destination, current;
+    try { [destination, current] = await Promise.all([entryAt(to), entryAt(from)]); }
+    catch { throw new PendingFileMove(`无法核对改名结果，已保留撤销记录：${to}`); }
+    if (sameFile(source, destination) && !sameFile(source, current)) {
+      throw new PendingFileMove(`改名已移动文件，但未收到完成结果；请从撤销记录恢复 ${to}`);
     }
+    if (destination) throw new Error(`目标已经有一个 ${basename(to)} 了——不覆盖，这一个跳过了`);
     throw error;
   }
-  try {
-    await unlink(from);
-  } catch (error) {
-    // 两个名字可能仍指向同一本书。保留记录和两边的内容，由用户检查后重试撤销。
-    throw new PendingFileMove(`改名未完成，请检查 ${from} 和 ${to}：${String(error)}`);
+}
+
+// 只恢复旧版本的硬链接中断。核对和移除使用同一组句柄，避免按路径删除后来换入的文件。
+const removeLegacyAlias = `
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class LegacyRename {
+  [StructLayout(LayoutKind.Sequential)]
+  struct FileInfo {
+    public uint Attributes, CreatedLow, CreatedHigh, AccessedLow, AccessedHigh,
+      WrittenLow, WrittenHigh, Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+  }
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern SafeFileHandle CreateFile(string path, uint access, uint share, IntPtr security,
+    uint mode, uint flags, IntPtr template);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInfo info);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool SetFileInformationByHandle(SafeFileHandle file, int kind, ref int value, int size);
+  public static void Remove(string alias, string keeper) {
+    const uint ReadAttributes = 0x80, Delete = 0x10000, OpenReparsePoint = 0x200000;
+    const uint ShareReadWrite = 3, ShareDelete = 4, OpenExisting = 3;
+    using (var drop = CreateFile(alias, Delete | ReadAttributes, ShareReadWrite, IntPtr.Zero, OpenExisting, OpenReparsePoint, IntPtr.Zero))
+    using (var keep = CreateFile(keeper, ReadAttributes, ShareReadWrite | ShareDelete, IntPtr.Zero, OpenExisting, OpenReparsePoint, IntPtr.Zero)) {
+      FileInfo a, b;
+      if (drop.IsInvalid || keep.IsInvalid || !GetFileInformationByHandle(drop, out a) || !GetFileInformationByHandle(keep, out b))
+        throw new Win32Exception(Marshal.GetLastWin32Error());
+      if ((a.Attributes & 0x410) != 0 || (b.Attributes & 0x410) != 0 || a.Links < 2
+        || (a.IndexHigh == 0 && a.IndexLow == 0)
+        || a.Volume != b.Volume || a.IndexHigh != b.IndexHigh || a.IndexLow != b.IndexLow)
+        throw new InvalidOperationException("The paths are no longer hard links to one file.");
+      int delete = 1;
+      if (!SetFileInformationByHandle(drop, 4, ref delete, sizeof(int)))
+        throw new Win32Exception(Marshal.GetLastWin32Error());
+    }
   }
 }
+'@
+[LegacyRename]::Remove($env:SHUZHAI_MOVE_FROM, $env:SHUZHAI_MOVE_TO)
+`;
 
 /**
  * 把文件挪到新名字上。**改名和撤销都从这儿走**——两边要的是同一件事，
@@ -451,11 +503,13 @@ async function applyRenameRows(db: DatabaseSync, cache: FileCache | null, rows: 
 /** 普通撤销只留最近 UNDO_BATCHES 批；尚有中转文件或两条硬链接的记录保留。 */
 async function pruneLog(db: DatabaseSync): Promise<void> {
   const old = db.prepare(
-    `select id,old_path,new_path from rename_log where batch_id not in (
+    `select id,old_path,new_path,
+       (undone = 0 and exists(select 1 from book_file f where f.id = file_id and f.path = old_path)) as awaiting_update
+       from rename_log where batch_id not in (
        select batch_id from rename_log group by batch_id
         order by max(id) desc limit ?
      )`,
-  ).all(UNDO_BATCHES) as Array<{id:number;old_path:string;new_path:string}>;
+  ).all(UNDO_BATCHES) as Array<{id:number;old_path:string;new_path:string;awaiting_update:number}>;
   for (const entry of old) {
     const pending = [`${entry.new_path}.renaming-${entry.id}`, `${entry.old_path}.renaming-undo-${entry.id}`];
     if ((await Promise.all(pending.map(path=>stat(path).then(()=>true,()=>false)))).some(Boolean)) continue;
@@ -463,6 +517,7 @@ async function pruneLog(db: DatabaseSync): Promise<void> {
       entryAt(entry.old_path).catch(() => undefined),
       entryAt(entry.new_path).catch(() => undefined),
     ]);
+    if (entry.awaiting_update && !source && destination) continue;
     if (sameFile(source, destination)) {
       if (!caseOnly(entry.old_path, entry.new_path)) continue;
       const names = await readdir(dirname(entry.old_path)).catch(() => undefined);
@@ -512,7 +567,10 @@ async function undoBatchRows(db: DatabaseSync, cache: FileCache | null, batchId:
     try {
       const temporary = [`${e.new_path}.renaming-${e.id}`, `${e.old_path}.renaming-undo-${e.id}`];
       for (const path of temporary) {
-        if (await stat(path).then(() => true, () => false)) {
+        const pending = await entryAt(path);
+        if (pending && sameFile(pending, await entryAt(e.old_path))) {
+          await windowsFileOperation(removeLegacyAlias, path, e.old_path);
+        } else if (pending) {
           await moveFile(path, e.old_path);
         }
       }
@@ -520,14 +578,13 @@ async function undoBatchRows(db: DatabaseSync, cache: FileCache | null, batchId:
       const names = caseOnly(e.old_path, e.new_path) ? await readdir(dirname(e.old_path)) : null;
       const oldExists = names ? names.includes(basename(e.old_path)) : Boolean(await entryAt(e.old_path));
       const newExists = names ? names.includes(basename(e.new_path)) : Boolean(await entryAt(e.new_path));
-      if (oldExists && !newExists) {
-        db.prepare('update book_file set path = ? where id = ?').run(e.old_path, e.file_id);
-        db.prepare('update rename_log set undone = 1 where id = ?').run(e.id);
-        report.ok++;
-        continue;
+      if (oldExists && newExists && sameFile(await entryAt(e.old_path), await entryAt(e.new_path))) {
+        await cache?.release(e.new_path);
+        await windowsFileOperation(removeLegacyAlias, e.new_path, e.old_path);
+      } else if (!oldExists || newExists) {
+        await cache?.release(e.new_path);
+        await moveFile(e.new_path, e.old_path, `undo-${e.id}`);
       }
-      await cache?.release(e.new_path);
-      await moveFile(e.new_path, e.old_path, `undo-${e.id}`);
       db.prepare('update book_file set path = ? where id = ?').run(e.old_path, e.file_id);
       db.prepare('update rename_log set undone = 1 where id = ?').run(e.id);
       report.ok++;

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fork } from 'node:child_process';
+import childProcess from 'node:child_process';
 import { once } from 'node:events';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
@@ -35,18 +36,19 @@ if (childConfig) {
     return statement;
   };
   if (action === 'rename' || action === 'undo') {
-    const originalLink = fs.promises.link;
-    fs.promises.link = async (...args) => {
-      await originalLink(...args);
-      if (point === 'after-link') stop();
-    };
-    const originalUnlink = fs.promises.unlink;
+    const originalExec = childProcess.execFile;
     let moved = 0;
-    fs.promises.unlink = async (...args) => {
-      await originalUnlink(...args);
-      moved++;
-      if ((point === 'first-move' && moved === 1) || (point === 'second-move' && moved === 2)) stop();
-    };
+    childProcess.execFile = ((file: string, args: string[], options: { env: NodeJS.ProcessEnv },
+      callback: (error: Error | null, stdout: string, stderr: string) => void) =>
+      originalExec(file, args, options, (error, stdout, stderr) => {
+        if (!error) {
+          moved++;
+          if (point === 'replace-source') fs.writeFileSync(options.env.SHUZHAI_MOVE_FROM!, 'replacement bytes', { flag: 'wx' });
+          if ((point === 'first-move' && moved === 1) || (point === 'second-move' && moved === 2) ||
+              point === 'replace-source') stop();
+        }
+        callback(error, stdout, stderr);
+      })) as typeof childProcess.execFile;
   }
   const originalSyncRename = fs.renameSync;
   fs.renameSync = (...args) => {
@@ -158,22 +160,65 @@ if (childConfig) {
   test('新名字已创建且原名未移除时强制终止，重开保留文件和恢复记录', async () => {
     const root = fixture('normal-link');
     try {
-      await killAt(root, 'rename', 'after-link');
+      await killAt(root, 'rename', 'after-log');
       const db = openDb(join(root, 'library.db'));
       try {
         const { undoBatch, undoableBatches } = await import('./rename.ts');
         const source = join(root, 'source.txt');
         const target = join(root, 'target.txt');
+        // 模拟旧版本建好目标硬链接、原名仍在时留下的状态。
+        fs.linkSync(source, target);
         assert.equal(fs.readFileSync(source, 'utf8'), 'original bytes');
         assert.equal(fs.readFileSync(target, 'utf8'), 'original bytes');
         assert.equal(undoableBatches(db)[0]?.batchId, 'crash');
-        assert.equal((await undoBatch(db, null, 'crash')).failed.length, 1);
-        fs.unlinkSync(target);
         assert.equal((await undoBatch(db, null, 'crash')).ok, 1);
+        assert.equal(fs.existsSync(target), false);
         assert.equal(fs.readFileSync(source, 'utf8'), 'original bytes');
       } finally { db.close(); }
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
+
+  test('系统移动后同步工具写入新源文件，两份内容保留且撤销拒绝覆盖', async () => {
+    const root = fixture('replacement');
+    try {
+      await killAt(root, 'rename', 'replace-source');
+      const source = join(root, 'source.txt');
+      const target = join(root, 'target.txt');
+      const db = openDb(join(root, 'library.db'));
+      try {
+        const { undoBatch } = await import('./rename.ts');
+        assert.equal((await undoBatch(db, null, 'crash')).failed.length, 1);
+        assert.equal(fs.readFileSync(source, 'utf8'), 'replacement bytes');
+        assert.equal(fs.readFileSync(target, 'utf8'), 'original bytes');
+      } finally { db.close(); }
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
+  for (const stage of ['first', 'second']) {
+    test(`撤销旧版大小写改名的硬链接中断（${stage}）`, async () => {
+      const root = fixture('legacy-case');
+      try {
+        await killAt(root, 'rename', 'after-log');
+        const db = openDb(join(root, 'library.db'));
+        try {
+          const { undoBatch } = await import('./rename.ts');
+          const old = join(root, 'source.txt');
+          const target = join(root, 'SOURCE.txt');
+          const id = (db.prepare('select id from rename_log').get() as { id: number }).id;
+          const temporary = `${target}.renaming-${id}`;
+          fs.linkSync(old, temporary);
+          if (stage === 'second') {
+            fs.unlinkSync(old);
+            fs.linkSync(temporary, target);
+          }
+          const result = await undoBatch(db, null, 'crash');
+          assert.equal(result.ok, 1, JSON.stringify(result));
+          assert.deepEqual(fs.readdirSync(root).filter(name => /^source\.txt($|\.)/i.test(name)), ['source.txt']);
+          assert.equal(fs.readFileSync(old, 'utf8'), 'original bytes');
+        } finally { db.close(); }
+      } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    });
+  }
 
   for (const mode of ['normal', 'case']) {
     test(`撤销 ${mode} 时强制终止后可再次撤销`, async () => {

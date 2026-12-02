@@ -1,6 +1,6 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
+import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -99,6 +99,25 @@ test('只改大小写时，预览、执行和撤销都保留已占用目标里�
   assert.equal(pathOf(book), to);
 });
 
+function interceptMove(hook: (from: string, to: string, complete: boolean) => void) {
+  const original = childProcess.execFile;
+  childProcess.execFile = ((file: string, args: string[], options: { env: NodeJS.ProcessEnv },
+    callback: (error: Error | null, stdout?: string, stderr?: string) => void) => {
+    const { SHUZHAI_MOVE_FROM: from, SHUZHAI_MOVE_TO: to } = options.env;
+    try { hook(from!, to!, false); }
+    catch (error) { callback(error as Error); return; }
+    return original(file, args, options, (error, stdout, stderr) => {
+      if (!error) {
+        try { hook(from!, to!, true); }
+        catch (failure) { callback(failure as Error); return; }
+      }
+      callback(error, stdout, stderr);
+    });
+  }) as typeof childProcess.execFile;
+  syncBuiltinESMExports();
+  return () => { childProcess.execFile = original; syncBuiltinESMExports(); };
+}
+
 test('只改大小写时，中转后出现的目标不被覆盖，原书可从日志恢复', async () => {
   const from = join(lib, '示例书Case.txt');
   const to = join(lib, '示例书CASE.txt');
@@ -106,17 +125,13 @@ test('只改大小写时，中转后出现的目标不被覆盖，原书可从�
   const book = Number(db.prepare('insert into book(title) values(?)').run('示例书CASE').lastInsertRowid);
   db.prepare('insert into book_file(book_id,path,size,mtime,is_primary) values(?,?,0,0,1)').run(book, from);
   const [row] = await previewRename(db, [book], { template: '{title}{ext}' });
-  const unlink = fs.promises.unlink;
-  fs.promises.unlink = async (source) => {
-    await unlink(source);
-    if (source === from) writeFileSync(to, '中转后出现的书');
-  };
-  syncBuiltinESMExports();
+  const restore = interceptMove((source, _destination, complete) => {
+    if (complete && source === from) writeFileSync(to, '中转后出现的书');
+  });
   try {
     assert.equal((await applyRename(db, null, [row], 'case-staged')).ok, 0);
   } finally {
-    fs.promises.unlink = unlink;
-    syncBuiltinESMExports();
+    restore();
   }
   assert.equal(readFileSync(to, 'utf8'), '中转后出现的书');
   assert.equal(pathOf(book), from);
@@ -134,15 +149,12 @@ test('大小写改名及补偿均失败时保留日志和中转文件，故障�
   db.prepare("insert into reading_state(book_id,status) values(?,'none')").run(book);
   db.prepare('insert into book_file(book_id,path,size,mtime,is_primary) values(?,?,10,0,1)').run(book,from);
   const rows = await previewRename(db,[book],{template:'{title}{ext}'});
-  const link = fs.promises.link;
-  let calls=0;
-  fs.promises.link = async (...args) => {
-    if (++calls > 1) throw new Error('故障注入：目标与补偿均失败');
-    await link(...args);
-  };
-  syncBuiltinESMExports();
+  let calls = 0;
+  const restore = interceptMove((_from, _to, complete) => {
+    if (!complete && ++calls > 1) throw new Error('故障注入：目标与补偿均失败');
+  });
   try { assert.equal((await applyRename(db,null,rows,'pending')).ok,0); }
-  finally { fs.promises.link=link; syncBuiltinESMExports(); }
+  finally { restore(); }
   assert.equal((db.prepare("select count(*) n from rename_log where batch_id='pending'").get() as {n:number}).n,1);
   for (let i=0;i<21;i++) db.prepare('insert into rename_log(batch_id,file_id,old_path,new_path) values(?,?,?,?)')
     .run(`later-${i}`,rows[0].fileId,'unused-old','unused-new');
@@ -158,13 +170,10 @@ test('目标在文件系统操作前一刻被占用时，改名和撤销都保�
   const from = join(row.dir, row.oldName);
   const to = join(row.dir, row.newName);
   const original = readFileSync(from);
-  const link = fs.promises.link;
   let occupiedPath = to;
-  fs.promises.link = async (source, destination) => {
-    if (destination === occupiedPath) writeFileSync(occupiedPath, '同时写入的另一本书', { flag: 'wx' });
-    await link(source, destination);
-  };
-  syncBuiltinESMExports();
+  const restore = interceptMove((_source, destination, complete) => {
+    if (!complete && destination === occupiedPath) writeFileSync(occupiedPath, '同时写入的另一本书', { flag: 'wx' });
+  });
   try {
     assert.equal((await applyRename(db, null, [row], 'race')).ok, 0);
     assert.deepEqual(readFileSync(from), original);
@@ -177,35 +186,24 @@ test('目标在文件系统操作前一刻被占用时，改名和撤销都保�
     assert.deepEqual(readFileSync(to), original);
     assert.equal(readFileSync(from, 'utf8'), '同时写入的另一本书');
   } finally {
-    fs.promises.link = link;
-    syncBuiltinESMExports();
+    restore();
   }
 });
 
-test('目标已创建但移除原名失败时保留内容和撤销记录', async () => {
+test('系统已完成移动但进程未返回成功时保留撤销记录', async () => {
   const [row] = await previewRename(db, ids(), { template: '中断-{index}{ext}' });
   const from = join(row.dir, row.oldName);
   const to = join(row.dir, row.newName);
   const original = readFileSync(from);
-  const unlink = fs.promises.unlink;
-  fs.promises.unlink = async (path) => {
-    if (path === from) throw new Error('故障注入：原名未移除');
-    await unlink(path);
-  };
-  syncBuiltinESMExports();
-  try {
-    assert.equal((await applyRename(db, null, [row], 'unlink-failed')).ok, 0);
-  } finally {
-    fs.promises.unlink = unlink;
-    syncBuiltinESMExports();
-  }
-  assert.deepEqual(readFileSync(from), original);
+  const restore = interceptMove((source, _destination, complete) => {
+    if (complete && source === from) throw new Error('故障注入：系统已移动，调用方未收到成功');
+  });
+  try { assert.equal((await applyRename(db, null, [row], 'move-interrupted')).ok, 0); }
+  finally { restore(); }
   assert.deepEqual(readFileSync(to), original);
-  assert.equal(undoableBatches(db)[0]?.batchId, 'unlink-failed');
-  const appendLog = db.prepare('insert into rename_log(batch_id, file_id, old_path, new_path) values(?, ?, ?, ?)');
-  for (let i = 0; i <= UNDO_BATCHES; i++) appendLog.run(`later-${i}`, row.fileId, join(lib, 'missing-old'), join(lib, 'missing-new'));
-  await applyRename(db, null, [], 'prune');
-  assert.ok(db.prepare("select id from rename_log where batch_id = 'unlink-failed'").get());
+  assert.equal(undoableBatches(db)[0]?.batchId, 'move-interrupted');
+  assert.equal((await undoBatch(db, null, 'move-interrupted')).ok, 1);
+  assert.deepEqual(readFileSync(from), original);
 });
 
 test('磁盘已改名而数据库未更新的中断状态可以从日志撤回', async () => {

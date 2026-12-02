@@ -1,5 +1,5 @@
 # Stable tag runs stage verified assets in a draft and then publish automatically.
-# Dispatch on a branch for an artifact-only trial, or select an existing tag to retry its draft.
+# Manual dispatch only uploads trial artifacts. Rerun a tag push run to retry its draft.
 # Run the local Windows package smoke before tagging.
 #
 # ── ⚠️ `npm ci` 之后必须自己下 Electron 的运行时 ──
@@ -66,10 +66,10 @@ jobs:
           cache: npm
 
       - id: resolve
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         run: node .github/scripts/release-version.mjs resolve electron
       - name: Check the remote tag and published release
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_COMMIT: ${{ steps.resolve.outputs.commit }}
@@ -180,21 +180,21 @@ jobs:
       # `subject-checksums` 直接拿 SHA256SUMS.txt 里的 (摘要, 名字) 逐条签，
       # **不需要再去磁盘上找那些文件**，所以 sums 里写的是裸文件名也不要紧。
       #
-      # Tag 运行生成来源证明并发布，分支手动演练只上传 Actions 产物。
+      # Tag 推送生成来源证明并发布，手动演练只上传 Actions 产物。
       - uses: actions/attest-build-provenance@v4
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         with:
           subject-checksums: release/SHA256SUMS.txt
 
       - name: Check the remote tag and published release
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_COMMIT: ${{ steps.resolve.outputs.commit }}
         run: node .github/scripts/release-state.mjs guard
       - name: 检查同一 tag 是否已有 Release
         id: release_state
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
@@ -210,7 +210,7 @@ jobs:
 
       - name: Stage release draft
         id: stage
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         uses: softprops/action-gh-release@v3
         with:
           # 应用内更新要用的两样：latest.yml 写着「去哪儿下、下的是哪个版本」，
@@ -255,7 +255,7 @@ jobs:
             ', steps.ver.outputs.version) || '' }}
 
       - name: Publish the verified draft
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         shell: bash
         env:
           RELEASE_ID: ${{ steps.stage.outputs.id }}
@@ -279,7 +279,7 @@ jobs:
       # 拿它当闸门会误伤）。要判的就是「这个 release 上挂着那三样东西」——
       # 清单（latest.yml）、被下的那个安装包、增量下载用的 blockmap。
       - name: 确认更新器要的东西真的挂在 release 上
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.ver.outputs.version }}

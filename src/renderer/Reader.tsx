@@ -74,6 +74,10 @@ type ReaderChapter = ReturnType<typeof prepareChapter>;
 
 const SCROLL_TARGET_INSET_PX = 8;
 
+function scrollTargetTop(box: HTMLElement, target: HTMLElement): number {
+  return Math.max(0, Math.min(target.offsetTop - box.offsetTop - SCROLL_TARGET_INSET_PX, box.scrollHeight - box.clientHeight));
+}
+
 function topChapter(box: HTMLElement): HTMLElement | null {
   const articles = [...box.querySelectorAll<HTMLElement>('article[data-chapter]')];
   return articles.findLast((art) => art.offsetTop - box.offsetTop <= box.scrollTop + ANCHOR_SLACK_PX)
@@ -111,7 +115,7 @@ function settleScrollTarget(
   box: HTMLElement, article: HTMLElement, target: HTMLElement, onRelease: () => void,
 ): () => void {
   const align = () => {
-    const top = Math.max(0, Math.min(target.offsetTop - box.offsetTop - SCROLL_TARGET_INSET_PX, box.scrollHeight - box.clientHeight));
+    const top = scrollTargetTop(box, target);
     if (Math.abs(box.scrollTop - top) >= 1) box.scrollTop = top;
   };
   const observer = new ResizeObserver(align);
@@ -972,6 +976,15 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
     const article = 分页 ? textRef.current : topChapter(box);
     if (!article) return;
     const from = Number(article.dataset.chapter);
+    if (from === to && targetOffset !== undefined) {
+      const target = article.querySelector<HTMLElement>(`p[data-offset="${targetOffset}"]`);
+      if (targetOffset === 0) {
+        const top = chapters[0]?.idx === from ? 0 : article.offsetTop - box.offsetTop;
+        if (分页 ? page === 0 : Math.abs(box.scrollTop - top) < 2) return;
+      } else if (target && (分页
+        ? Math.floor(target.offsetLeft / pageStride(article)) === page
+        : Math.abs(box.scrollTop - scrollTargetTop(box, target)) < 2)) return;
+    }
     // 跳转会在目标段上方留白，再跳时仍应记住这一段。
     const offset = 分页 ? pageCharacterOffset(article, page) : scrollCharacterOffset(box, article, SCROLL_TARGET_INSET_PX);
     if (from !== to || offset !== targetOffset) set回跳起点({ bookId, idx: from, offset });
@@ -2134,10 +2147,18 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
             层Ref={搜索层}
             搜={(query) => rpc<Hit[]>('search.inBook', { bookId, query })}
             onJump={(h, 词) => {
-              记下跳转起点(h.chapterIdx, h.ordinal === undefined ? 0 : undefined);
-              if (h.ordinal === undefined) { go(h.chapterIdx, 0); return; }
+              const target = chapters.find((c) => c.idx === h.chapterIdx);
+              if (h.ordinal === undefined || target) {
+                const offset = h.ordinal === undefined ? 0 : 第n处(target!.title, target!.paras, 词, h.ordinal);
+                if (offset === null && h.chapterIdx === idx) return;
+                记下跳转起点(h.chapterIdx, offset ?? 0);
+                if (h.chapterIdx !== idx) 手动跳章(h.chapterIdx, offset ?? 0);
+                else go(h.chapterIdx, offset ?? 0);
+                return;
+              }
+              记下跳转起点(h.chapterIdx);
               set落点计划({ 章: h.chapterIdx, 词, 第几: h.ordinal });
-              if (h.chapterIdx !== idx) go(h.chapterIdx);
+              if (h.chapterIdx !== idx) 手动跳章(h.chapterIdx);
             }}
             onClose={() => setFinding(false)}
           />
@@ -2434,7 +2455,8 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
           }}
           onJump={(to, offset, 划线id) => {
             if (划线id === undefined) 记下跳转起点(to, offset);
-            go(to, offset);
+            if (to !== idx) 手动跳章(to, offset);
+            else go(to, offset);
           }}
         />
       )}

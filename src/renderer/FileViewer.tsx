@@ -2935,7 +2935,8 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
             搜={(q) => 搜正文.current(q)}
             上限={搜索上限}
             onJump={(h, 词) => {
-              api.current.goto?.(h.chapterIdx);
+              if (h.chapterIdx !== 当前位置) 手动定位('goto', h.chapterIdx);
+              else api.current.goto?.(h.chapterIdx);
               if (h.ordinal !== undefined) 定位到处.current(h.chapterIdx, 词, h.ordinal);
               只开一个(null);
             }}
@@ -2956,7 +2957,8 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
             chapters={toc.map((c) => ({ idx: c.index, title: c.label.trim() }))}
             兜底位置名={(i) => (viewer === 'pdf' ? `第 ${i} 页` : `第 ${i + 1} 节`)}
             onJump={(idx, _off, 划线id) => {
-              api.current.goto?.(idx);
+              if (idx !== 当前位置) 手动定位('goto', idx);
+              else api.current.goto?.(idx);
               只开一个(null);
               if (划线id !== undefined) 定位到.current(划线id);
             }}

@@ -245,6 +245,8 @@ step(
 );
 
 const 回跳键 = '.reader-foot .foot-return';
+const 重复点击 = 跨条 && await 搜(txt词) && await 点第k条(跨 + 1);
+await wait(250);
 const 翻了 = await ev("(() => { const b=document.querySelector('.reader-foot > button:last-child');"
   + " if (!b || b.disabled) return false; b.click(); return true; })()");
 const 翻到下一章 = 跨条 && await until(`!!document.querySelector('article[data-chapter="${跨条.chapterIdx + 1}"]')`);
@@ -256,8 +258,8 @@ const 已回跳 = 起点 && 能回跳 && await until(async () => {
   回跳落点 = await 读落点(txt词, 2);
   return 回跳落点?.章 === 起点.章 && 回跳落点.差 !== null && Math.abs(回跳落点.差) <= 4;
 });
-step('搜索跨章后翻页，仍可用空格返回原段落',
-  !!起点 && !!翻了 && !!翻到下一章 && !!已回跳,
+step('跨章搜索后重复点击同一命中，再翻页，仍可用空格返回原段落',
+  !!起点 && !!重复点击 && !!翻了 && !!翻到下一章 && !!已回跳,
   回跳落点 ? `第 ${回跳落点.章} 章，差 ${回跳落点.差}px` : '量不到',
 );
 
