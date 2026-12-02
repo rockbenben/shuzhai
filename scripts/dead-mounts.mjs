@@ -62,28 +62,31 @@ if (files.length < 10 || declCount < 30) {
 }
 
 
-// ── 全部 setter 调用，扫一遍收齐 ────────────────────────
-// 不要按 setter 名逐个正则扫全文：206 个声明 × 226 KB = 42 MB 的重复扫描，
-// 而且随 src/renderer 变大而变坏。一遍分好组，后面查表
-const callsBySetter = new Map();
-for (const [, setter, args] of all.matchAll(/\b(set[A-Z]\w*)\(([^)]*)\)/g)) {
-  let list = callsBySetter.get(setter);
-  if (!list) callsBySetter.set(setter, (list = []));
-  list.push(args);
-}
-
 /** 只是「关掉」的赋值。全部调用都长这样 = 这个 state 永远打不开 */
 const CLOSING = /^\s*(null|undefined|false|\[\]|''|""|0)\s*$/;
 
 /** 判据本身。抽成函数**只为一件事**：自检能拿合成的坏例子喂它 */
-function findDead(pairs, calls) {
+function findDead(pairs) {
   const out = [];
   for (const [file, src] of pairs) {
-    for (const [, name, setter] of src.matchAll(new RegExp(DECL_RE.source, 'g'))) {
+    // 同名 setter 只在声明它的文件里查。then(setter) 也会收到非空结果。
+    const calls = new Map();
+    for (const [, setter, args] of src.matchAll(/\b(set[A-Z]\w*)\(([^)]*)\)/g)) {
+      let list = calls.get(setter);
+      if (!list) calls.set(setter, (list = []));
+      list.push(args);
+    }
+    const promiseSetters = new Set(Array.from(src.matchAll(/\.then\(\s*(set[A-Z]\w*)\s*[,)]/g), (m) => m[1]));
+    for (const decl of src.matchAll(new RegExp(DECL_RE.source, 'g'))) {
+      const [, name, setter] = decl;
+      const init = src.slice(decl.index + decl[0].length).match(/^\s*(?:<[^;]*?>\s*)?\(([^()]*?)\)/);
+      if (!init || (init[1].trim() && !CLOSING.test(init[1]))) continue;
       // 只看「拿它当渲染条件」的 state——纯数据 state（列表、草稿）不在这一类里
       if (!new RegExp(`\\{\\s*${name}\\s*(!==\\s*null\\s*)?&&|\\{${name}\\s*\\?`).test(src)) continue;
       const list = calls.get(setter) ?? [];
-      if (list.every((a) => CLOSING.test(a))) out.push({ file, name, setter, n: list.length });
+      if (!promiseSetters.has(setter) && list.every((a) => CLOSING.test(a))) {
+        out.push({ file, name, setter, n: list.length });
+      }
     }
   }
   return out;
@@ -103,8 +106,18 @@ const DECOY = [[
   '(诱饵)',
   `const [ghostDialog, setGhostDialog] = useState(null);
    {ghostDialog && <GhostDialog onClose={() => setGhostDialog(null)} />}`,
+], [
+  '(异步打开)',
+  `const [ghostDialog, setGhostDialog] = useState(null);
+   load().then(setGhostDialog);
+   {ghostDialog && <Dialog onClose={() => setGhostDialog(null)} />}`,
+], [
+  '(初始打开)',
+  `const [busy, setBusy] = useState(true);
+   {busy && <Spinner onDone={() => setBusy(false)} />}`,
 ]];
-if (findDead(DECOY, new Map([['setGhostDialog', ['null']]])).length !== 1) {
+const decoyHits = findDead(DECOY);
+if (decoyHits.length !== 1 || decoyHits[0].file !== '(诱饵)') {
   console.error('✗ 自检没过：合成的「挂不上的组件」都抓不到，这个脚本的判据已经失效了');
   process.exit(2);
 }
@@ -122,13 +135,13 @@ const DECOY_WRAPPED = [['(跨行诱饵)',
      useState(null);
    {wrapped && <WrappedDialog onClose={() => setWrapped(null)} />}`,
 ]];
-if (findDead(DECOY_WRAPPED, new Map([['setWrapped', ['null']]])).length !== 1) {
+if (findDead(DECOY_WRAPPED).length !== 1) {
   console.error('✗ 自检没过：`=` 换行的 useState 认不出来——判据又变回按行匹配了');
   process.exit(2);
 }
 console.log(`自检通过：${files.length} 个文件、${declCount} 个 useState，诱饵也抓到了`);
 
-const dead = findDead(sources, callsBySetter);
+const dead = findDead(sources);
 
 /*
  * ── 第二类：**能存不能筛的阅读状态** ──────────────────────────

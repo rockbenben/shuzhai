@@ -496,8 +496,7 @@ export function App() {
     && (!!backupError || !backupPrompted);
   const [editing, setEditing] = useState<number | null>(null);
   const [ruleFor, setRuleFor] = useState<{ id: number; title: string } | null>(null);
-  /** 从阅读器目录打开的规则编辑器：改完要退出旧阅读器、按新目录重开 */
-  const ruleFromReader = useRef<number | null>(null);
+  const ruleCloseButton = useRef<HTMLButtonElement>(null);
   const [linksFor, setLinksFor] = useState<{ id: number; title: string } | null>(null);
   const [renaming, setRenaming] = useState<number[] | null>(null);
   const batchButton = useRef<HTMLButtonElement>(null);
@@ -602,7 +601,7 @@ export function App() {
       [rating, () => setRating(null)],
       [exporting, () => setExporting(null)],
       [linksFor, () => setLinksFor(null)],
-      [ruleFor, () => setRuleFor(null)],
+      [ruleFor, () => ruleCloseButton.current?.click()],
       [renaming, () => setRenaming(null)],
       [editing, () => setEditing(null)],
       [editCat, () => setEditCat(null)],
@@ -619,10 +618,12 @@ export function App() {
        * 谁处理了谁 `preventDefault()`。
        */
       if (e.defaultPrevented) return;
-      const closeTop = layers.find(([open]) => open !== null)?.[1];
-      if (!closeTop) return;
+      const top = layers.find(([open]) => open !== null);
+      if (!top) return;
       e.preventDefault();
-      closeTop();
+      top[1]();
+      // 规则弹窗由关闭按钮按保存状态决定能否关闭，以及是否刷新当前阅读器。
+      if (top[0] === ruleFor) return;
       /*
        * **Esc 也要刷新书架。** 每个弹窗的 `onClose(changed)` 都带着「改没改过」
        * 回来，App 据此决定要不要 refresh；而这里只调裸 setter，那条信息就丢了——
@@ -1344,12 +1345,12 @@ export function App() {
       )}
       {ruleFor && (
         <RuleEditor
+          key={ruleFor.id}
+          closeButtonRef={ruleCloseButton}
           bookId={ruleFor.id}
           bookTitle={ruleFor.title}
           onClose={(c) => {
             setRuleFor(null);
-            const back = ruleFromReader.current;
-            ruleFromReader.current = null;
             if (c) void refresh();
             /*
              * **从阅读器打开的：旧章节表已经过期。** 规则改了之后阅读器里
@@ -1357,8 +1358,8 @@ export function App() {
              * 等 `打开别的书` 把新的 `reading`（重解析后的位置）落下来，
              * 再换一个 Reader 实例——只改 props 的话 React 会复用旧实例。
              */
-            if (c && back !== null) {
-              void 打开别的书(back).then(() => setReaderReload((n) => n + 1));
+            if (c && reading?.id === ruleFor.id) {
+              void 打开别的书(ruleFor.id).then(() => setReaderReload((n) => n + 1));
             }
           }}
         />
@@ -1409,10 +1410,7 @@ export function App() {
         onOpenBook={打开别的书}
         // 就地盖编辑弹窗，不退出阅读器（位置边读边存，关了弹窗还在这本书里）
         onEdit={() => setEditing(reading.id)}
-        onChapters={(title) => {
-          ruleFromReader.current = reading.id;
-          setRuleFor({ id: reading.id, title });
-        }}
+        onChapters={(title) => setRuleFor({ id: reading.id, title })}
         onExit={() => {
           setReading(null);
           void refresh();

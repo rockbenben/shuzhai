@@ -5,11 +5,14 @@
 // 随便试，试坏了没有代价。
 
 import type { DatabaseSync } from 'node:sqlite';
-import { parseChapters, type ParseRule } from './chapter.ts';
+import { parseChapters, type ParseResult, type ParseRule } from './chapter.ts';
 import { suggestRules, type Suggestion } from './suggest.ts';
-import { parseAndStore, 这本书的编码 } from './scan.ts';
+import { replaceChapterIndex, 这本书的编码 } from './scan.ts';
 import { readBook } from './reader.ts';
 import { readBookRule, saveBookRule } from './book-rule.ts';
+import { formatOf } from './book-format.ts';
+import { decodeText } from './encoding.ts';
+import { countWords } from './filename.ts';
 
 /** 预览里最多列几个标题。spec §2.2 写的是「前 20 章标题」 */
 const PREVIEW_TITLES = 20;
@@ -55,6 +58,7 @@ function primaryFile(db: DatabaseSync, bookId: number): { id: number; path: stri
         : `找不到这本书（id ${bookId}）`,
     );
   }
+  if (formatOf(row.path) !== 'text') throw new Error('只有纯文本书籍可以使用章节规则。');
   return row;
 }
 
@@ -68,20 +72,19 @@ export async function previewChapters(
   pattern?: string,
   keepShortChapters = readBookRule(db, bookId)?.keep_short_chapters === 1,
 ): Promise<ParsePreview> {
-  const { id: fileId, path } = primaryFile(db, bookId);
-  const buf = await readBook(path);
-  /*
-   * ⚠️ **编码要和落库那一条路完全一致**（`这本书的编码`）。
-   *
-   * 原来这里用的是**自动探测**，而落库（`parseAndStore`）认的是**用户锁定的那个**——
-   * 两套编码。于是手工指定过编码的书，预览按 utf-8 解显示「切出 2 章」，
-   * 点「应用」按 gb18030 解，**章节表被替换成一个「未识别章节 1」**，
-   * 而界面照样报「切出 2 章」。预览在骗人，正是这个功能最不能有的毛病。
-   */
-  const encoding = 这本书的编码(db, fileId, buf);
   const rules = pattern ? [compile(pattern, keepShortChapters)] : undefined;
-  const { chapters, recognized, ruleName, titleHits } = parseChapters(buf, encoding, rules);
+  const { parsed } = await parseRuleSource(db, bookId, rules);
+  return summarize(parsed);
+}
 
+async function parseRuleSource(db: DatabaseSync, bookId: number, rules?: ParseRule[]) {
+  const file = primaryFile(db, bookId);
+  const buf = await readBook(file.path);
+  const encoding = 这本书的编码(db, file.id, buf);
+  return { file, buf, encoding, parsed: parseChapters(buf, encoding, rules) };
+}
+
+function summarize({ chapters, recognized, ruleName, titleHits }: ParseResult): ParsePreview {
   return {
     count: chapters.length,
     titles: chapters.slice(0, PREVIEW_TITLES).map((c) => c.title),
@@ -106,7 +109,7 @@ export async function suggestForBook(db: DatabaseSync, bookId: number): Promise<
  * 确认应用：按这条规则重新切章并落库，同时把规则记在这本书上，
  * 以后这本书重新解析（比如追更）都用它。
  *
- * 进度按 spec §2.3 恢复——这一步和扫描走的是同一个 `parseAndStore`，
+ * 进度按 spec §2.3 恢复——这一步和扫描走的是同一个 `replaceChapterIndex`，
  * 不另写一份，否则「换了规则之后进度怎么办」会有两套答案。
  */
 export async function applyRule(
@@ -115,20 +118,7 @@ export async function applyRule(
   pattern: string,
   keepShortChapters = readBookRule(db, bookId)?.keep_short_chapters === 1,
 ): Promise<ParsePreview> {
-  const rule = compile(pattern, keepShortChapters);
-  const { id: fileId, path } = primaryFile(db, bookId);
-
-  const r = await parseAndStore(db, fileId, path, [rule]);
-  db.prepare(
-    `update book_file set chapter_count = ?, word_count = ?, encoding = ?,
-            status = 'ok', parse_error = null, failed_at = null,
-            parsed_at = datetime('now') where id = ?`,
-  ).run(r.chapters, r.words, r.encoding, fileId);
-
-  // 一本书只留一条自定义规则，改了就覆盖——留一串历史规则没人看得懂哪条在生效
-  saveBookRule(db, bookId, pattern, keepShortChapters);
-
-  return previewChapters(db, bookId, pattern, keepShortChapters);
+  return changeRule(db, bookId, pattern, keepShortChapters);
 }
 
 // 「这本书用哪条规则」只此一份，见 `book-rule.ts`。这里转出去是为了让 rpc
@@ -137,13 +127,18 @@ export { bookRule } from './book-rule.ts';
 
 /** 去掉自定义规则，回到内置规则重新解析 */
 export async function clearRule(db: DatabaseSync, bookId: number): Promise<ParsePreview> {
-  db.prepare("delete from parse_rule where book_id = ? and scope = 'book'").run(bookId);
-  const { id: fileId, path } = primaryFile(db, bookId);
-  const r = await parseAndStore(db, fileId, path);
-  db.prepare(
-    `update book_file set chapter_count = ?, word_count = ?, encoding = ?,
-            status = 'ok', parse_error = null, failed_at = null,
-            parsed_at = datetime('now') where id = ?`,
-  ).run(r.chapters, r.words, r.encoding, fileId);
-  return previewChapters(db, bookId);
+  return changeRule(db, bookId, undefined, false);
+}
+
+async function changeRule(db: DatabaseSync, bookId: number, pattern: string | undefined, keepShortChapters: boolean) {
+  const rules = pattern === undefined ? undefined : [compile(pattern, keepShortChapters)];
+  const { file, buf, encoding, parsed } = await parseRuleSource(db, bookId, rules);
+  const words = countWords(decodeText(buf, encoding));
+  replaceChapterIndex(db, file.id, { chapters: parsed.chapters, words, encoding }, () => {
+    const current = primaryFile(db, bookId);
+    if (current.id !== file.id || current.path !== file.path) throw new Error('主文件已更换，请重新预览章节规则。');
+    if (pattern !== undefined) saveBookRule(db, bookId, pattern, keepShortChapters);
+    else db.prepare("delete from parse_rule where book_id = ? and scope = 'book'").run(bookId);
+  });
+  return summarize(parsed);
 }

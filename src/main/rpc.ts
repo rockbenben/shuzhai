@@ -722,14 +722,11 @@ export function createRpc(
       const changed = st.size !== file.size || Math.floor(st.mtimeMs) !== file.mtime;
       if (!changed || checkOnly) return { changed, from: file.chapterCount, to: null };
       await cache.release(file.path);
-      const r = await parseAndStore(db, file.id, file.path);
       const hash = await fingerprint(file.path, st.size);
+      const r = await parseAndStore(db, file.id, file.path);
       db.prepare(
-        `update book_file set size = ?, mtime = ?, content_hash = ?, encoding = ?,
-                word_count = ?, chapter_count = ?, status = 'ok',
-                parse_error = null, failed_at = null, parsed_at = datetime('now')
-          where id = ?`,
-      ).run(st.size, Math.floor(st.mtimeMs), hash, r.encoding, r.words, r.chapters, file.id);
+        'update book_file set size = ?, mtime = ?, content_hash = ? where id = ?',
+      ).run(st.size, Math.floor(st.mtimeMs), hash, file.id);
       return { changed: true, from: file.chapterCount, to: r.chapters };
     },
 

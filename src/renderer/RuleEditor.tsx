@@ -1,19 +1,27 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState, type Ref } from 'react';
+import type { ParsePreview } from '../core/reparse.ts';
 import { rpc } from './rpc.ts';
 import type { Suggestion } from '../core/suggest.ts';
 
-interface Preview {
-  count: number;
-  titles: string[];
-  recognized: boolean;
-  ruleName: string;
-  /** 这条规则认出了几行标题；0 = 一条都没认出来（`recognized` 挡不住按卷兜底） */
-  titleHits: number;
+interface RulePreview {
+  pattern: string;
+  result?: ParsePreview;
+  error?: string;
+}
+
+async function previewRule(bookId: number, pattern: string): Promise<RulePreview> {
+  try {
+    const result = await rpc<ParsePreview>('chapter.preview', { bookId, pattern: pattern || undefined });
+    return { pattern, result };
+  } catch (e) {
+    return { pattern, error: (e as Error).message };
+  }
 }
 
 interface Props {
   bookId: number;
   bookTitle: string;
+  closeButtonRef: Ref<HTMLButtonElement>;
   onClose: (changed: boolean) => void;
 }
 
@@ -39,64 +47,41 @@ const RULE_PRESETS: Array<{ label: string; pattern: string }> = [
  * 章节规则编辑器（spec §2.2）。
  * 形状由一条规矩定死：**先预览，确认了才落库**。所以「应用」按钮在预览出来之前不可点。
  */
-export function RuleEditor({ bookId, bookTitle, onClose }: Props) {
-  const [pattern, setPattern] = useState('');
-  const [saved, setSaved] = useState<string | null>(null);
-  const [preview, setPreview] = useState<Preview | null>(null);
-  /**
-   * 这份预览是拿哪条 pattern 算出来的。
-   *
-   * ⚠️ **不能只看「preview 非空」就允许应用。** 预览是 350ms 防抖的，用户敲完
-   * 立刻点「应用」时手里还是上一条规则的预览——旧版会拿旧结论放行，于是
-   * 「先预览再落库」这句话在新规则上是假的。零章确认也靠它判断，先钉住。
-   */
-  const [previewOf, setPreviewOf] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+export function RuleEditor({ bookId, bookTitle, closeButtonRef, onClose }: Props) {
+  const [stored, setStored] = useState<RulePreview | null>(null);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [trial, setTrial] = useState<RulePreview | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [changed, setChanged] = useState(false);
-  /** 一条标题都没认出来的规则，先问一句再落库 */
   const [确认未识别, set确认未识别] = useState(false);
-  /** null = 还在算。空数组 = 算完了但一条都没猜出来 */
   const [suggests, setSuggests] = useState<Suggestion[] | null>(null);
-  /**
-   * 打开这个弹窗时这本书**本来**切成几章、认没认出来。
-   *
-   * 有了它才能把建议说成人话：「切成 45 章」对一个不知道自己书里有多少章的人
-   * 没有意义，「比现在少 34 章」才有。也才能在书本来就切得好的时候先说一句
-   * 「不用动」——多数人点开「章节」只是想看看，不是来写正则的。
-   */
-  const [base, setBase] = useState<{ count: number; recognized: boolean } | null>(null);
 
-  const runPreview = useCallback(
-    async (p: string) => {
-      setError(null);
-      try {
-        setPreview(await rpc<Preview>('chapter.preview', { bookId, pattern: p || undefined }));
-        setPreviewOf(p);
-      } catch (e) {
-        setPreview(null);
-        setPreviewOf(null);
-        setError((e as Error).message);
-      }
-    },
-    [bookId],
-  );
+  const saved = stored?.pattern ?? '';
+  const pattern = draft ?? saved;
+  const current = pattern === saved ? stored : trial?.pattern === pattern ? trial : null;
+  const preview = current?.result;
+  const base = stored?.result;
+  const error = actionError ?? current?.error;
+  const locked = busy || !stored;
 
   useEffect(() => {
+    let active = true;
     void (async () => {
-      const cur = await rpc<string | null>('chapter.rule', { bookId });
-      setSaved(cur);
-      setPattern(cur ?? '');
-      const p = await rpc<Preview>('chapter.preview', { bookId, pattern: cur ?? undefined });
-      setPreview(p);
-      setPreviewOf(cur ?? '');
-      // 记下「本来的样子」，后面所有说法都拿它当参照
-      setBase({ count: p.count, recognized: p.recognized });
+      try {
+        const pattern = (await rpc<string | null>('chapter.rule', { bookId })) ?? '';
+        if (!active) return;
+        const initial = { pattern };
+        setStored(initial);
+        const loaded = await previewRule(bookId, pattern);
+        // 初始预览较慢时，保留用户在此期间已经提交的新目录。
+        if (active) setStored((previous) => previous === initial ? loaded : previous);
+      } catch (e) {
+        if (active) setActionError((e as Error).message);
+      }
     })();
+    return () => { active = false; };
   }, [bookId]);
-
-  // 规则一改，刚才那份「零章确认」就作废——它问的是上一条规则
-  useEffect(() => { set确认未识别(false); }, [pattern]);
 
   // 猜规则要整本扫一遍（34MB 的书约 0.8 秒），和上面的预览并行跑，别让它卡住开场
   useEffect(() => {
@@ -107,22 +92,38 @@ export function RuleEditor({ bookId, bookTitle, onClose }: Props) {
     return () => { alive = false; };
   }, [bookId]);
 
-  // 边打字边预览，但等手停下来再算——每敲一个字就整本重解析太浪费
   useEffect(() => {
-    const t = setTimeout(() => void runPreview(pattern), 350);
-    return () => clearTimeout(t);
-  }, [pattern, runPreview]);
+    if (draft === null || draft === saved) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      const next = await previewRule(bookId, draft);
+      if (active) setTrial(next);
+    }, 350);
+    return () => { active = false; clearTimeout(timer); };
+  }, [bookId, draft, saved]);
 
-  const apply = async () => {
+  const edit = (value: string) => {
+    if (value === pattern) return;
+    setDraft(value);
+    setTrial(null);
+    setActionError(null);
+    set确认未识别(false);
+  };
+
+  const save = async (next: string | null) => {
     setBusy(true);
-    setError(null);
+    setActionError(null);
+    set确认未识别(false);
     try {
-      setPreview(await rpc<Preview>('chapter.applyRule', { bookId, pattern }));
-      setPreviewOf(pattern);
-      setSaved(pattern);
+      const result = next === null
+        ? await rpc<ParsePreview>('chapter.clearRule', { bookId })
+        : await rpc<ParsePreview>('chapter.applyRule', { bookId, pattern: next });
+      setStored({ pattern: next ?? '', result });
+      setDraft(null);
+      setTrial(null);
       setChanged(true);
     } catch (e) {
-      setError((e as Error).message);
+      setActionError((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -136,36 +137,26 @@ export function RuleEditor({ bookId, bookTitle, onClose }: Props) {
    * 还点下去，多半是没意识到这件事会跟着书走。
    */
   const 申请应用 = () => {
-    if (!preview || previewOf !== pattern) return;
+    if (!preview || locked) return;
     /*
      * **判据是「这条规则认出几行标题」，不是 `recognized`。**
      * 一本有卷标记的书，一条啥都不匹配的自定义规则会被按卷兜底接住：
      * `recognized` 是 true、`ruleName` 是 `volume-only`，而用户写的正则
      * 一行都没命中。按 `recognized` 判会直接放行——走查里当场撞上过。
      */
-    if (preview.titleHits === 0 && pattern !== (saved ?? '')) {
+    if (preview.titleHits === 0 && pattern !== saved) {
       set确认未识别(true);
       return;
     }
-    void apply();
+    void save(pattern);
   };
 
-  const clear = async () => {
-    setBusy(true);
-    try {
-      setPreview(await rpc<Preview>('chapter.clearRule', { bookId }));
-      setSaved(null);
-      setPattern('');
-      setChanged(true);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
+  const requestClose = () => {
+    if (!busy) onClose(changed);
   };
 
   return (
-    <div className="modal-backdrop" onClick={() => onClose(changed)}>
+    <div className="modal-backdrop" onClick={requestClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <h2>章节怎么切 · {bookTitle}</h2>
         {/*
@@ -177,9 +168,9 @@ export function RuleEditor({ bookId, bookTitle, onClose }: Props) {
           * 一个没坏的东西。
           */}
         <p className="muted" style={{ margin: '0 0 0.8rem', fontSize: '0.85rem' }}>
-          {base === null ? (
-            '正在看这本书现在切成几章…'
-          ) : base.recognized && base.count > 1 ? (
+          {!base ? (
+            stored?.error || actionError ? null : '正在看这本书现在切成几章…'
+          ) : base.recognized ? (
             <>
               这本书现在切成 <strong>{base.count} 章</strong>，标题也认出来了。只有当你觉得下面这份目录不对，才需要动它——
               <strong>换规则会先试算给你看，不满意就别点应用。</strong>
@@ -215,12 +206,13 @@ export function RuleEditor({ bookId, bookTitle, onClose }: Props) {
                * 剁碎，而原来它们和真正有用的建议长得一模一样（都是「11 章 + 几个
                * 例子」）。不认识正则的人只能挨个点，点错了就得再点回来。
                */
-              const worse = base !== null && base.recognized && s.hits < base.count * 0.6;
+              const worse = base?.recognized && s.hits < base.count * 0.6;
               return (
                 <button
                   key={s.pattern}
                   className="suggest"
-                  onClick={() => setPattern(s.pattern)}
+                  disabled={locked}
+                  onClick={() => edit(s.pattern)}
                   title={s.pattern}
                 >
                   <span className="suggest-n">
@@ -244,7 +236,7 @@ export function RuleEditor({ bookId, bookTitle, onClose }: Props) {
               这本书里没找到反复出现的标题格式，试试这些常见写法：
             </span>
             {RULE_PRESETS.map((p) => (
-              <button key={p.label} onClick={() => setPattern(p.pattern)} style={{ fontSize: '0.82rem' }}>
+              <button key={p.label} disabled={locked} onClick={() => edit(p.pattern)} style={{ fontSize: '0.82rem' }}>
                 {p.label}
               </button>
             ))}
@@ -263,7 +255,8 @@ export function RuleEditor({ bookId, bookTitle, onClose }: Props) {
           </summary>
           <input
             value={pattern}
-            onChange={(e) => setPattern(e.target.value)}
+            disabled={locked}
+            onChange={(e) => edit(e.target.value)}
             placeholder="留空就用内置规则。正则匹配的是正文的每一行文字。"
             style={{ width: '100%', fontFamily: 'ui-monospace, monospace' }}
           />
@@ -271,16 +264,17 @@ export function RuleEditor({ bookId, bookTitle, onClose }: Props) {
 
         {error && <p className="danger" style={{ marginBottom: 0 }}>{error}</p>}
 
-        {preview && !error && (
+        {!current && !actionError && draft !== null && <p className="muted" role="status">正在试算章节…</p>}
+        {preview && (
           <div className="card" style={{ marginTop: '.7rem' }}>
             <strong>
               {/* 「将切出」对没改过任何东西的人是句怪话——那是现状不是「将」 */}
-              {pattern === (saved ?? '') ? '现在切成' : '会切成'} {preview.count} 章
+              {pattern === saved ? '现在切成' : '会切成'} {preview.count} 章
               {/* 「按固定字数硬分的段」开场已经说过一次了，没改过规则就别在这里再说第二遍。
                   零命中要照实说：`recognized` 为 true 也可能是按卷兜底接住了 */}
-              {pattern !== (saved ?? '') && preview.recognized && preview.titleHits === 0
+              {pattern !== saved && preview.recognized && preview.titleHits === 0
                 && '——你的规则一条标题都没认出来，这是按卷切的'}
-              {pattern !== (saved ?? '') && !preview.recognized
+              {pattern !== saved && !preview.recognized
                 && (preview.titleHits === 0
                   ? '——一条标题都没认出来，这是按固定字数硬分的段'
                   : `——只认出 ${preview.titleHits} 行标题，够不上目录，这是按固定字数硬分的段`)}
@@ -312,7 +306,7 @@ export function RuleEditor({ bookId, bookTitle, onClose }: Props) {
               <button
                 className="danger"
                 disabled={busy}
-                onClick={() => { set确认未识别(false); void apply(); }}
+                onClick={() => void save(pattern)}
               >
                 仍然应用
               </button>
@@ -326,17 +320,16 @@ export function RuleEditor({ bookId, bookTitle, onClose }: Props) {
             全部意义就是点那一下。同一个 class 已经在设置 / 编辑 / 正文净化上用着 */}
         <div className="row modal-actions" style={{ justifyContent: 'flex-end' }}>
           {saved && (
-            <button onClick={clear} disabled={busy}>
+            <button onClick={() => void save(null)} disabled={busy}>
               清除自定义规则
             </button>
           )}
           <span style={{ flex: 1 }} />
-          <button onClick={() => onClose(changed)}>关闭</button>
+          <button ref={closeButtonRef} onClick={requestClose} disabled={busy}>关闭</button>
           <button
             className="primary"
             onClick={申请应用}
-            disabled={busy || !pattern || !preview || previewOf !== pattern || !!error
-              || pattern === saved || 确认未识别}
+            disabled={locked || !pattern || !preview || pattern === saved || 确认未识别}
           >
             {pattern === saved && saved ? '已应用' : '应用这条规则'}
           </button>

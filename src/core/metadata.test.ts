@@ -124,6 +124,16 @@ test('手动指定编码后，重新解析不再拿探测结果盖掉它', async
   );
 });
 
+test('切回自动编码时读不到文件，保留上次成功解析的编码和锁定状态', async () => {
+  const [bookId] = ids();
+  assert.equal((await reparseBooks(db, [bookId], 'gb18030')).ok, 1);
+  db.prepare('update book_file set path = ? where book_id = ?').run(join(lib, '离线.txt'), bookId);
+  assert.equal((await reparseBooks(db, [bookId], 'auto')).failed.length, 1);
+  const file = db.prepare('select encoding, encoding_locked from book_file where book_id = ?').get(bookId);
+  assert.equal(file?.encoding, 'gb18030');
+  assert.equal(file?.encoding_locked, 1);
+});
+
 test('自定义章节规则在重新解析时会被沿用', async () => {
   const [a] = ids();
   db.prepare(

@@ -1,12 +1,12 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { openDb } from './db.ts';
 import { scanRoot } from './scan.ts';
-import { previewChapters, applyRule, bookRule, clearRule } from './reparse.ts';
+import { previewChapters, suggestForBook, applyRule, bookRule, clearRule } from './reparse.ts';
 import { addManualBook } from './manual.ts';
 import { reparseBooks } from './metadata.ts';
 import { exportBackup, importBackup } from './backup.ts';
@@ -141,6 +141,58 @@ test('清掉自定义规则会回到内置规则', async () => {
   const p = await clearRule(db, bookId);
   assert.equal(bookRule(db, bookId), null);
   assert.equal(p.recognized, false, '内置规则依然认不出，回到机械分段');
+});
+
+test('原文件暂时离线时，清除失败仍保留原来的章节规则和目录', async () => {
+  await applyRule(db, bookId, '^@@@', true);
+  const { path } = db.prepare('select path from book_file').get() as { path: string };
+  renameSync(path, path + '.offline');
+  await assert.rejects(clearRule(db, bookId));
+  assert.equal(bookRule(db, bookId), '^@@@');
+  assert.equal(db.prepare('select keep_short_chapters from parse_rule').get()?.keep_short_chapters, 1);
+  assert.equal(chapterCount(), 4);
+});
+
+test('保存新规则失败时，旧目录、文件信息、进度和书签一起回滚', async () => {
+  await applyRule(db, bookId, '^@@@');
+  db.prepare("update reading_state set status = 'reading', chapter_idx = 3, char_offset = 55 where book_id = ?").run(bookId);
+  db.prepare('insert into bookmark(book_id, chapter_idx) values(?, 3)').run(bookId);
+  const snapshot = () => [
+    db.prepare('select * from parse_rule').all(),
+    db.prepare('select * from chapter order by idx').all(),
+    db.prepare('select * from book_file').all(),
+    db.prepare('select * from reading_state').all(),
+    db.prepare('select * from bookmark').all(),
+  ];
+  const before = snapshot();
+  db.exec("create temp trigger refuse_rule before insert on parse_rule begin select raise(abort, '规则写入失败'); end");
+  await assert.rejects(applyRule(db, bookId, '^@@@ 楔'), /规则写入失败/);
+  assert.deepEqual(snapshot(), before);
+});
+
+test('应用规则返回已写入的目录，即使原文件在提交时被更新', async () => {
+  const { path } = db.prepare('select path from book_file').get() as { path: string };
+  const preview = await previewChapters(db, bookId, '^@@@');
+  db.function('replace_source', () => {
+    writeFileSync(path, '只有新正文');
+    return null;
+  });
+  db.exec('create temp trigger replace_source after insert on parse_rule begin select replace_source(); end');
+  assert.deepEqual(await applyRule(db, bookId, '^@@@'), preview);
+  assert.equal(chapterCount(), preview.count);
+});
+
+test('只编目的格式不能试算或保存纯文本规则', async () => {
+  const pdf = join(dir, '示例书甲.pdf');
+  writeFileSync(pdf, '%PDF-1.7');
+  db.prepare('update book_file set path = ? where book_id = ?').run(pdf, bookId);
+  const before = chapterCount();
+  await assert.rejects(previewChapters(db, bookId), /纯文本/);
+  await assert.rejects(suggestForBook(db, bookId), /纯文本/);
+  await assert.rejects(applyRule(db, bookId, '^@@@'), /纯文本/);
+  await assert.rejects(clearRule(db, bookId), /纯文本/);
+  assert.equal(bookRule(db, bookId), null);
+  assert.equal(chapterCount(), before);
 });
 
 /*

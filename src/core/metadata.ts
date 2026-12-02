@@ -226,27 +226,7 @@ export async function reparseBooks(
     }
 
     try {
-      // 「回到自动探测」：先把记号去掉，`parseAndStore` 那边就会重新探测
-      if (encoding === 'auto') {
-        db.prepare('update book_file set encoding_locked = 0 where id = ?').run(file.id);
-      }
-      /*
-       * 这本书自己设的章节规则由 `parseAndStore` 去查——**这里原来抄了一份
-       * 同样的 SQL**，而抄的那几份里扫描那条路一份都没有，规则就是在那儿丢的。
-       * 现在唯一那份在 `book-rule.ts`。
-       */
-      const r = await parseAndStore(
-        db,
-        file.id,
-        file.path,
-        undefined,
-        encoding === 'auto' ? undefined : encoding,
-      );
-      db.prepare(
-        `update book_file set encoding = ?, chapter_count = ?, word_count = ?,
-                status = 'ok', parse_error = null, failed_at = null,
-                parsed_at = datetime('now') where id = ?`,
-      ).run(r.encoding, r.chapters, r.words, file.id);
+      await parseAndStore(db, file.id, file.path, undefined, encoding);
       result.ok++;
     } catch (e) {
       const error = e instanceof Error ? `${e.name}: ${e.message}` : String(e);

@@ -312,8 +312,9 @@ export function 这本书的编码(
   fileId: number,
   buf: Buffer,
   /** 调用方当场指定的（用户刚在下拉里选的） */
-  forceEncoding?: Encoding,
+  forceEncoding?: Encoding | 'auto',
 ): Encoding {
+  if (forceEncoding === 'auto') return detectEncoding(buf).encoding;
   if (forceEncoding) return forceEncoding;
   const 记着的 = db
     .prepare('select encoding, encoding_locked as locked from book_file where id = ?')
@@ -323,8 +324,7 @@ export function 这本书的编码(
 }
 
 /**
- * 解析一个 txt，把章节写进库。返回统计信息。
- * `rules` 传自定义规则时取代内置规则（规则编辑器走这条，见 reparse.ts）。
+ * 将文件的解析结果写进库，返回本次统计。未指定规则时沿用该书保存的规则。
  */
 export async function parseAndStore(
   db: DatabaseSync,
@@ -332,7 +332,7 @@ export async function parseAndStore(
   path: string,
   /** 调用方显式指定的规则。**不传就去查这本书自己设的那条**（见下） */
   explicit?: ParseRule[],
-  forceEncoding?: Encoding,
+  forceEncoding?: Encoding | 'auto',
 ): Promise<{
   encoding: string;
   chapters: number;
@@ -344,9 +344,6 @@ export async function parseAndStore(
    */
   progressGuessed?: { from: number; to: number };
 }> {
-  /** 进度估出来时记一笔，函数末尾返回给调用方（它才有那份报告） */
-  let guessed: { from: number; to: number } | undefined;
-
   /**
    * **只编目的格式（PDF / EPUB…）到这里就返回。**
    *
@@ -358,8 +355,10 @@ export async function parseAndStore(
    * 比空着更糟——它会进排序、进统计、进导出。
    */
   if (formatOf(path) !== 'text') {
-    db.prepare('delete from chapter where file_id = ?').run(fileId);
-    return { encoding: 'binary', chapters: 0, words: 0 };
+    return replaceChapterIndex(db, fileId, {
+      encoding: 'binary', words: 0, chapters: [],
+      encodingLocked: forceEncoding === 'auto' ? false : undefined,
+    });
   }
 
   // ponytail: 解析要整本过一遍，这里直接 readFile。几十 MB 的书峰值内存就是文件大小，
@@ -374,30 +373,44 @@ export async function parseAndStore(
    * **他挑的那个被静默盖掉，又变回乱码**。`encoding_locked` 就是那半句话的凭据。
    */
   const encoding = 这本书的编码(db, fileId, buf, forceEncoding);
-  // 这一次是用户当场指定的：记下来，往后别再探测
-  if (forceEncoding) db.prepare('update book_file set encoding_locked = 1 where id = ?').run(fileId);
   /*
    * **用户手工设过章节规则就听他的**——和上面那行编码是同一条判断，
    * 只是规则这一半原来没跟上：`rules` 是个可选参数，而**扫描这条路一次都没传**。
    * 后果是「追更覆盖写入 → 重新解析 → 回到自动选」，手配的规则被静默丢掉。
    *
    * 查表放在这里、不放在调用方，理由同 `buildFilter`：**挡一次全护住**。
-   * 调用方显式传了就以它为准（规则编辑器点「应用」时传的正是刚选中的那条，
-   * 那时候库里还是旧的）。
    */
   const rules = explicit ?? ruleForFile(db, fileId);
   const { chapters } = parseChapters(buf, encoding, rules);
-  const text = decodeText(buf, encoding);
+  const words = countWords(decodeText(buf, encoding));
+  return replaceChapterIndex(db, fileId, {
+    chapters, words, encoding,
+    encodingLocked: forceEncoding === undefined ? undefined : forceEncoding !== 'auto',
+  });
+}
 
-  const old = db
-    .prepare('select idx, title, offset, length from chapter where file_id = ? order by idx')
-    .all(fileId) as Array<{ idx: number; title: string; offset: number; length: number }>;
+/** 同一事务内替换目录、迁移阅读位置，并同步提交调用方的解析设置。 */
+export function replaceChapterIndex(
+  db: DatabaseSync,
+  fileId: number,
+  { chapters, encoding, words, encodingLocked }: {
+    chapters: Chapter[];
+    encoding: Encoding | 'binary';
+    words: number;
+    encodingLocked?: boolean;
+  },
+  saveRule?: () => void,
+) {
+  let guessed: { from: number; to: number } | undefined;
 
   // ⚠️ **必须包在一个事务里。** 不包的话每条 insert 都是一个隐式事务，
   // 实测 1000 章要 404 ms，包起来只要 1 ms——**400 倍**。
   // 一个 51 万章的库，光这一项就是三分半的纯等待。
   db.exec('begin');
   try {
+    const old = encoding === 'binary' ? [] : db
+      .prepare('select idx, title, offset, length from chapter where file_id = ? order by idx')
+      .all(fileId) as Array<{ idx: number; title: string; offset: number; length: number }>;
     db.prepare('delete from chapter where file_id = ?').run(fileId);
     const insert = db.prepare(
       'insert into chapter(file_id, idx, volume, title, offset, length) values(?,?,?,?,?,?)',
@@ -407,11 +420,10 @@ export async function parseAndStore(
     }
 
     // 内容变了要保住阅读进度（spec §2.3）
-    const currentFile = db.prepare('select is_primary from book_file where id = ?').get(fileId) as { is_primary: number };
-    if (old.length > 0 && currentFile.is_primary === 1) {
-      const bookId = (
-        db.prepare('select book_id from book_file where id = ?').get(fileId) as { book_id: number }
-      ).book_id;
+    const currentFile = old.length ? db.prepare('select book_id from book_file where id = ? and is_primary = 1')
+      .get(fileId) : undefined;
+    if (currentFile) {
+      const bookId = currentFile.book_id as number;
       /*
        * **章节被整批替换了，全文索引必须作废。**
        *
@@ -526,13 +538,19 @@ export async function parseAndStore(
       }
     }
 
+    db.prepare(
+      `update book_file set chapter_count = ?, word_count = ?, encoding = ?,
+              encoding_locked = coalesce(?, encoding_locked), status = 'ok',
+              parse_error = null, failed_at = null, parsed_at = datetime('now') where id = ?`,
+    ).run(chapters.length, words, encoding, encodingLocked === undefined ? null : Number(encodingLocked), fileId);
+    saveRule?.();
     db.exec('commit');
   } catch (e) {
     db.exec('rollback');
     throw e;
   }
 
-  return { encoding, chapters: chapters.length, words: countWords(text), progressGuessed: guessed };
+  return { encoding, words, chapters: chapters.length, progressGuessed: guessed };
 }
 
 /**
@@ -640,11 +658,8 @@ export async function scanRoot(
           // 第 3 档：内容更新（追更覆盖写入），重新解析并尽量保住进度
           const r = await parseAndStore(db, byPath.id, path);
           db.prepare(
-            `update book_file set size = ?, mtime = ?, content_hash = ?, encoding = ?,
-                    word_count = ?, chapter_count = ?, status = 'ok',
-                    parse_error = null, failed_at = null,
-                    parsed_at = datetime('now') where id = ?`,
-          ).run(st.size, mtime, hash, r.encoding, r.words, r.chapters, byPath.id);
+            'update book_file set size = ?, mtime = ?, content_hash = ? where id = ?',
+          ).run(st.size, mtime, hash, byPath.id);
           const t = db.prepare('select b.title from book b join book_file f on f.book_id = b.id where f.id = ?')
             .get(byPath.id) as { title: string } | undefined;
           if (r.progressGuessed) {
@@ -724,11 +739,7 @@ export async function scanRoot(
           .run(bookId, root.id, path, st.size, mtime, hash).lastInsertRowid,
       );
 
-      const r = await parseAndStore(db, fileId, path);
-      db.prepare(
-        `update book_file set encoding = ?, word_count = ?, chapter_count = ?,
-                parsed_at = datetime('now') where id = ?`,
-      ).run(r.encoding, r.words, r.chapters, fileId);
+      await parseAndStore(db, fileId, path);
 
       seen.add(fileId);
       report.added++;
