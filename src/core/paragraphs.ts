@@ -127,8 +127,25 @@ export function speakingParagraph(
   return paras.findLast((p) => p.offset <= inBody)?.offset ?? null;
 }
 
+function cleanImageSrc(raw: string): string | null {
+  let src = raw.trim();
+  if (/^https?:\/\//i.test(src)) {
+    // 扒站/Legado 书源常把请求选项或点击动作缀在地址后面（`<img src="https://…jpg,{"click":…}">`），
+    // 外层双引号会被内部 JSON 的双引号截断，留下末尾的 `,{` 或完整 `,{...}`；只对 http(s) 剥掉。
+    src = src.replace(/\s*,\s*\{[\s\S]*$/, '').trim();
+    try {
+      const u = new URL(src);
+      return u.protocol === 'http:' || u.protocol === 'https:' ? src : null;
+    } catch {
+      return null;
+    }
+  }
+  if (/^data:image\//i.test(src)) return src;
+  return null;
+}
+
 /**
- * 把一段里的 `<img>` 摘出来。
+ * 把一段里的 `<img>` 摘出来，并保留各段原文字符在原段落里的起点偏移。
  *
  * **起因**：从网站扒下来的 txt 里带插图（`<img src="https://…webp">`）。
  * 「HTML 残留」那条净化规则原来把标签删了了事——用户看到的是**图凭空消失**，
@@ -143,16 +160,41 @@ export function speakingParagraph(
  * C0 控制字符不是空白，`trim()` 和「去行首尾空白」那条净化规则都去不掉它——
  * 判定失败，整段标签被当成正文原样印在屏幕上（《示例书》第 40 章，
  * 全书 71 张图就这一张中招）。所以判之前把 `\p{C}`（控制字符、零宽、BOM 一类
- * 看不见的东西）也一起拿掉；残字一个字都不改，混排时文字分支拿到的还是原文。
+ * 看不见的东西）也一起拿掉；残字一个字都不改，混排时文字分支拿到的还是原文及原偏移。
  */
-export function splitImages(text: string): { text: string; images: string[]; imageOnly: boolean } {
+export function splitImages(text: string): {
+  text: string;
+  images: string[];
+  imageOnly: boolean;
+  segments: Array<{ kind: 'text'; text: string; offset: number } | { kind: 'img'; src: string }>;
+} {
   const images: string[] = [];
-  const rest = text.replace(/<img\b[^>]*>/gi, (tag) => {
-    const m = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
-    const src = (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').trim();
-    if (/^(?:https?:\/\/|data:image\/)/i.test(src)) images.push(src);
-    return '';
-  });
+  const segments: Array<{ kind: 'text'; text: string; offset: number } | { kind: 'img'; src: string }> = [];
+  let rest = '';
+  let last = 0;
+
+  for (const match of text.matchAll(/<img\b[^>]*>/gi)) {
+    const at = match.index ?? 0;
+    if (at > last) {
+      const chunk = text.slice(last, at);
+      rest += chunk;
+      segments.push({ kind: 'text', text: chunk, offset: last });
+    }
+    const m = /(?<![-\w])src\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(match[0]);
+    const src = cleanImageSrc(m?.[1] ?? m?.[2] ?? m?.[3] ?? '');
+    if (src) {
+      images.push(src);
+      segments.push({ kind: 'img', src });
+    }
+    last = at + match[0].length;
+  }
+
+  if (last < text.length) {
+    const chunk = text.slice(last);
+    rest += chunk;
+    segments.push({ kind: 'text', text: chunk, offset: last });
+  }
+
   const imageOnly = images.length > 0 && rest.replace(/\p{C}/gu, '').trim() === '';
-  return { text: rest, images, imageOnly };
+  return { text: rest, images, imageOnly, segments };
 }

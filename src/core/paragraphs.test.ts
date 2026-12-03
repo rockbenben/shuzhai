@@ -178,6 +178,66 @@ test('图前粘着不可见控制字符，整段仍算图', () => {
   assert.equal(splitImages('\u0002<img src="javascript:alert(1)">').imageOnly, false);
 });
 
+test('Legado 彩蛋章 <img> 带后缀 JSON 且与文字混排：摘出图片地址并对齐各文字段偏移', () => {
+  const imgUrl = 'https://v.tingbook.com/d604fcc1vodtranscq1400301248/c65e092e5145403704423100365/coverBySnapshot/coverBySnapshot_10_0.jpg';
+  const tag = `<img src="${imgUrl},{"click":"videoh('https://v.tingbook.com/d604fcc1vodtranscq1400301248/c65e092e5145403704423100365/v.f30.mp4?t=6999afa1&rlimit=3&us=243143849&sign=47149658c40e7f168571175c6679c880','艾薇儿·范宁','${imgUrl}','1046478126','869162141')"}">`;
+  const line = `彩蛋章 艾薇儿·范宁${tag}点击图片，播放视频。`;
+
+  const r = splitImages(line);
+  assert.equal(r.imageOnly, false);
+  assert.deepEqual(r.images, [imgUrl]);
+  assert.equal(r.text, '彩蛋章 艾薇儿·范宁点击图片，播放视频。');
+  assert.deepEqual(r.segments, [
+    { kind: 'text', text: '彩蛋章 艾薇儿·范宁', offset: 0 },
+    { kind: 'img', src: imgUrl },
+    { kind: 'text', text: '点击图片，播放视频。', offset: '彩蛋章 艾薇儿·范宁'.length + tag.length },
+  ]);
+
+  for (const seg of r.segments) {
+    if (seg.kind === 'text') {
+      assert.equal(line.slice(seg.offset, seg.offset + seg.text.length), seg.text);
+    }
+  }
+
+  // 后半段文字的划线偏移量与原文一致（para.offset + seg.offset）
+  const tailSeg = r.segments[2];
+  assert.equal(tailSeg.kind, 'text');
+  const paraOffset = 100;
+  const rawHighlightStart = paraOffset + line.indexOf('播放视频');
+  const pieces = sliceByMarks(
+    { text: tailSeg.text, offset: paraOffset + tailSeg.offset },
+    [mark(rawHighlightStart, 4)],
+  );
+  assert.deepEqual(pieces.map((p) => ({ text: p.text, marked: !!p.mark })), [
+    { text: '点击图片，', marked: false },
+    { text: '播放视频', marked: true },
+    { text: '。', marked: false },
+  ]);
+});
+
+test('<img> 属性边界：单引号/无引号 Legado 后缀、普通逗号 URL、非法主机、data-src 前置', () => {
+  assert.equal(
+    splitImages(`<img src='https://a.com/x.jpg,{"headers":{"Referer":"https://a.com"}}'>`).images[0],
+    'https://a.com/x.jpg',
+  );
+  assert.equal(
+    splitImages('<img src=https://a.com/y.jpg,{"click":"x"}>').images[0],
+    'https://a.com/y.jpg',
+  );
+  // URL 路径里的逗号（如 OSS/CDN 缩放参数）不带 { 时保留完整地址
+  assert.equal(
+    splitImages('<img src="https://a.com/img/w_400,h_300/x.jpg">').images[0],
+    'https://a.com/img/w_400,h_300/x.jpg',
+  );
+  // 剥完后缀后若不再是合法 http(s) URL 则拒绝
+  assert.deepEqual(splitImages('<img src="https://,{"click":"x"}">').images, []);
+  // data-src 在前时不能错抓 data-src，只认 src 属性
+  assert.equal(
+    splitImages('<img data-src="https://a.com/lazy.jpg" src="https://a.com/real.jpg">').images[0],
+    'https://a.com/real.jpg',
+  );
+});
+
 /*
  * **搜索结果「跳过去」的落点**（`SearchHit.ordinal` 使的那一半）。
  *

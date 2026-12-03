@@ -386,6 +386,22 @@ test('带 URL 的 <img>（阅文每章注入的 AIGC 标识）在默认规则下
   }
 });
 
+test('超 400 字符的 Legado 彩蛋章 <img>：默认规则不动，开启「正文里的图片」能剥除标签并保留两侧文字', () => {
+  const imgUrl = 'https://v.tingbook.com/d604fcc1vodtranscq1400301248/c65e092e5145403704423100365/coverBySnapshot/coverBySnapshot_10_0.jpg';
+  const tag = `<img src="${imgUrl},{"click":"videoh('https://v.tingbook.com/d604fcc1vodtranscq1400301248/c65e092e5145403704423100365/v.f30.mp4?t=6999afa1&rlimit=3&us=243143849&sign=47149658c40e7f168571175c6679c880','艾薇儿·范宁','${imgUrl}','1046478126','869162141')"}">`;
+  assert.ok(tag.length > 400);
+  const line = `彩蛋章 艾薇儿·范宁${tag}点击图片，播放视频。`;
+
+  const on = [...BUILTIN_CLEAN_RULES, ...PURIFY_RULES].filter((r) => r.enabled);
+  const withImgDrop = on.concat(PURIFY_RULES.filter((r) => r.name === '正文里的图片').map((r) => ({ ...r, enabled: true })));
+
+  const kept = cleanText(line, on);
+  assert.equal(kept, line);
+  assert.deepEqual(splitImages(kept).images, [imgUrl]);
+
+  assert.equal(cleanText(line, withImgDrop), '彩蛋章 艾薇儿·范宁点击图片，播放视频。');
+});
+
 test('「提醒您」这类台词词不在默认开的推广行里', () => {
   // 这一条是给「补线索词表」那次踩的坑守门的：一本书的一句台词
   // 「差点忘了，还有一件事得提醒您一下。」曾被「提醒您」这个线索整行删掉

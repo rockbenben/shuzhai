@@ -168,7 +168,7 @@ function BodyImage({ src }: { src: string }) {
   const [failed, setFailed] = useState(false);
   if (failed) {
     return (
-      <span className="muted" style={{ fontSize: '0.8rem' }} title={src}>
+      <span className="muted body-img-fail" title={src}>
         〔这张图没能加载〕
       </span>
     );
@@ -1196,10 +1196,14 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
     const text = sel.toString();
     if (!text.trim()) { setPending(null); return; }
 
-    const anchor = sel.anchorNode;
-    const el = (anchor?.nodeType === 3 ? anchor.parentElement : (anchor as HTMLElement | null))
-      ?.closest('[data-offset]') as HTMLElement | null;
-    if (!el) { setPending(null); return; }
+    const closestOffset = (node: Node | null) =>
+      (node?.nodeType === 3 ? node.parentElement : (node as HTMLElement | null))
+        ?.closest('[data-offset]') as HTMLElement | null;
+    const el = closestOffset(sel.anchorNode);
+    const focusEl = closestOffset(sel.focusNode);
+    // 跨过插图把两段文字一起选中、或者三击落到外层混合 <p> 上时，
+    // DOM 文本里少了中间标签，不能拿它去算原文偏移。
+    if (!el || el !== focusEl || el.querySelector('[data-offset]')) { setPending(null); return; }
 
     const art = el.closest('article[data-chapter]') as HTMLElement | null;
     if (!art) { setPending(null); return; }
@@ -2267,36 +2271,8 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
                 <p className="muted" style={{ fontSize: '0.8rem', textAlign: 'center' }}>{对完}</p>
               )}
               {shown.map((para) => {
-                /*
-                 * **整段就是图的时候才当图。**
-                 *
-                 * 图文混在同一段（`他抬头看<img …>然后走了`）不动：划线的偏移量
-                 * 是按**这一段的完整文字**算的，把标签摘掉会让后面所有划线整体前移，
-                 * 画到别的句子上——而那是铁律 3 的数据。这种写法实际上没见过
-                 * （扒下来的 txt 里图都自己占一行）；真撞上了，用户可以开
-                 * 「正文里的图片」那条净化规则把它整个删掉。
-                 * ponytail: 要支持混排就得让 `sliceByMarks` 认识「显示文本 vs 原文」
-                 * 两套偏移，那是另一件事。
-                 *
-                 * ⚠️ 判据在 `splitImages().imageOnly`，别在这儿退回 `!text.trim()`：
-                 * 扒站工具会在标签前粘 `U+0002` 这类看不见的控制字符，trim 不掉，
-                 * 真踩过（判据旁注释记着是哪本书哪一章）。
-                 */
-                const 图 = splitImages(para.text);
-                if (图.imageOnly) {
-                  return (
-                    <p key={para.offset} data-offset={para.offset} className="para-img">
-                      {图.images.map((src, i) => <BodyImage key={i} src={src} />)}
-                    </p>
-                  );
-                }
-                return (
-                <p
-                  key={para.offset}
-                  data-offset={para.offset}
-                  className={f.idx === idx && para.offset === speakingOffset ? 'speaking' : undefined}
-                >
-                  {sliceByMarks(para, mine).map((piece, i) =>
+                const renderPieces = (target: { text: string; offset: number }) =>
+                  sliceByMarks(target, mine).map((piece, i) =>
                     piece.mark ? (
                       /*
                        * **带笔记的划线不能点一下就没。**
@@ -2338,7 +2314,55 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
                     ) : (
                       <span key={i}>{piece.text}</span>
                     ),
-                  )}
+                  );
+
+                /*
+                 * 整段只有图走 `.para-img`；图文混在同一段（例如彩蛋章里
+                 * `彩蛋章 某某<img …>点击图片`）时，用 `splitImages().segments`
+                 * 把每段纯文字挂上各自的原文 `data-offset`，这样图渲染出来、
+                 * 划线与笔记偏移也还和原文对齐（铁律 3）。
+                 *
+                 * ⚠️ 判据在 `splitImages().imageOnly`，别在这儿退回 `!text.trim()`：
+                 * 扒站工具会在标签前粘 `U+0002` 这类看不见的控制字符，trim 不掉，
+                 * 真踩过（判据旁注释记着是哪本书哪一章）。
+                 */
+                const 图 = splitImages(para.text);
+                if (图.imageOnly) {
+                  return (
+                    <p key={para.offset} data-offset={para.offset} className="para-img">
+                      {图.images.map((src, i) => <BodyImage key={i} src={src} />)}
+                    </p>
+                  );
+                }
+                const isSpeaking = f.idx === idx && para.offset === speakingOffset;
+                if (图.images.length > 0) {
+                  return (
+                    <p
+                      key={para.offset}
+                      data-offset={para.offset}
+                      className={isSpeaking ? 'speaking' : undefined}
+                    >
+                      {图.segments.map((seg, i) =>
+                        seg.kind === 'img' ? (
+                          <span key={i} className="body-img-block">
+                            <BodyImage src={seg.src} />
+                          </span>
+                        ) : (
+                          <span key={i} data-offset={para.offset + seg.offset}>
+                            {renderPieces({ text: seg.text, offset: para.offset + seg.offset })}
+                          </span>
+                        ),
+                      )}
+                    </p>
+                  );
+                }
+                return (
+                <p
+                  key={para.offset}
+                  data-offset={para.offset}
+                  className={isSpeaking ? 'speaking' : undefined}
+                >
+                  {renderPieces(para)}
                 </p>
                 );
               })}

@@ -116,7 +116,7 @@ export const PURIFY_RULES: CleanRule[] = [
   {
     name: '正文里的图片',
     note: '从网站扒下来的 txt 里带的插图。默认**留着**——开了这条就连图带地址一起删掉',
-    pattern: '<img(?=[\\s>/])[^<>\\r\\n]{0,400}>',
+    pattern: '<img(?=[\\s>/])[^<>\\r\\n]{0,2000}>',
     flags: 'giu',
     replacement: '',
     // **默认关**：图是内容不是垃圾。这条在的意义是「不想看图的人有地方关」——

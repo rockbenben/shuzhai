@@ -2137,6 +2137,18 @@ button.toc-more:hover {
   border-radius: 4px;
 }
 
+.body-img-block {
+  display: block;
+  text-indent: 0;
+  text-align: center;
+  margin: 0.8em 0;
+}
+
+.body-img-fail {
+  font-size: 0.8rem;
+  user-select: none;
+}
+
 
 .reader-text p {
   margin: 0 0 var(--read-para);
