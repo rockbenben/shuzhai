@@ -88,7 +88,7 @@ export function CleanRules({ sampleBookId, onClose }: Props) {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" style={{ width: 'min(56rem, 100%)' }} onClick={(e) => e.stopPropagation()}>
+      <div className="modal" style={{ width: 'min(58rem, 100%)' }} onClick={(e) => e.stopPropagation()}>
         <h2>正文净化</h2>
         <p className="muted" style={{ margin: '0 0 0.8rem', fontSize: '0.85rem' }}>
           净化是<strong>打开书的时候才套上去的</strong>——原始 txt 一个字节都不会改，随时可以关掉规则看原文。
@@ -103,6 +103,10 @@ export function CleanRules({ sampleBookId, onClose }: Props) {
           * 也就是说**改规则和看效果永远不在同一屏**，和「调完要立刻看到结果的设置
           * 摆在能看到结果的那个界面里」是同一条判据（纸色当初就是这么搬进阅读器的）。
           */}
+        <section className="panel-section">
+        <div className="panel-section-head">
+          <h3>净化规则</h3>
+        </div>
         <div style={{ maxHeight: '38vh', overflowY: 'auto' }}>
         <table>
           <thead>
@@ -186,10 +190,12 @@ export function CleanRules({ sampleBookId, onClose }: Props) {
         </div>
 
         {error && <p className="danger">{error}</p>}
+        </section>
 
-        <h3 style={{ fontSize: '0.95rem', margin: '1rem 0 0.3rem' }}>
-          效果预览{sampleTitle && <span className="muted"> · {sampleTitle}</span>}
-        </h3>
+        <section className="panel-section">
+        <div className="panel-section-head">
+          <h3>效果预览{sampleTitle && <span className="muted"> · {sampleTitle}</span>}</h3>
+        </div>
         {sampleBookId === undefined ? (
           <p className="muted" style={{ fontSize: '0.85rem' }}>
             书架里还没有能试算的书——净化只对 txt 正文生效，PDF、EPUB 这些只编目不解析。
@@ -248,6 +254,7 @@ export function CleanRules({ sampleBookId, onClose }: Props) {
         )}
           </>
         )}
+        </section>
 
         {/* 真实书库上量出来的：预览里一有真的 diff 行，收尾那个键就掉到折叠线下面
             109px。测试库那 8 本预览是空的，所以永远发现不了 */}

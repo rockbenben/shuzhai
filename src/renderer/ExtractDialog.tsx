@@ -100,7 +100,7 @@ export function ExtractDialog({ bookIds, onClose }: Props) {
         {!rows && !error && <p className="muted">正在试算…</p>}
 
         {rows && (
-          <>
+          <div className="panel-section" style={{ marginBottom: '.7rem' }}>
             <p style={{ margin: '0 0 0.4rem', fontSize: '0.87rem' }}>
               {changedCount === 0
                 ? `这 ${rows.length} 本的书名作者都已经和文件名对得上，没有要改的。`
@@ -150,7 +150,7 @@ export function ExtractDialog({ bookIds, onClose }: Props) {
               </table>
             </div>
             )}
-          </>
+          </div>
         )}
 
         {/* 改完那张结果卡。**和批量打标签、批量改状态同一个形状**：

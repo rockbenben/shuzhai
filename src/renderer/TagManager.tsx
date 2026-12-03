@@ -85,6 +85,7 @@ export function TagManager({ onClose }: { onClose: (changed: boolean) => void })
     const k = q.trim();
     return k ? tags.filter((t) => t.name.includes(k)) : tags;
   }, [tags, q]);
+  const maxCount = useMemo(() => Math.max(1, ...tags.map((t) => t.count)), [tags]);
 
   return (
     <div className="modal-backdrop" onClick={() => onClose(changed)}>
@@ -93,7 +94,7 @@ export function TagManager({ onClose }: { onClose: (changed: boolean) => void })
         {/* 一个标签都没有时不讲「改名即合并」——那是有标签之后才用得上的规矩。
             空状态该说的是**下一步去哪儿**，不是这里的操作语义 */}
         {merging && (
-          <div className="card" style={{ marginBottom: '.6rem' }}>
+          <div className="card tag-mgr-merge">
             <div style={{ fontSize: '0.9rem', marginBottom: '.4rem' }}>
               <strong>「{merging.into.name}」已经有了。</strong>
               <span className="muted">
@@ -127,18 +128,20 @@ export function TagManager({ onClose }: { onClose: (changed: boolean) => void })
           */}
         {tags.length > 8 && (
           <input
+            className="search-box"
+            type="search"
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="搜标签名。想合并就搜那个词，几个变体会一起出来"
-            style={{ width: '100%', marginBottom: '.6rem' }}
+            style={{ width: '100%', marginBottom: '.65rem' }}
           />
         )}
 
         {error && <p className="danger">{error}</p>}
 
-        <div style={{ maxHeight: '22rem', overflowY: 'auto' }}>
+        <div className="tag-mgr-list">
           {shown.map((t) => (
-            <div key={t.id} className="row" style={{ padding: '0.25rem 0', alignItems: 'center' }}>
+            <div key={t.id} className="row tag-mgr-row">
               {editing === t.id ? (
                 <input
                   autoFocus
@@ -155,14 +158,17 @@ export function TagManager({ onClose }: { onClose: (changed: boolean) => void })
                 />
               ) : (
                 <button
-                  style={{ flex: 1, textAlign: 'left', background: 'none', border: 'none' }}
+                  className="tag-mgr-name"
                   onClick={() => { setEditing(t.id); setDraft(t.name); }}
                   title="点一下改名"
                 >
                   {t.name}
                 </button>
               )}
-              <span className="muted" style={{ fontSize: '0.85rem', minWidth: '4rem', textAlign: 'right' }}>
+              <span className="tag-mgr-bar" aria-hidden="true">
+                <i style={{ width: `${Math.max(4, Math.round((100 * t.count) / maxCount))}%` }} />
+              </span>
+              <span className="muted tag-mgr-count">
                 {t.count} 本
               </span>
               {/*

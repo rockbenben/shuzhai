@@ -117,8 +117,9 @@ export function LibraryDirs({ onClose }: { onClose: (changed: boolean) => void }
       <div className="modal" style={{ width: 'min(48rem, 100%)' }} onClick={(e) => e.stopPropagation()}>
         <h2 style={{ margin: '0 0 0.8rem', fontSize: '1.1rem' }}>书库文件夹</h2>
 
-        <div className="row" style={{ justifyContent: 'space-between', margin: '0 0 0.3rem' }}>
-          <h3 style={{ fontSize: '0.95rem', margin: 0 }}>放书的文件夹</h3>
+        <section className="panel-section">
+        <div className="panel-section-head">
+          <h3>放书的文件夹</h3>
           <button disabled={busy} onClick={() => void addRoot()}>
             {busy ? '正在读…' : '添加文件夹…'}
           </button>
@@ -151,8 +152,8 @@ export function LibraryDirs({ onClose }: { onClose: (changed: boolean) => void }
                       {r.enabled === 1 ? '启用' : '停用'}
                     </label>
                   </td>
-                  <td style={{ fontFamily: 'ui-monospace, monospace', fontSize: '0.8rem', overflowWrap: 'anywhere' }}>
-                    {r.path}
+                  <td>
+                    <span className="code-pill">{r.path}</span>
                   </td>
                   {/*
                     * **移除要问一次。** 这一下会让这个文件夹底下所有书的记录
@@ -214,19 +215,23 @@ export function LibraryDirs({ onClose }: { onClose: (changed: boolean) => void }
             </tbody>
           </table>
         )}
-        <p className="muted" style={{ fontSize: '0.82rem', marginTop: '.3rem' }}>
+        <p className="muted" style={{ fontSize: '0.82rem', margin: '.5rem 0 0' }}>
           停用或移除都<strong>不会删书</strong>，也不动磁盘上的文件——只影响「还扫不扫这个文件夹」。（阅读进度、书签、评分重新扫描也恢复不了，所以这里不碰它们。）
         </p>
+        </section>
 
-        <h3 style={{ fontSize: '0.95rem', margin: '1.1rem 0 0.3rem' }}>屏蔽规则</h3>
-        <div className="row" style={{ marginBottom: '.5rem' }}>
-          <button onClick={pickDirToBlock}>选一个文件夹来屏蔽…</button>
-          <button
-            onClick={() => void save(defaults)}
-            title="回到内置的那几条（隐藏文件夹、备份、回收站等）"
-          >
-            恢复默认
-          </button>
+        <section className="panel-section">
+        <div className="panel-section-head">
+          <h3>屏蔽规则</h3>
+          <div className="row" style={{ gap: '0.4rem' }}>
+            <button onClick={pickDirToBlock}>选一个文件夹来屏蔽…</button>
+            <button
+              onClick={() => void save(defaults)}
+              title="回到内置的那几条（隐藏文件夹、备份、回收站等）"
+            >
+              恢复默认
+            </button>
+          </div>
         </div>
 
         <table>
@@ -239,7 +244,7 @@ export function LibraryDirs({ onClose }: { onClose: (changed: boolean) => void }
           <tbody>
             {patterns.map((p) => (
               <tr key={p}>
-                <td style={{ fontFamily: 'ui-monospace, monospace', fontSize: '0.8rem' }}>{p}</td>
+                <td><span className="code-pill">{p}</span></td>
                 <td style={{ width: '4rem' }}>
                   {/* 这颗键原来光挂一个「×」，靠 title 补意思——上一轮定的答案是
                       **屏上就写着「删掉」**（朗读引擎、封面源那两处已经这么改了）。
@@ -290,7 +295,7 @@ export function LibraryDirs({ onClose }: { onClose: (changed: boolean) => void }
         </p>
 
         {preview && (
-          <div className="card" style={{ marginTop: '.6rem' }}>
+          <div className="card ignore-preview">
             {preview.affected === 0 ? (
               <span className="muted">当前规则不影响任何已入库的书。</span>
             ) : (
@@ -311,6 +316,7 @@ export function LibraryDirs({ onClose }: { onClose: (changed: boolean) => void }
             )}
           </div>
         )}
+        </section>
 
         {error && <p className="danger">{error}</p>}
         {msg && <p style={{ color: 'var(--accent)', fontSize: '0.85rem' }}>{msg}</p>}

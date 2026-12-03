@@ -139,12 +139,14 @@ export function BatchStatusDialog({ filter, onClose }: Props) {
           </div>
         ) : (
           <>
-            <div className="tabs" style={{ marginBottom: '.7rem', flexWrap: 'wrap' }}>
-              {READING_STATUS.map((s) => (
-                <button key={s.id} aria-current={status === s.id} onClick={() => setStatus(s.id)}>
-                  {s.name}
-                </button>
-              ))}
+            <div className="panel-section" style={{ marginBottom: '.75rem' }}>
+              <div className="tabs" style={{ marginLeft: 0, flexWrap: 'wrap' }}>
+                {READING_STATUS.map((s) => (
+                  <button key={s.id} aria-current={status === s.id} onClick={() => setStatus(s.id)}>
+                    {s.name}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="card">

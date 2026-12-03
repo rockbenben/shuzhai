@@ -137,36 +137,38 @@ export function BatchTagDialog({ filter, initialNames, onClose }: Props) {
           </div>
         ) : (
           <>
-            {names.length > 0 && (
-              <div className="chip-row">
-                {names.map((n) => (
-                  <button key={n} className="chip on" title="从这个筛选结果里去掉这个标签" onClick={() => setNames((x) => x.filter((y) => y !== n))}>
-                    {n} ×
-                  </button>
-                ))}
-              </div>
-            )}
+            <div className="panel-section">
+              {names.length > 0 && (
+                <div className="chip-row">
+                  {names.map((n) => (
+                    <button key={n} className="chip on" title="从这个筛选结果里去掉这个标签" onClick={() => setNames((x) => x.filter((y) => y !== n))}>
+                      {n} ×
+                    </button>
+                  ))}
+                </div>
+              )}
 
-            <input
-              value={draft}
-              placeholder="标签名，回车加一个"
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') add(draft); }}
-              style={{ width: '100%' }}
-            />
+              <input
+                value={draft}
+                placeholder="标签名，回车加一个"
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') add(draft); }}
+                style={{ width: '100%' }}
+              />
 
-            {matches.length > 0 && (
-              <div className="chip-row">
-                {matches.map((t) => (
-                  <button key={t.id} className="chip" onClick={() => add(t.name)}>
-                    {t.name}
-                    <span className="muted"> {t.count}</span>
-                  </button>
-                ))}
-              </div>
-            )}
+              {matches.length > 0 && (
+                <div className="chip-row" style={{ marginTop: '.45rem', marginBottom: 0 }}>
+                  {matches.map((t) => (
+                    <button key={t.id} className="chip" onClick={() => add(t.name)}>
+                      {t.name}
+                      <span className="muted"> {t.count}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
 
-            <div className="card" style={{ marginTop: '.7rem' }}>
+            <div className="card" style={{ marginTop: '.75rem' }}>
               <strong>
                 {names.length === 0 ? '先加一个标签'
                   : plan == null ? '正在算会给哪几本打上…'

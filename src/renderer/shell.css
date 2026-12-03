@@ -37,6 +37,8 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 42%, transparent) transparent;
   display: flex;
   flex-direction: column;
 }
@@ -95,7 +97,7 @@
   border-radius: 50%;
   /* 不是写死的 #fff：夜间 accent 是浅金色，白字只有 2.46:1（同 `.primary`） */
   color: var(--on-accent);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22), 0 2px 6px rgba(0, 0, 0, 0.08);
   cursor: pointer;
 }
 .resume-fab:hover {
@@ -149,8 +151,8 @@
   background: var(--panel);
   border: 1px solid var(--line);
   border-left: 3px solid var(--accent);
-  border-radius: 8px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.06);
   color: var(--fg);
   opacity: 0;
   visibility: hidden;
@@ -188,7 +190,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 1.15rem 0.75rem 0.85rem 1rem;
+  padding: 1.05rem 0.75rem 0.8rem 1rem;
+  margin-bottom: 0.55rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
   font-family: SimSun, 宋体, serif;
   font-size: 1.6rem;
   font-weight: 700;
@@ -236,19 +240,20 @@
   text-align: left;
   background: none;
   border: none;
-  border-radius: 6px;
+  border-radius: 7px;
   min-height: 2.15rem;
   padding: 0.35rem 0.65rem;
   font-size: 0.87rem;
   color: var(--fg);
   cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
 .nav-item:hover {
   background: var(--bg);
 }
 .nav-item[aria-current='true'] {
   background: color-mix(in srgb, var(--accent) 11%, var(--panel));
-  box-shadow: inset 2px 0 0 var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
   font-weight: 600;
 }
 .nav-item .count {
@@ -287,12 +292,13 @@
 .nav-tool {
   padding: 0.34rem 0.3rem;
   border: 0;
-  border-radius: 4px;
+  border-radius: 5px;
   background: none;
   color: var(--muted);
   font-size: 0.8rem;
   text-align: left;
   cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
   /* 名字比格子长时截断而不是撑破两列的对齐 */
   overflow: hidden;
   white-space: nowrap;
@@ -338,6 +344,8 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 42%, transparent) transparent;
   margin: 0 calc(-1 * var(--shelf-gutter));
   padding: 0.55rem var(--shelf-gutter) 3rem;
 }
@@ -513,8 +521,8 @@
   position: relative;
   border-radius: 3px 7px 7px 3px;
   overflow: hidden;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
-  transition: transform 0.14s ease-out;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12), 0 6px 16px rgba(0, 0, 0, 0.06);
+  transition: transform 0.14s ease-out, box-shadow 0.16s ease-out;
 }
 /*
  * 封面那个按钮（键盘打开这本书的入口，理由在 App.tsx 那段注释里）。
@@ -534,6 +542,7 @@
 
 .book:hover .book-art {
   transform: translateY(-3px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.18), 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 /*
  * 系统开了「减少动态效果」：**位移照给，动画不做**。
@@ -548,7 +557,12 @@
  * （同 `settings.ts` 的 `滚动方式` 那段）。
  */
 @media (prefers-reduced-motion: reduce) {
-  .book-art { transition: none; }
+  .book-art,
+  .book-title,
+  .nav-item,
+  .nav-tool {
+    transition: none;
+  }
 }
 
 /*
@@ -842,11 +856,16 @@
 
 .book-title {
   font-size: 0.85rem;
+  font-weight: 500;
   line-height: 1.35;
   margin-top: 0.45rem;
   /* **不夹行，长书名完整折行**（不再 line-clamp:2）。中文任意两字之间都能断，
      所以直接换行；overflow-wrap 只兜一长串没断点的拉丁字母，免得横着溢出卡片。 */
   overflow-wrap: break-word;
+  transition: color 0.14s ease;
+}
+.book:hover .book-title {
+  color: var(--accent);
 }
 .book-sub {
   font-size: 0.75rem;
@@ -1090,9 +1109,15 @@
    * 字号不动：这排键在封面图上，再大就压住书名了。加高度不加字号。
    */
   min-height: 24px;
-  background: rgba(255, 255, 255, 0.9);
-  color: #222;
-  border: none;
+  background: var(--panel);
+  color: var(--fg);
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  border-radius: 5px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
+}
+.book-tools button:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 /* ── 视图切换 · 临时筛选 · 表格 ─────────────── */
@@ -1103,6 +1128,21 @@
 .viewpick {
   display: flex;
   gap: 0.35rem;
+  padding: 2px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.viewpick .chip {
+  min-height: 2rem;
+  border-radius: 6px;
+  border-color: transparent;
+  background: transparent;
+}
+.viewpick .chip[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--panel));
+  color: var(--accent);
 }
 
 /* 正在生效的临时筛选。**摆在书架正上方**，理由在 App.tsx 那段注释里。
@@ -1160,7 +1200,7 @@
 }
 .booktable th,
 .booktable td {
-  padding: 0.45rem 0.6rem;
+  padding: 0.55rem 0.65rem;
   border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
@@ -1210,6 +1250,7 @@
 .booktable .col-num {
   white-space: nowrap;
   font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
 }
 /*
  * 作者和状态那两列**不许在汉字之间断行**。
@@ -1412,6 +1453,7 @@
   font-family: var(--say-font);
   font-size: 1.05rem;
   line-height: 1;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22), 0 2px 6px rgba(0, 0, 0, 0.12);
   transform: rotate(-3deg);
   user-select: none;
 }
@@ -1630,9 +1672,10 @@
   pointer-events: auto;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 0.6rem 0.9rem;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
+  border-left: 3px solid var(--accent);
+  border-radius: 9px;
+  padding: 0.65rem 0.95rem;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18), 0 2px 8px rgba(0, 0, 0, 0.08);
   /*
    * 扫描报告能很长（五档跳过 + 不收的格式 + 失败清单），**自己滚，别顶破屏幕**。
    * 40vh 是留给它的上限：再高就把书架整个盖住了，而它只是个报告。
@@ -1645,6 +1688,7 @@
    现在统一走 `Toast` 组件（一个 div），按元素名挑就再也命不中了 */
 .toast-danger {
   border-color: var(--danger-ink);
+  border-left-color: var(--danger-ink);
   color: var(--danger-ink);
 }
 
@@ -2048,4 +2092,12 @@ button.mini {
   font-size: 0.75rem;
   padding: 0.1em 0.5em;
   margin-right: 0.25rem;
+}
+
+@media (forced-colors: active) {
+  .nav-scroll,
+  .main-scroll {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
 }

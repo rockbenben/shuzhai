@@ -89,32 +89,38 @@ export function AddBookDialog({ onAdded, onClose }: Props) {
           以后要是把这本书的 txt 拷进书库，扫描时会<strong>自动认领这条记录</strong>，评价不会丢、也不会多出一本重复的。
         </p>
 
-        <input
-          autoFocus
-          value={title}
-          placeholder="书名（必填）"
-          onChange={(e) => setTitle(e.target.value)}
-          style={{ width: '100%', marginBottom: '.4rem' }}
-        />
-        <input
-          value={author}
-          placeholder="作者（选填。同名的书不止一本时，填了才分得清是哪本）"
-          onChange={(e) => setAuthor(e.target.value)}
-          style={{ width: '100%', marginBottom: '.6rem' }}
-        />
+        <div className="panel-section">
+          <input
+            autoFocus
+            value={title}
+            placeholder="书名（必填）"
+            onChange={(e) => setTitle(e.target.value)}
+            style={{ width: '100%', marginBottom: '.45rem' }}
+          />
+          <input
+            value={author}
+            placeholder="作者（选填。同名的书不止一本时，填了才分得清是哪本）"
+            onChange={(e) => setAuthor(e.target.value)}
+            style={{ width: '100%', marginBottom: '.65rem' }}
+          />
 
-        <div style={{ marginBottom: '.5rem' }}>
-          <StarRating value={stars} onChange={setStars} />
+          <div style={{ marginBottom: '.55rem' }}>
+            <StarRating value={stars} onChange={setStars} />
+          </div>
+
+          <input
+            value={comment}
+            placeholder="一句话评价，比如「烂尾了别看」"
+            onChange={(e) => setComment(e.target.value)}
+            style={{ width: '100%' }}
+          />
         </div>
 
-        <input
-          value={comment}
-          placeholder="一句话评价，比如「烂尾了别看」"
-          onChange={(e) => setComment(e.target.value)}
-          style={{ width: '100%' }}
-        />
-
-        {note && <p className="muted" style={{ marginBottom: 0 }}>{note}</p>}
+        {note && (
+          <div className="card" style={{ marginTop: '.75rem', borderLeft: '3px solid var(--accent)' }}>
+            <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>{note}</p>
+          </div>
+        )}
         {error && <p className="danger" style={{ marginBottom: 0 }}>{error}</p>}
 
         <div className="row modal-actions" style={{ justifyContent: 'flex-end' }}>

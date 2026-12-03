@@ -69,6 +69,7 @@ export function KeywordTags({ onPick, onClose }: Props) {
             <br />
             已经建过同名标签的会标灰，方便你知道哪些已经建过了。
           </p>
+          <section className="panel-section">
           <div className="kw-grid">
             {words.map((k) => (
               <button
@@ -77,11 +78,12 @@ export function KeywordTags({ onPick, onClose }: Props) {
                 onClick={() => onPick(k.word)}
                 title={tags.has(k.word) ? `已经有「${k.word}」这个标签了` : `搜出书名里有「${k.word}」的 ${k.count} 本，下一步再打标签`}
               >
-                {k.word}
-                <span className="muted"> {k.count}</span>
+                <span>{k.word}</span>
+                <span className="muted">{k.count}</span>
               </button>
             ))}
           </div>
+          </section>
           </>
         )}
 

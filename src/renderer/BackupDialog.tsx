@@ -160,10 +160,14 @@ export function BackupDialog({ onClose }: { onClose: (changed: boolean) => void 
     <div className="modal-backdrop" onClick={() => !busy && onClose(changed)}>
       <div className="modal" style={{ width: 'min(44rem, 100%)' }} onClick={(e) => e.stopPropagation()}>
         <h2>备份与恢复</h2>
-        <p className="muted" style={{ margin: '0 0 0.8rem', fontSize: '0.85rem' }}>
+        <p className="muted" style={{ margin: '0 0 0.85rem', fontSize: '0.85rem' }}>
           备份的是<strong>重新扫描恢复不了</strong>的东西：阅读进度、书签、评分短评、标签分类、各种规则。txt 文件本身不在备份里，也不需要。
         </p>
 
+        <section className="panel-section">
+        <div className="panel-section-head">
+          <h3>立即备份与恢复</h3>
+        </div>
         <div className="row">
           <button
             className="primary"
@@ -392,7 +396,12 @@ export function BackupDialog({ onClose }: { onClose: (changed: boolean) => void 
           </div>
         )}
 
-        <h3 style={{ fontSize: '0.95rem', margin: '1.1rem 0 0.3rem' }}>自动备份</h3>
+        </section>
+
+        <section className="panel-section">
+        <div className="panel-section-head">
+          <h3>自动备份</h3>
+        </div>
         <label className="row" style={{ gap: '.4rem' }}>
           <input
             type="checkbox"
@@ -433,7 +442,7 @@ export function BackupDialog({ onClose }: { onClose: (changed: boolean) => void 
           >
             选备份文件夹…
           </button>
-          <span className="muted" style={{ fontSize: '0.8rem', overflowWrap: 'anywhere' }}>
+          <span className={cfg.dir ? 'code-pill' : 'muted'} style={cfg.dir ? undefined : { fontSize: '0.8rem' }}>
             {cfg.dir || '还没选'}
           </span>
         </div>
@@ -449,7 +458,7 @@ export function BackupDialog({ onClose }: { onClose: (changed: boolean) => void 
         <p className="muted" style={{ fontSize: '0.82rem', marginTop: '.4rem' }}>
           选一个<strong>正在同步的文件夹</strong>（OneDrive、坚果云、网盘客户端的文件夹都行），备份就跟着上了云——默认位置和书库在同一块盘上，盘坏了两份一起没。
         </p>
-        <p className="muted" style={{ fontSize: '0.82rem', marginTop: '.4rem' }}>
+        <p className="muted" style={{ fontSize: '0.82rem', marginTop: '.4rem', marginBottom: 0 }}>
           {/* 原来是 `slice(0, 16).replace('T', ' ')`——那串是 `toISOString()` 的 **UTC**，
               截出来的还是 UTC，摆给用户看在东八区差 8 小时 */}
           {cfg.lastAt
@@ -458,10 +467,11 @@ export function BackupDialog({ onClose }: { onClose: (changed: boolean) => void 
           。开启定期备份后，每次打开程序都会看一眼该不该备；之后开着的时候再隔一段时间备一次。
         </p>
         {cfg.lastError && (
-          <p className="danger" style={{ fontSize: '0.82rem', marginTop: '.4rem', overflowWrap: 'anywhere' }}>
+          <p className="danger" style={{ fontSize: '0.82rem', marginTop: '.4rem', marginBottom: 0, overflowWrap: 'anywhere' }}>
             上次自动备份失败：{cfg.lastError}。检查备份文件夹是否可写，或者换一个位置再试。
           </p>
         )}
+        </section>
 
         <div className="row modal-actions" style={{ marginTop: '.9rem', justifyContent: 'flex-end' }}>
           <button onClick={() => onClose(changed)} disabled={busy !== null}>关闭</button>

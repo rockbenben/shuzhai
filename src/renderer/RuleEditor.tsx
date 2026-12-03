@@ -193,7 +193,7 @@ export function RuleEditor({ bookId, bookTitle, closeButtonRef, onClose }: Props
         )}
 
         {suggests !== null && suggests.length > 0 && (
-          <div className="card" style={{ marginBottom: '.6rem' }}>
+          <div className="panel-section" style={{ marginBottom: '.7rem' }}>
             <div style={{ fontSize: '0.85rem', marginBottom: '.4rem' }}>
               <strong>从这本书自己的正文里找到的格式</strong>
               <span className="muted">　点一条看看它会切成什么样</span>
@@ -231,15 +231,17 @@ export function RuleEditor({ bookId, bookTitle, closeButtonRef, onClose }: Props
         )}
 
         {suggests !== null && suggests.length === 0 && (
-          <div className="row" style={{ marginBottom: '.5rem' }}>
-            <span className="muted" style={{ fontSize: '0.82rem', alignSelf: 'center' }}>
-              这本书里没找到反复出现的标题格式，试试这些常见写法：
-            </span>
-            {RULE_PRESETS.map((p) => (
-              <button key={p.label} disabled={locked} onClick={() => edit(p.pattern)} style={{ fontSize: '0.82rem' }}>
-                {p.label}
-              </button>
-            ))}
+          <div className="panel-section" style={{ marginBottom: '.7rem' }}>
+            <div className="row">
+              <span className="muted" style={{ fontSize: '0.82rem', alignSelf: 'center' }}>
+                这本书里没找到反复出现的标题格式，试试这些常见写法：
+              </span>
+              {RULE_PRESETS.map((p) => (
+                <button key={p.label} disabled={locked} onClick={() => edit(p.pattern)} style={{ fontSize: '0.82rem' }}>
+                  {p.label}
+                </button>
+              ))}
+            </div>
           </div>
         )}
 
@@ -249,18 +251,20 @@ export function RuleEditor({ bookId, bookTitle, closeButtonRef, onClose }: Props
           * 对认识的人是多余的提示，对不认识的人是一句听不懂的话加一个死胡同。
           * 点上面的建议照样会把内容填进来，折叠区会自动展开给人看到发生了什么。
           */}
-        <details open={!!pattern}>
-          <summary style={{ fontSize: '0.85rem', cursor: 'pointer', color: 'var(--muted)', margin: '0.2rem 0 0.4rem' }}>
-            自己写规则（要会正则表达式）
-          </summary>
-          <input
-            value={pattern}
-            disabled={locked}
-            onChange={(e) => edit(e.target.value)}
-            placeholder="留空就用内置规则。正则匹配的是正文的每一行文字。"
-            style={{ width: '100%', fontFamily: 'ui-monospace, monospace' }}
-          />
-        </details>
+        <div className="panel-section">
+          <details open={!!pattern}>
+            <summary style={{ fontSize: '0.85rem', cursor: 'pointer', color: 'var(--muted)' }}>
+              自己写规则（要会正则表达式）
+            </summary>
+            <input
+              value={pattern}
+              disabled={locked}
+              onChange={(e) => edit(e.target.value)}
+              placeholder="留空就用内置规则。正则匹配的是正文的每一行文字。"
+              style={{ width: '100%', marginTop: '0.45rem', fontFamily: 'ui-monospace, monospace' }}
+            />
+          </details>
+        </div>
 
         {error && <p className="danger" style={{ marginBottom: 0 }}>{error}</p>}
 

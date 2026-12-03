@@ -233,10 +233,10 @@ export function VersionsDialog({ onClose }: { onClose: (changed: boolean) => voi
               && drop.some((v) => formatOf(v.path) === 'text');
             return (
               <div key={g.key} className="card" style={{ marginBottom: '.8rem' }}>
-                <div className="row">
+                <div className="row ver-head">
                   <strong>{g.title}</strong>
                   <span className="muted">{g.author ?? '未知作者'}</span>
-                  <span className="muted" style={{ fontSize: '0.82rem' }}>{g.versions.length} 个文件</span>
+                  <span className="muted" style={{ fontSize: '0.82rem', marginLeft: 'auto' }}>{g.versions.length} 个文件</span>
                 </div>
                 {/* 共同目录说一次就够。分散在不同文件夹时 commonDir 返回空，
                     那时候每一行印的就是各自的整条路径——因为那时候目录**是**区别 */}
@@ -288,12 +288,14 @@ export function VersionsDialog({ onClose }: { onClose: (changed: boolean) => voi
 修改时间：${new Date(v.mtime).toLocaleString('zh-CN')}`}
                         >
                           {dir ? v.path.slice(dir.length) : v.path}
-                          <div style={{ fontSize: '0.72rem' }}>
-                            {v.mostWords && <span style={{ color: 'var(--accent)' }}>字数最多 </span>}
-                            {v.newest && <span style={{ color: 'var(--accent)' }}>最新 </span>}
-                            {v.exactDuplicate && <span className="danger">指纹相同，删除前核验 </span>}
-                            {v.status !== 'ok' && <span className="danger">{labelOf(FILE_STATUS, v.status)}</span>}
-                          </div>
+                          {(v.mostWords || v.newest || v.exactDuplicate || v.status !== 'ok') && (
+                            <div className="ver-badges">
+                              {v.mostWords && <span className="ver-badge">字数最多</span>}
+                              {v.newest && <span className="ver-badge">最新</span>}
+                              {v.exactDuplicate && <span className="ver-badge danger">指纹相同，删除前核验</span>}
+                              {v.status !== 'ok' && <span className="ver-badge danger">{labelOf(FILE_STATUS, v.status)}</span>}
+                            </div>
+                          )}
                         </td>
                         <td style={{ fontSize: '0.82rem' }}>{v.wordCount?.toLocaleString() ?? '—'}</td>
                         <td style={{ fontSize: '0.82rem' }}>{v.chapterCount ?? '—'}</td>

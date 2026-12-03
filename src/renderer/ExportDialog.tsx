@@ -65,40 +65,42 @@ export function ExportDialog({ book, onClose }: Props) {
           )}
         </p>
 
-        {book && (
-          <label className="row" style={{ marginBottom: '.7rem', fontSize: '0.85rem' }}>
-            <input type="checkbox" checked={clean} onChange={(e) => setClean(e.target.checked)} />
-            套用正文净化规则（去掉制作组页脚、推广行这些不属于作者的东西）
-          </label>
-        )}
-
-        <div className="row">
-          {book ? (
-            <>
-              <button onClick={() => void run('epub')} disabled={busy}>导出 EPUB</button>
-              <button onClick={() => void run('txt')} disabled={busy}>导出 TXT</button>
-              {/* **笔记也要能拿出去。** 记了几百条却只活在一个 sqlite 文件里，
-                  那是只拥有一半。导成 markdown：纯文本、十年后打得开，
-                  而且书斋自己就能读 `.md`——放回书库再扫一次就是一本能读的书 */}
-              <button
-                onClick={() => void run('notes')}
-                disabled={busy}
-                title="把这本书的划线、笔记和书签导成一份 markdown"
-              >
-                导出笔记
-              </button>
-            </>
-          ) : (
-            <>
-              <button onClick={() => void run('csv')} disabled={busy}>导出 CSV</button>
-              <button onClick={() => void run('json')} disabled={busy}>导出 JSON</button>
-            </>
+        <div className="panel-section">
+          {book && (
+            <label className="row" style={{ marginBottom: '.7rem', fontSize: '0.85rem' }}>
+              <input type="checkbox" checked={clean} onChange={(e) => setClean(e.target.checked)} />
+              套用正文净化规则（去掉制作组页脚、推广行这些不属于作者的东西）
+            </label>
           )}
+
+          <div className="row">
+            {book ? (
+              <>
+                <button onClick={() => void run('epub')} disabled={busy}>导出 EPUB</button>
+                <button onClick={() => void run('txt')} disabled={busy}>导出 TXT</button>
+                {/* **笔记也要能拿出去。** 记了几百条却只活在一个 sqlite 文件里，
+                    那是只拥有一半。导成 markdown：纯文本、十年后打得开，
+                    而且书斋自己就能读 `.md`——放回书库再扫一次就是一本能读的书 */}
+                <button
+                  onClick={() => void run('notes')}
+                  disabled={busy}
+                  title="把这本书的划线、笔记和书签导成一份 markdown"
+                >
+                  导出笔记
+                </button>
+              </>
+            ) : (
+              <>
+                <button onClick={() => void run('csv')} disabled={busy}>导出 CSV</button>
+                <button onClick={() => void run('json')} disabled={busy}>导出 JSON</button>
+              </>
+            )}
+          </div>
         </div>
 
         {done && (
-          <p className="muted" style={{ marginBottom: 0, fontSize: '0.85rem' }}>
-            写好了：{done}
+          <p className="muted" style={{ margin: '0.7rem 0 0', fontSize: '0.85rem' }}>
+            写好了：<span className="code-pill">{done}</span>
           </p>
         )}
         {error && <p className="danger" style={{ marginBottom: 0 }}>{error}</p>}

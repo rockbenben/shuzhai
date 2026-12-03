@@ -90,9 +90,13 @@ export function LinksDialog({ bookId, bookTitle, onClose }: Props) {
         </p>
 
         {links.length === 0 ? (
-          <p className="muted">还没有地址。把网址粘到下面的框里，会自动挑出来。</p>
+          <div className="panel-section">
+            <p className="muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+              还没有地址。把网址粘到下面的框里，会自动挑出来。
+            </p>
+          </div>
         ) : (
-          <>
+          <div className="panel-section">
           <table>
             <thead>
               <tr>
@@ -191,20 +195,15 @@ export function LinksDialog({ bookId, bookTitle, onClose }: Props) {
               })}
             </tbody>
           </table>
-          <p className="muted" style={{ fontSize: '0.75rem', marginTop: '.3rem' }}>
+          <p className="muted" style={{ fontSize: '0.75rem', margin: '.5rem 0 0' }}>
             内置站点里除了豆瓣，留空就能自动认出最新章（起点、书旗、纵横、番茄、晋江、飞卢、独阅读）；豆瓣只查这个地址还打不打得开；其他网站可以填一个正则，第一个捕获组＝最新章标题。要浏览器把页面画得出来才有内容的陌生站，正则也取不到最新章，只能查到「这个地址还打得开」。
           </p>
-          </>
+          </div>
         )}
 
         {/* 详情页预览：取回来、还没落库。确认才写，写也只补空缺 */}
         {c && (
-          <div
-            style={{
-              border: '1px solid var(--line)', borderRadius: 6, padding: '.7rem',
-              margin: '0.7rem 0', background: 'var(--bg)',
-            }}
-          >
+          <div className="card" style={{ margin: '0.75rem 0 0' }}>
             <div className="row" style={{ gap: '.7rem', alignItems: 'flex-start' }}>
               {c.coverUrl && !coverBroken && (
                 <img
@@ -262,7 +261,7 @@ export function LinksDialog({ bookId, bookTitle, onClose }: Props) {
         )}
 
         {result && (
-          <p style={{ fontSize: '0.85rem', margin: '0.5rem 0', color: result.applied.length ? 'var(--accent)' : undefined }}>
+          <p style={{ fontSize: '0.85rem', margin: '0.6rem 0 0', color: result.applied.length ? 'var(--accent)' : undefined }}>
             {result.applied.length
               ? `已补全：${result.applied.join('、')}`
               : '本地这些字段都已经有了，没有要补的。'}
@@ -272,17 +271,17 @@ export function LinksDialog({ bookId, bookTitle, onClose }: Props) {
           </p>
         )}
 
-        <textarea
-          value={paste}
-          onChange={(e) => setPaste(e.target.value)}
-          rows={2}
-          placeholder="把网址粘在这里，一次可以粘一大段（中文标点会自动断开）"
-          style={{
-            width: '100%', marginTop: '.7rem', font: 'inherit', fontSize: '0.85rem',
-            color: 'var(--fg)', background: 'var(--bg)', border: '1px solid var(--line)',
-            borderRadius: 5, padding: '.3em .5em',
-          }}
-        />
+        <div className="panel-section" style={{ marginTop: '.75rem' }}>
+          <textarea
+            value={paste}
+            onChange={(e) => setPaste(e.target.value)}
+            rows={2}
+            placeholder="把网址粘在这里，一次可以粘一大段（中文标点会自动断开）"
+            style={{ width: '100%', fontSize: '0.85rem', resize: 'vertical' }}
+          />
+        </div>
+
+        {error && <p className="danger" style={{ marginBottom: 0 }}>{error}</p>}
 
         <div className="row modal-actions">
           <button
@@ -371,8 +370,6 @@ export function LinksDialog({ bookId, bookTitle, onClose }: Props) {
           <span style={{ flex: 1 }} />
           <button onClick={() => onClose(changed)}>关闭</button>
         </div>
-
-        {error && <p className="danger" style={{ marginBottom: 0 }}>{error}</p>}
       </div>
     </div>
   );

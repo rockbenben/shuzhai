@@ -220,39 +220,41 @@ export function RenameDialog({ bookIds, onClose }: Props) {
           </div>
         )}
 
-        <div className="row" style={{ marginBottom: '.5rem' }}>
-          {PRESETS.map((p) => (
-            <button key={p.label} onClick={() => setTemplate(p.template)} style={{ fontSize: '0.82rem' }}>
-              {p.label}
-            </button>
-          ))}
-        </div>
+        <div className="panel-section" style={{ marginBottom: '.75rem' }}>
+          <div className="row" style={{ marginBottom: '.5rem' }}>
+            {PRESETS.map((p) => (
+              <button key={p.label} onClick={() => setTemplate(p.template)} style={{ fontSize: '0.82rem' }}>
+                {p.label}
+              </button>
+            ))}
+          </div>
 
-        <input
-          value={template}
-          onChange={(e) => setTemplate(e.target.value)}
-          style={{ width: '100%', fontFamily: 'ui-monospace, monospace' }}
-          placeholder="可用变量：{title} {author} {status} {wordcount} {index} {ext}"
-        />
+          <input
+            value={template}
+            onChange={(e) => setTemplate(e.target.value)}
+            style={{ width: '100%', fontFamily: 'ui-monospace, monospace' }}
+            placeholder="可用变量：{title} {author} {status} {wordcount} {index} {ext}"
+          />
 
-        <div className="row" style={{ margin: '0.5rem 0' }}>
-          <span className="muted" style={{ fontSize: '0.85rem' }}>重名时</span>
-          <select
-            value={onConflict}
-            onChange={(e) => setOnConflict(e.target.value as 'skip' | 'number')}
-            // 「重名时」是旁边那个 <span>，不是这个下拉的名字——读屏只念得出选项
-            aria-label="重名时怎么办"
-          >
-            <option value="skip">跳过并标红</option>
-            <option value="number">自动加序号 (2)</option>
-          </select>
-          {rows && (
-            <span className="muted" style={{ fontSize: '0.85rem' }}>
-              正常 {counts.ok ?? 0} · 无变化 {counts.unchanged ?? 0} · 冲突 {counts.conflict ?? 0} ·
-              换过非法字符 {counts.sanitized ?? 0} · 路径过长 {counts['too-long'] ?? 0} · 文件缺失 {counts.missing ?? 0} ·
-              扩展名变了 {counts['bad-ext'] ?? 0} · 已勾选 {picked.size}
-            </span>
-          )}
+          <div className="row" style={{ margin: '0.55rem 0 0' }}>
+            <span className="muted" style={{ fontSize: '0.85rem' }}>重名时</span>
+            <select
+              value={onConflict}
+              onChange={(e) => setOnConflict(e.target.value as 'skip' | 'number')}
+              // 「重名时」是旁边那个 <span>，不是这个下拉的名字——读屏只念得出选项
+              aria-label="重名时怎么办"
+            >
+              <option value="skip">跳过并标红</option>
+              <option value="number">自动加序号 (2)</option>
+            </select>
+            {rows && (
+              <span className="muted" style={{ fontSize: '0.85rem' }}>
+                正常 {counts.ok ?? 0} · 无变化 {counts.unchanged ?? 0} · 冲突 {counts.conflict ?? 0} ·
+                换过非法字符 {counts.sanitized ?? 0} · 路径过长 {counts['too-long'] ?? 0} · 文件缺失 {counts.missing ?? 0} ·
+                扩展名变了 {counts['bad-ext'] ?? 0} · 已勾选 {picked.size}
+              </span>
+            )}
+          </div>
         </div>
 
         {error && <p className="danger">{error}</p>}
