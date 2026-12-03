@@ -552,97 +552,278 @@
 }
 
 /*
- * ── 占位封面：素色书衣 + 一张题签 ─────────────────────
+ * ── 占位封面：「书斋丛书」装帧系统 ───────────────────────
  *
- * **九成的书架是这块**（真实库 8287 本里只有 773 本有真封面），
- * 所以它不是个兜底样式，它就是这个应用的底色。
+ * **九成的书架是这块**，所以它不是兜底样式，它就是书架的底色。
  *
- * 形状取自线装书：**书衣是一匹素色的布，书名写在贴上去的一张题签上，竖排。**
- * 那正是这些文件的真实处境——一本 txt 的封面从来没人画过，
- * 画一张假的封面画是在替它编一个不存在的东西，而一件装帧不编任何东西。
- * 颜色和字也不是新起的一套：`--bg` 那张米纸、`--seal` 那枚朱印、
- * 书评那手楷体，本来就都在这个应用里了，占位封面是最后一处还在讲别的话的地方。
+ * 八匹书衣（六深二浅）配四种版式（古籍帖签 / 线框典藏 / 中腰书封 / 现代印本），
+ * 所有几何尺寸用 `cqw` 随卡片宽度自适应，算式与不变式收在 `cover-art.ts`。
  *
- * ⚠️ **题签上是宋体，不是楷体。** 楷体在这个应用里是**留给「我说的话」**的
- * （`--say-font`，书评那一档，`styles.css` 里写着「界面别处一律不用它」）。
- * 书名是**书自己的名字**，不是我的话。宋体是中文印本的那张脸，
- * 于是三种字面各说一件事：黑体＝界面，宋体＝书，楷体＝我。
- * （`settings.ts` 那句「把按钮菜单换成宋体只会更难认」说的是界面控件，
- * 不是书名——那一条在这里不适用。）
+ * ⚠️ **字体钉死宋体，别把思源宋体排到栈首、也别用楷体。**
+ * 黑体＝界面，宋体＝书，楷体＝我（`--say-font`）；且竖排下一个汉字占多长
+ * 按字面算，宋体是 1em，思源宋体是 1.44em，换脸会让 `cover-art.ts` 的算式作废。
  *
- * ⚠️ **书名居中、用整张封面**，算式在 `cover-art.ts` 的 `字号` 上。
- * 封面上**不挂任何状态标记**——连载 / 读完 / 格式 / 笔记那些一度是右上角一列角标，
- * 标记一多就压住书名、把长书名挤小；现在全部并到了封面下方的信息行（`.book-sub`），
- * 题签始终独占整张封面。
+ * ⚠️ **半透明质感层（`.cover-sheen`、`.cover-spine` 等）必须是文字的兄弟节点而非祖先**：
+ * `audit.mjs` 的 `bgOf` 会把祖先上的渐变色当成不透明底色，导致误报对比度不足。
  */
 .cover-ph {
-  /* 题签的字号写成 cqw，量的是这张封面自己的宽度——封面墙的格子是
-     `minmax(8.2rem, 1fr)`，卡片从 131px 一路撑到两百多，字要跟着走 */
   container-type: inline-size;
   position: relative;
-  border-radius: 4px;
+  border-radius: 2px 6px 6px 2px;
   overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.11);
+}
+.cover-ph.cover-light {
+  box-shadow: inset 0 0 0 1px rgba(43, 39, 35, 0.15);
+}
+[data-theme='night'] .cover-ph {
+  box-shadow: inset 0 0 0 1px rgba(255, 248, 232, 0.17);
 }
 
-/*
- * 书名。**居中、竖排、字号自适应**——不是左上角一条窄签。
- *
- * ⚠️ **别再把它挤回左边。** 前一版是「一张贴在左上角的题签」，为了躲开右上角那列
- * 角标，宽度钉死 36%，长书名只能靠缩字号顶：真实库里四分之一的书名 ≥ 8 字，
- * 10 字以上直接掉到 12.7px。而当场数过：**8288 本里 8139 本一个角标都没有（98.2%）**
- * ——那 36% 是为 1.8% 的卡片把 98.2% 的书名压小了。
- *
- * 现在字直接印在书衣上（毛边纸色的墨），没有那张纸。六匹布上白字的对比度都在
- * 5.9–9:1，AA 有富余。题签始终占整张封面——状态标记都在封面下方那行信息里。
- *
- * ⚠️ 两层是必要的：外层是**横排**的 flex（`align-items` 才是垂直居中），
- * 内层那个 span 才竖排。合成一层的话居中方向会跟着 writing-mode 转过去。
- */
-.cover-title {
+.cover-sheen {
   position: absolute;
-  /* 封面不再挂状态角标，题签始终用整张封面，顶边固定 8%（和左右、底一致） */
-  top: 8%;
-  left: 8%;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.08) 0%,
+    rgba(255, 255, 255, 0) 45%,
+    rgba(0, 0, 0, 0.12) 100%
+  );
+}
+.cover-ph.cover-light .cover-sheen {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.22) 0%,
+    rgba(255, 255, 255, 0) 45%,
+    rgba(43, 39, 35, 0.06) 100%
+  );
+}
+
+.cover-spine {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 7.5%;
+  z-index: 3;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.08) 0%,
+    rgba(0, 0, 0, 0.22) 52%,
+    rgba(255, 255, 255, 0.16) 72%,
+    rgba(0, 0, 0, 0) 100%
+  );
+}
+.cover-ph.cover-light .cover-spine {
+  background: linear-gradient(
+    90deg,
+    rgba(43, 39, 35, 0.04) 0%,
+    rgba(43, 39, 35, 0.13) 52%,
+    rgba(255, 255, 255, 0.35) 74%,
+    rgba(43, 39, 35, 0) 100%
+  );
+}
+
+/* ── 版式一：古籍帖签（slip） ── */
+.cover-stitches {
+  position: absolute;
+  top: 9%;
+  bottom: 9%;
+  left: 3.8%;
+  width: 1.4cqw;
+  z-index: 4;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(243, 235, 217, 0.52) 0 4.5%,
+    transparent 4.5% 24%
+  );
+}
+
+.cover-slip-stage {
+  position: absolute;
+  top: 9%;
+  bottom: 13%;
+  left: 12%;
   right: 8%;
-  bottom: 8%;
+  z-index: 2;
   display: flex;
-  /* **一列一个 <span>，从右往左排**（竖排读的顺序）。列是 `cover-art.ts` 的
-     `题签列` 算好的，浏览器不参与折列——所以这里要反过来，
-     否则第一列（最先读的那串字）会跑到最左边 */
+  align-items: center;
+  justify-content: center;
+}
+
+.cover-slip {
+  background-color: var(--cover-paper);
+  color: var(--cover-paper-ink);
+  padding: 7cqw 6cqw;
+  border: 1px solid rgba(36, 31, 26, 0.22);
+  outline: 1px solid rgba(36, 31, 26, 0.34);
+  outline-offset: -3.2cqw;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.24);
+  max-width: 100%;
+  max-height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ── 版式二：线框典藏（frame） ── */
+.cover-frame-box {
+  position: absolute;
+  top: 7%;
+  bottom: 9.5%;
+  left: 12.5%;
+  right: 7.5%;
+  z-index: 1;
+  pointer-events: none;
+  border: 1px solid var(--cover-line);
+}
+.cover-frame-box::before {
+  content: '';
+  position: absolute;
+  inset: 3cqw;
+  border: 1px solid var(--cover-line);
+  opacity: 0.65;
+}
+.cover-ornament {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 4cqw;
+  height: 4cqw;
+  background: var(--cover-accent);
+  transform: translate(-50%, 50%) rotate(45deg);
+  box-shadow: 0 0 0 2cqw var(--cover-bg);
+}
+
+.cover-frame-stage {
+  position: absolute;
+  top: 13%;
+  bottom: 16%;
+  left: 17%;
+  right: 12%;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--cover-ink);
+}
+
+/* ── 版式三：中腰书封（band） ── */
+.cover-band-paper {
+  position: absolute;
+  top: 22%;
+  bottom: 24%;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  background-color: var(--cover-band-paper);
+  color: var(--cover-band-ink);
+  border-top: 1px solid rgba(36, 31, 26, 0.24);
+  border-bottom: 1px solid rgba(36, 31, 26, 0.24);
+  box-shadow:
+    inset 0 2.6cqw 0 -1.8cqw rgba(36, 31, 26, 0.16),
+    inset 0 -2.6cqw 0 -1.8cqw rgba(36, 31, 26, 0.16);
+  padding: 6cqw 8% 6cqw 14%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cover-ph.cover-light .cover-band-paper {
+  border-top-color: rgba(243, 235, 217, 0.24);
+  border-bottom-color: rgba(243, 235, 217, 0.24);
+  box-shadow:
+    inset 0 2.6cqw 0 -1.8cqw rgba(243, 235, 217, 0.2),
+    inset 0 -2.6cqw 0 -1.8cqw rgba(243, 235, 217, 0.2);
+}
+
+/* ── 版式四：现代印本（press） ── */
+.cover-press-stage {
+  position: absolute;
+  top: 15%;
+  bottom: 20%;
+  left: 15%;
+  right: 10%;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: flex-start;
+  color: var(--cover-ink);
+}
+.cover-rule {
+  display: block;
+  width: 28%;
+  height: 1.5px;
+  margin-top: 7cqw;
+  background-color: var(--cover-accent);
+  flex: none;
+}
+.cover-press-foot {
+  position: absolute;
+  left: 15%;
+  bottom: 10%;
+  width: 22%;
+  height: 1px;
+  z-index: 1;
+  pointer-events: none;
+  background-color: var(--cover-line);
+}
+
+/* ── 题签文字排布（与 cover-art.ts 的版式参数对齐） ── */
+.cover-title.cover-v {
+  display: flex;
   flex-direction: row-reverse;
   align-items: center;
   justify-content: center;
-  overflow: hidden;
 }
-
-.cover-title > span {
-  max-height: 100%;
+.cover-title.cover-v > span {
   writing-mode: vertical-rl;
-  /*
-   * ⚠️ **每列不折行**：断点已经在 `题签列` 里按「列与列匀开、末列不许只剩一个字」
-   * 定好了（`cover-art.test.ts` 钉着）。原来这里靠 `word-break: break-all`
-   * 让浏览器字字可断、填满一列再换下一列——于是**长书名经常甩出孤零零一个字的一列**
-   * （实拍：「…到会换」/「行」），而横排那条「最后一行只剩一个字」的判据量不到竖排。
-   * 字号那个式子一个字没改：每列不超过 `floor(可用长/字号)`，塞得下的算式和原来同一条。
-   */
   white-space: nowrap;
-  /* ⚠️ **钉死宋体，别把思源宋体排到前面。** 竖排下一个汉字占多长是**按脸算的**：
-     当场量到宋体和系统 serif 都是 1em，而思源宋体是 **1.44em**（vhea 带着行间距）。
-     `cover-art.ts` 的 `字号` 那个式子按 1em 解的，换张脸它就整个作废 */
   font-family: 'SimSun', '宋体', serif;
-  /* 竖排里 line-height 决定的是**列宽**，和 `cover-art.ts` 的 `行距` 是同一个数 */
-  line-height: 1.22;
-  color: #efe7d2;
+  line-height: 1.26;
 }
 
-/*
- * 带拉丁 / 数字的书名走这一支：`题签列` 对它返回 null，断点交回浏览器。
- * 这就是原来那条路，一个字没改——`break-all` 让拉丁词也字字可断，
- * 实际折列和字号模型对齐，只会少用列、不会多溢（多溢会被裁，实测过）。
- */
-.cover-title > span.cover-flow {
+.cover-title.cover-h {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+}
+.cover-title.cover-h.cover-left {
+  align-items: flex-start;
+  text-align: left;
+}
+.cover-title.cover-h > span {
+  font-family: 'SimSun', '宋体', serif;
+  line-height: 1.34;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+.cover-press-stage .cover-title.cover-h > span {
+  line-height: 1.36;
+}
+.cover-title > span.cover-flow-h {
   white-space: normal;
-  word-break: break-all;
+  overflow-wrap: break-word;
+  word-break: normal;
+  text-wrap: balance;
+  max-width: 100%;
+}
+
+/* 编辑弹窗等 64px 缩略预览里去掉细碎线脚，只保留干净轮廓 */
+@container (max-width: 85px) {
+  .cover-stitches,
+  .cover-ornament,
+  .cover-frame-box::before,
+  .cover-press-foot {
+    display: none;
+  }
+  .cover-slip {
+    outline: none;
+  }
 }
 
 /* 作者行和短评夹到两行。`.wall` 的行高是隐式的——

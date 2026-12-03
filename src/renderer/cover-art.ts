@@ -1,175 +1,290 @@
 /**
- * 占位封面上那两个**算出来的**值：哪匹书衣、题签多大字。
+ * 占位封面（「书斋丛书」装帧系统）的配色、版式选择与排版几何计算。
  *
- * **为什么单独一个模块**：`Cover.tsx` 是 JSX，`node --test` 的原生剥类型不认它，
- * 所以放在里面的判据一条也测不到。而这两条都不是摆设——
- * 「同一本书永远同一色」原来在 `core/cover.ts` 有一条测试守着
- * （那份实现已经删了，它只被自己的测试调用过），字号那条更是一道解出来的不等式。
- * 同 `core/pacing.ts`：测不了的地方，把判据挪到测得了的地方去。
+ * **为什么单独一个 `.ts` 模块**：`Cover.tsx` 是 JSX，`node --test` 的原生剥类型不认它，
+ * 所以装帧的色彩对比、字号单调性、不溢出、无孤列/孤行等判据全部收在这里，
+ * 由 `cover-art.test.ts` 用单测钉死。
  */
 
-/**
- * **书衣六色。**
- *
- * 没有封面的书不是「缺一张图」——那本 txt 的封面**从来就没人画过**。
- * 所以顶上来的不该是一张假的封面画，而是一件**装帧**：素色书衣 + 一张题签。
- * 这六个取自古籍书衣的染色（磁青、蟹壳青、官绿、秋香、赭石、绛），
- * 明度都压在同一档上，摆成一墙仍然是同一套东西，而不是六件事。
- *
- * ⚠️ **别退回「按书名算一个 0–360 的色相」**（这里原来就是那么写的）。
- * 三百六十个色相铺在 `--bg` 那张米纸上就是一把彩虹糖，而**九成的书架就是这块**
- * ——真实库 8287 本里只有 773 本有真封面。色相连续不是信息，是噪声。
- */
-export const 书衣 = ['#2c3a52', '#2f5753', '#3d5741', '#5a5733', '#7a4d33', '#6b2f31'];
+export type CoverStyle = 'slip' | 'frame' | 'band' | 'press';
+
+export interface CoverCloth {
+  id: string;
+  name: string;
+  bg: string;
+  ink: string;
+  line: string;
+  accent: string;
+  band: string;
+  light: boolean;
+}
 
 /**
- * 哪本书用哪匹布。**同一本书永远同一色**——书架看久了能靠颜色认书，
- * 这条是原来那版就有的判据，改的只是落点：从 360 个色相收成 6 匹布。
- * （360 能被 6 整除，所以后一步取模不引入偏斜。）
+ * **八匹书衣（六深二浅，360 能被 8 整除，取模不引入偏斜）。**
+ *
+ * 在六匹深色古籍布面（磁青、蟹壳青、松烟绿、茶褐、赭石、绛紫）的基础上，
+ * 增设两款浅色宣纸本（素宣、竹月），既保持书架整体的沉静与一致性，
+ * 又打破整墙深色块带来的沉闷感。
  */
-export function 书衣色(title: string): string {
+export const 书衣列表: CoverCloth[] = [
+  {
+    id: 'ciqing',
+    name: '磁青',
+    bg: '#25374c',
+    ink: '#f3ebd9',
+    line: 'rgba(243, 235, 217, 0.34)',
+    accent: '#cfa96e',
+    band: '#25374c',
+    light: false,
+  },
+  {
+    id: 'xieke',
+    name: '蟹壳青',
+    bg: '#264a47',
+    ink: '#f3ebd9',
+    line: 'rgba(243, 235, 217, 0.34)',
+    accent: '#cfa96e',
+    band: '#264a47',
+    light: false,
+  },
+  {
+    id: 'songlv',
+    name: '松烟绿',
+    bg: '#314b38',
+    ink: '#f3ebd9',
+    line: 'rgba(243, 235, 217, 0.34)',
+    accent: '#cfa96e',
+    band: '#314b38',
+    light: false,
+  },
+  {
+    id: 'chahe',
+    name: '茶褐',
+    bg: '#51482c',
+    ink: '#f3ebd9',
+    line: 'rgba(243, 235, 217, 0.34)',
+    accent: '#dec696',
+    band: '#51482c',
+    light: false,
+  },
+  {
+    id: 'zheshi',
+    name: '赭石',
+    bg: '#6b402c',
+    ink: '#f3ebd9',
+    line: 'rgba(243, 235, 217, 0.34)',
+    accent: '#e3c79d',
+    band: '#6b402c',
+    light: false,
+  },
+  {
+    id: 'jiangzi',
+    name: '绛紫',
+    bg: '#63292d',
+    ink: '#f3ebd9',
+    line: 'rgba(243, 235, 217, 0.34)',
+    accent: '#ddb987',
+    band: '#63292d',
+    light: false,
+  },
+  {
+    id: 'suxuan',
+    name: '素宣',
+    bg: '#e7decb',
+    ink: '#241f1a',
+    line: 'rgba(36, 31, 26, 0.28)',
+    accent: '#9c3a30',
+    band: '#63292d',
+    light: true,
+  },
+  {
+    id: 'zhuyue',
+    name: '竹月',
+    bg: '#dae2da',
+    ink: '#241f1a',
+    line: 'rgba(36, 31, 26, 0.28)',
+    accent: '#345245',
+    band: '#264a47',
+    light: true,
+  },
+];
+
+export const 书衣 = 书衣列表.map((c) => c.bg);
+export const 签纸底 = '#f4eee1';
+export const 签纸墨 = '#241f1a';
+export const 深腰纸墨 = '#f3ebd9';
+
+interface StyleGeometry {
+  vertical: boolean;
+  usableW: number;
+  usableH: number;
+  maxSize: number;
+  minSize: number;
+  lineFactor: number;
+  charFactor: number;
+}
+
+/**
+ * 四种装帧版式在 `cqw` 坐标系下的排版盒尺寸（封面宽 100cqw，高 140cqw）。
+ * - `slip`: 古籍帖签（竖排，居中于宣纸签条内）
+ * - `frame`: 线框典藏（竖排，居中于双线框内）
+ * - `band`: 中腰书封（横排，居中于横贯封面的纸带内）
+ * - `press`: 现代印本（横排，左对齐于书脊右侧版心）
+ */
+export const 版式参数: Record<CoverStyle, StyleGeometry> = {
+  slip: { vertical: true, usableW: 54, usableH: 86, maxSize: 20, minSize: 10, lineFactor: 1.26, charFactor: 1 },
+  frame: { vertical: true, usableW: 66, usableH: 94, maxSize: 21, minSize: 9.5, lineFactor: 1.26, charFactor: 1 },
+  band: { vertical: false, usableW: 72, usableH: 52, maxSize: 16.5, minSize: 9, lineFactor: 1.34, charFactor: 1.06 },
+  press: { vertical: false, usableW: 72, usableH: 76, maxSize: 17.5, minSize: 9, lineFactor: 1.36, charFactor: 1.06 },
+};
+
+function 主哈希(title: string): number {
   let h = 0;
   for (const ch of title) h = (h * 31 + ch.codePointAt(0)!) % 360;
-  return 书衣[h % 书衣.length];
+  return h;
+}
+
+function 次哈希(title: string): number {
+  let h = 0;
+  for (const ch of title) h = (h * 131 + ch.codePointAt(0)! + 7) % 360;
+  return h;
+}
+
+/** 根据书名决定落到哪一匹书衣，保证同一本书永远同一色。 */
+export function 选书衣(title: string): CoverCloth {
+  return 书衣列表[主哈希(title) % 书衣列表.length];
+}
+
+/** 仅返回背景色字符串（`build/brand/social-card.html` 与历史对照使用）。 */
+export function 书衣色(title: string): string {
+  return 选书衣(title).bg;
 }
 
 /**
- * 书名在封面上占多大的地方，单位 `cqw`（封面自己宽度的百分之一；封面高 140cqw）。
+ * 根据书名特征（是否含拉丁/数字、长度）与书衣明暗，确定性地选出最适配的装帧版式。
  *
- * **封面是一件纯粹的装帧，上面不挂任何状态。** 连载 / 读完 / 弃坑 / 格式 / 笔记
- * 那些标记一度是浮在右上角的一列角标，书名要靠把顶边让下去才不被压住——
- * 而标记一多，长书名就被挤小、还会被压掉半个字。现在它们全部挪到封面下方的
- * 信息行里（见 `App.tsx` 的 `.book-sub`），题签**始终用整张封面**，
- * 居中、自适应，宽度放到 84%。
+ * - 含拉丁字母或数字的书名只走横排（`band` / `press`），彻底避开竖排旋转字宽不可控的问题；
+ *   超长拉丁/数字书名若超出 `band` 容量则落入 `press`，确保 29 字内永不截断。
+ * - 浅色宣纸本（`light: true`）不贴白色签条（`slip`），免得浅纸叠浅纸缺少层次。
+ * - 长书名（> 18 字）只走版心更大的 `frame` / `press`。
  */
-const 左右留白 = 8;          // 单边，% of 宽
-const 上下留白 = 8;          // 顶/底，% of 高
-const 可用宽 = 100 - 左右留白 * 2;
-const 可用长 = (100 - 上下留白 * 2) * 1.4; // 竖排能用的高度（cqw）：封面高 140cqw
-const 行距 = 1.22;           // 竖排里 line-height 决定的是**列宽**
-
-/**
- * 字号上下限，单位 `cqw`。
- * - **上限 26**：两三个字的书名能占到多大。再大就不像书名像海报了，
- *   而且短书名本来就该留白（真的封面也是这样）。131px 的最小卡片上是 34px。
- * - **下限 9**：131px 上约 12px 宋体，再小不是给人读的。
- *   够不着的那种长度会在 `题签文字` 那儿先截掉，不靠 CSS 裁。
- */
-export const 字号上限 = 26;
-export const 字号下限 = 9;
-
-/**
- * 书名用多大的字，单位 **`cqw`**。
- *
- * ⚠️ **用容器单位，不要拿 JS 算像素。** 原来那版拿 `width ?? 128` 当基准，
- * 而封面墙**根本不传 width**（格子说了算，`minmax(8.2rem, 1fr)`）——
- * 于是 2560 宽下卡片撑到两百多像素，字号还钉在 128 那一档上。
- *
- * 算法是**从大到小试**，不是解方程：一个字号先看一列排得下几个字，
- * 再看要几列、那么宽塞不塞得下。
- *
- * **塞得下的那一档不一定就用**：字号从大到小试，最大那档常常会让最后一列
- * **只剩一个字**（实拍量到：长书名折成「…到会换」/「行」，一列一个字）。
- * 所以**优先挑不留孤字的最大档**——往下一档每列能多排一个字，末列通常就够两个了。
- * 一档都躲不开时（极长的书名）退回原来的「第一个塞得下的」，
- * **不为了匀而把字一路缩小**：题签大小是这一屏的第一优先（真实库里 20 字以上只有零头）。
- *
- * 真实库量出来（8288 本）：中位数 4 字，75% 分位 7 字，95% 分位 10 字，最长 29。
- * 这套数下 4 字 34px、10 字 29px、20 字 22px、29 字 18px（都按 131px 的最小卡片算）
- * ——上一版同样的位置是 21 / 17 / 13 / 12px。
- */
-export function 字号(字数: number): number {
-  const n = Math.min(最多字数(), Math.max(1, 字数));
-  for (let s = 字号上限; s >= 字号下限; s -= 0.5) {
-    const 每列 = Math.floor(可用长 / s);
-    if (每列 < 1) continue;
-    if (行距 * Math.ceil(n / 每列) * s <= 可用宽) return s;
+export function 选版式(title: string, cloth: CoverCloth): CoverStyle {
+  const h2 = 次哈希(title);
+  const len = [...title].length;
+  if (/[A-Za-z0-9]/.test(title)) {
+    if (len > 最多字数('band')) return 'press';
+    return h2 % 2 === 0 ? 'band' : 'press';
   }
-  return 字号下限;
+  if (len <= 10) {
+    if (!cloth.light) {
+      const r = h2 % 10;
+      return r < 3 ? 'slip' : r < 6 ? 'frame' : r < 8 ? 'band' : 'press';
+    }
+    const styles: CoverStyle[] = ['frame', 'band', 'press'];
+    return styles[h2 % 3];
+  }
+  if (len <= 18) {
+    const r = h2 % 4;
+    return r < 2 ? 'frame' : r === 2 ? 'band' : 'press';
+  }
+  return h2 % 2 === 0 ? 'frame' : 'press';
+}
+
+/** 指定版式下（按最小字号算）最多容纳多少个汉字，超出由调用方提前加省略号。 */
+export function 最多字数(style: CoverStyle = 'frame'): number {
+  const g = 版式参数[style];
+  if (g.vertical) {
+    const perCol = Math.floor(g.usableH / g.minSize);
+    const maxCols = Math.floor(g.usableW / (g.lineFactor * g.minSize));
+    return Math.max(1, perCol * maxCols);
+  }
+  const perRow = Math.floor(g.usableW / (g.charFactor * g.minSize));
+  const maxRows = Math.floor(g.usableH / (g.lineFactor * g.minSize));
+  return Math.max(1, perRow * maxRows);
+}
+
+/** 在指定版式下按有效字数从大到小试探字号（单位 `cqw`），保证严格单调且永不溢出。 */
+export function 版式字号(style: CoverStyle, count: number): number {
+  const g = 版式参数[style];
+  const n = Math.min(最多字数(style), Math.max(1, count));
+  for (let s = g.maxSize; s >= g.minSize; s -= 0.5) {
+    if (g.vertical) {
+      const perCol = Math.floor(g.usableH / s);
+      if (perCol < 1) continue;
+      if (g.lineFactor * Math.ceil(n / perCol) * s <= g.usableW + 1e-9) return s;
+    } else {
+      const perRow = Math.floor(g.usableW / (g.charFactor * s));
+      if (perRow < 1) continue;
+      if (g.lineFactor * Math.ceil(n / perRow) * s <= g.usableH + 1e-9) return s;
+    }
+  }
+  return g.minSize;
+}
+
+/** 按指定版式的最大字数截断过长书名并补省略号，不依赖 CSS 溢出裁剪。 */
+export function 封面文字(title: string, style: CoverStyle = 'frame'): string {
+  const chars = [...title];
+  const limit = 最多字数(style);
+  return chars.length <= limit ? title : chars.slice(0, limit - 1).join('') + '…';
 }
 
 /**
- * 书名**排成哪几列、每列几个字**。
- *
- * 原来这一层是浏览器干的：`word-break: break-all` 让它字字可断、一列填满再换下一列。
- * 于是**末列经常只剩一个字**——实拍量到长书名折成「…到会换」/「行」，
- * 一列一个字挂在最左边，像掉了字。而「最后一行只剩一个字」在横排里是走查的一条判据，
- * 竖排它量不到（探针按横排归并矩形）。
- *
- * 现在把断点拿到自己手里：**列数照旧由字号定，列与列之间匀开**（每列差不过一个字，
- * 长的那几列排在右边，读的顺序还是从右往左）。匀开只用不超过 `每列` 的位置，
- * 所以字号那个式子一个字都不用改——
- * ⚠️ **「字越多字号不许反而变大」那条判据仍然算数**，别为了匀列去动字号。
+ * 将纯汉字字符串按每段上限 `cap` 均匀拆成若干列/行，前面略长、后面略短，
+ * 确保总长度 >= 2 时末段至少有 2 个字，不甩出单字孤列/孤行。
  */
-export function 排布(字数: number): number[] {
-  // 纯汉字时词边界这条不起作用，所以这一层只是 `题签列` 的读数——
-  // **判据只留一份**，别在这里再算一遍列
-  return (题签列('书'.repeat(Math.min(最多字数(), Math.max(1, 字数)))) ?? []).map((列) => [...列].length);
-}
-
-/** 那个字号下会折成几列——`排布` 的列数，界面上不再由浏览器折 */
-export function 列数(字数: number): number {
-  const s = 字号(字数);
-  const 每列 = Math.max(1, Math.floor(可用长 / s));
-  return Math.ceil(Math.max(1, 字数) / 每列);
-}
-
-/**
- * **一张封面最多放得下多少字**：下限字号下，一列几个 × 塞得下几列。
- *
- * 真实库最长的书名 29 字，所以常规情况一本都碰不到——但用户随时能改书名，
- * 而**溢出的后果不是难看，是被裁**：多列竖排溢出走的是块方向，
- * `audit.mjs` 的「文字被硬切」会报，而屏幕上就是最左边那列凭空少半截。
- * 所以宁可自己截、明写一个省略号。
- */
-export function 最多字数(): number {
-  const s = 字号下限;
-  const 每列 = Math.floor(可用长 / s);
-  const 最多列 = Math.floor(可用宽 / (行距 * s));
-  return Math.max(1, 每列 * 最多列);
-}
-
-/** 封面上真正印出去的那串字：超过装得下的，截掉并补一个省略号 */
-export function 封面文字(title: string): string {
-  const 字 = [...title];
-  const 上限 = 最多字数();
-  return 字.length <= 上限 ? title : 字.slice(0, 上限 - 1).join('') + '…';
-}
-
-/**
- * 题签**印成哪几列**（每列一串字），或 **null = 这一本交回浏览器折**。
- *
- * 为什么要自己定断点：浏览器按「一列填满再换」折，于是**末列经常只剩一个字**——
- * 实拍量到长书名折成「…到会换」/「行」，一列一个字挂在最左边，像掉了字。
- * 横排那条「最后一行只剩一个字」的走查判据量不到竖排（探针按横排归并矩形）。
- *
- * 自己定就有一条不能让：**一列不许超过 `每列`**——那是字号式子的前提，
- * 超了会在块方向被 `overflow: hidden` 裁掉一整列（实测「示例书梅 作者：示例某人梅」被切过）。
- * 所以匀开只在「不超过容量」的前提下把列与列拉平。
- *
- * ⚠️ **带拉丁 / 数字的书名返回 null，走旧那条路**。按字数匀开会把「PDF」切成
- * 「一本PD」/「F电子书」，比旧排法切在汉字上更难看；要按词块切就得知道一个旋转的
- * 字母在竖排里占多宽，**那个数没量过**，拿 0.5em 去猜等于把没测过的东西写进判据。
- * 真实库里中位书名 4 字、带拉丁的是零头——先把绝大多数那一侧的孤列修掉，别拿猜的数改样。
- *
- * 顺序是**读的顺序**：第一个元素是最先读的那一列，界面上要落在**最右边**
- * （竖排从右往左），所以 `.cover-title` 用 `flex-direction: row-reverse`。
- */
-export function 题签列(title: string): string[] | null {
-  const 字 = [...封面文字(title)];
-  const n = 字.length;
+export function 匀分段(text: string, cap: number): string[] {
+  const chars = [...text];
+  const n = chars.length;
   if (!n) return [];
-  const 每列 = Math.max(1, Math.floor(可用长 / 字号(n)));
-  const 列数 = Math.ceil(n / 每列);
-  if (/[A-Za-z0-9]/.test(title)) return null;
-  const 底 = Math.floor(n / 列数);
-  const 多 = n - 底 * 列数;                       // 前 `多` 列各多排一个字
-  const 出: string[] = [];
-  let 起 = 0;
-  for (let i = 0; i < 列数; i++) {
-    const 个 = 底 + (i < 多 ? 1 : 0);
-    出.push(字.slice(起, 起 + 个).join(''));
-    起 += 个;
+  const c = Math.max(1, cap);
+  const k = Math.ceil(n / c);
+  const base = Math.floor(n / k);
+  const rem = n - base * k;
+  const out: string[] = [];
+  let start = 0;
+  for (let i = 0; i < k; i++) {
+    const take = base + (i < rem ? 1 : 0);
+    out.push(chars.slice(start, start + take).join(''));
+    start += take;
   }
-  return 出;
+  return out;
+}
+
+/** 计算含 ASCII 文本的保守等效字数，用于浏览器自然断行时的字号估算。 */
+function 有效字数(text: string): number {
+  let units = 0;
+  for (const ch of text) {
+    units += /[ -~]/.test(ch) ? 0.65 : 1;
+  }
+  // 留 1 字宽余量兜住英文按词换行产生的空隙
+  return Math.max(1, Math.ceil(units) + 1);
+}
+
+export interface CoverArtLayout {
+  cloth: CoverCloth;
+  style: CoverStyle;
+  vertical: boolean;
+  fontSize: number;
+  lines: string[] | null;
+  text: string;
+}
+
+/** 计算一本书最终渲染所需的完整装帧方案。 */
+export function 封面装帧(title: string): CoverArtLayout {
+  const cloth = 选书衣(title);
+  const style = 选版式(title, cloth);
+  const g = 版式参数[style];
+  const text = 封面文字(title, style);
+  const hasLatinOrDigit = /[A-Za-z0-9]/.test(title);
+  if (hasLatinOrDigit) {
+    const fontSize = 版式字号(style, 有效字数(text));
+    return { cloth, style, vertical: false, fontSize, lines: null, text };
+  }
+  const n = [...text].length;
+  const fontSize = 版式字号(style, n);
+  const cap = g.vertical
+    ? Math.max(1, Math.floor(g.usableH / fontSize))
+    : Math.max(1, Math.floor(g.usableW / (g.charFactor * fontSize)));
+  const lines = 匀分段(text, cap);
+  return { cloth, style, vertical: g.vertical, fontSize, lines, text };
 }
