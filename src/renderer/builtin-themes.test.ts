@@ -80,8 +80,10 @@ test('次要文字读得到：章号、作者名、提示全靠它', () => {
   // 色温自动跟着这张纸走，不会出现暖纸配冷灰
   for (const t of BUNDLED_THEMES) {
     const c = ratio(t.muted, t.panel);
+    const onDesk = ratio(t.muted, t.bg);
     assert.ok(c >= 4.5, `${t.name} 的次要文字只有 ${c.toFixed(2)}:1，读不到`);
     assert.ok(c <= 9, `${t.name} 的次要文字 ${c.toFixed(2)}:1，和正文分不出主次`);
+    assert.ok(onDesk >= 4.5, `${t.name} 的次要文字压在桌上（底栏）只有 ${onDesk.toFixed(2)}:1`);
   }
 });
 

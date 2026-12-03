@@ -66,6 +66,45 @@ export function NightToggle({ theme, setTheme }: {
 }
 
 /**
+ * 一键纯净阅读：同时收起左右两条工具轨与底栏，只留正文。
+ * 两个阅读界面共用同一个按钮文案与退出入口。
+ */
+export function ImmersiveToggle({ active, shortcut, onToggle }: {
+  active: boolean;
+  shortcut: string;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      aria-current={active}
+      onClick={onToggle}
+      title={active ? `退出纯净阅读（${shortcut} / Esc）` : `纯净阅读：收起工具栏和底栏（${shortcut}）`}
+    >
+      {ICO.immersive}<span>纯净</span>
+    </button>
+  );
+}
+
+/**
+ * 纯净阅读状态下右上角轻量退出入口——鼠标用户不能只靠快捷键或 Esc 退回。
+ */
+export function ImmersiveExit({ shortcut, onExit }: {
+  shortcut: string;
+  onExit: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="immersive-exit"
+      onClick={onExit}
+      title={`退出纯净阅读（${shortcut} / Esc）`}
+    >
+      退出纯净
+    </button>
+  );
+}
+
+/**
  * 朗读引擎弹窗。两个阅读界面原来逐字节相同地各写一份。
  *
  * 结构（`.modal-backdrop` + `.modal`）保持原样不动：焦点那一套由

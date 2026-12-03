@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  keyLabel, DEFAULT_KEYS, hydrateUserThemes, loadImportedThemes, colorThemes, isNightTheme,
+  keyLabel, DEFAULT_KEYS, loadKeys, hydrateUserThemes, loadImportedThemes, colorThemes, isNightTheme,
   loadView, saveView, loadSort, saveSort,
 } from './settings.ts';
 
@@ -116,6 +116,15 @@ test('快捷键表上写的是键盘上印的字，不是 DOM 的键名', () => 
       assert.ok(!/[a-z][A-Z]/.test(keyLabel(k)), `${k} 没翻译：界面上会写「${keyLabel(k)}」`);
     }
   }
+});
+
+test('旧快捷键存档缺少新增的纯净阅读键时，补回默认绑定', () => {
+  假存储();
+  assert.deepEqual(DEFAULT_KEYS.immersive, ['z']);
+  localStorage.setItem('novel.read-keys', JSON.stringify({ toc: ['m'] }));
+  const keys = loadKeys();
+  assert.deepEqual(keys.toc, ['m']);
+  assert.deepEqual(keys.immersive, ['z']);
 });
 
 /**

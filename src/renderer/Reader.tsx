@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ICO } from './icons.tsx';
 import { ReviewCard, useReview } from './ReviewCard.tsx';
 import { useAnchored, use浮层焦点 } from './anchor.ts';
@@ -25,7 +25,7 @@ import {
   type ReadSettings, type Action, 滚动方式 } from './settings.ts';
 import { FindInBook, type Hit } from './FindInBook.tsx';
 import { TtsPanel } from './TtsPanel.tsx';
-import { NightToggle, ReaderPager, TocHead, TtsEnginesModal } from './ReaderChrome.tsx';
+import { ImmersiveExit, ImmersiveToggle, NightToggle, ReaderPager, TocHead, TtsEnginesModal } from './ReaderChrome.tsx';
 import { HighlightsPanel } from './HighlightsPanel.tsx';
 import { splitParagraphs, sliceByMarks, speakingParagraph, splitImages, 第n处, type Mark } from '../core/paragraphs.ts';
 import { 是机械分段 } from '../core/labels.ts';
@@ -273,6 +273,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
    * （窄窗口下它只留 18 字一行）。改成浮层之后宽窄都不用分了。
    */
   const [tocOpen, setTocOpen] = useState(false);
+  const [纯净, set纯净] = useState(false);
   /* 目录是钉在正文栏上的抽屉、不贴着按钮开，所以它不走 `useAnchored`——
      但「开了焦点进去、关了还给那个键」这条对它一样成立，单独接一下 */
   const 目录键 = useRef<HTMLButtonElement>(null);
@@ -1076,6 +1077,11 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
         e.preventDefault();
         return;
       }
+      if (e.key === 'Escape' && 纯净) {
+        e.preventDefault();
+        set纯净(false);
+        return;
+      }
       if (
         t.tagName === 'INPUT' || t.tagName === 'SELECT' ||
         t.tagName === 'TEXTAREA' || t.isContentEditable
@@ -1089,6 +1095,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
         case 'search': e.preventDefault(); 切换('搜索'); break;
         case 'bookmark': void toggleBookmark(); break;
         case 'autoScroll': e.preventDefault(); setScrolling((v) => !v); break;
+        case 'immersive': e.preventDefault(); 切纯净(); break;
         default: break;
       }
     };
@@ -1650,6 +1657,10 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
     (w: '目录' | '设置' | '搜索' | '书签划线' | '评价' | '朗读') => 只开一个(开着的 === w ? null : w),
     [只开一个, 开着的],
   );
+  const 切纯净 = useCallback(() => {
+    if (!纯净) 只开一个(null);
+    set纯净((v) => !v);
+  }, [纯净, 只开一个]);
   /** 屏幕上浮着的东西：六个浮层，外加划过那一段的卡片和点开的那条书签/笔记 */
   const 有浮层 = 开着的 !== null || !!pending || !!openMark;
   收浮层.current = () => {
@@ -1691,7 +1702,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
     : 0;
 
   return (
-    <div className="reader">
+    <div className={纯净 ? 'reader immersive' : 'reader'}>
       {tocOpen && (
       <aside className="toc" ref={目录层}>
         <TocHead
@@ -1789,6 +1800,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
       )}
 
       <div className="reader-main" ref={mainRef}>
+        {纯净 && <ImmersiveExit shortcut={键('immersive')} onExit={() => set纯净(false)} />}
         {/*
           * 左轨：图标 + 标签，竖排。原来是**一条横排里挤 15 个控件**
           * （书架/目录/上下章/书签/搜索/模式/自动/繁简/朗读/划线/主题/A±/行距），
@@ -1828,6 +1840,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
             {ICO.gear}<span>设置</span>
           </button>
           <NightToggle theme={settings.theme} setTheme={(v) => set('theme', v)} />
+          <ImmersiveToggle active={纯净} shortcut={键('immersive')} onToggle={切纯净} />
           {settings.mode !== 'page' && (
             <>
               <button onClick={() => bodyRef.current?.scrollTo({ top: 0, behavior: 滚动方式() })} title="滚到顶部">
@@ -2451,6 +2464,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, onOpenBook, on
             min={0}
             max={Math.max(0, (chapter?.total ?? 1) - 1)}
             value={footIdx}
+            style={{ '--foot-fill': `${chapter && chapter.total > 1 ? (footIdx / (chapter.total - 1)) * 100 : 0}%` } as CSSProperties}
             onChange={(e) => setDragIdx(Number(e.target.value))}
             onPointerUp={() => { if (dragIdx !== null) { 手动跳章(dragIdx); setDragIdx(null); } }}
             onKeyUp={() => { if (dragIdx !== null) { 手动跳章(dragIdx); setDragIdx(null); } }}

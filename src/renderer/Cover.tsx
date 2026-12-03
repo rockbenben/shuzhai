@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { rpc } from './rpc.ts';
-// 哪匹书衣、哪种装帧、字号与行列拆分——判据连同它们的算式都在那儿，那边测得到（`cover-art.test.ts`）
-import { 封面装帧, 签纸底, 签纸墨, 深腰纸墨 } from './cover-art.ts';
+// 哪匹书衣、字号与拆行——判据连同算式都在那儿，那边测得到（`cover-art.test.ts`）
+import { 封面装帧 } from './cover-art.ts';
 
 interface Props {
   bookId: number;
@@ -19,9 +19,9 @@ interface Props {
 }
 
 /**
- * 书封。有图就显示图，没有就画一件**装帧**顶上（spec §3.1）。
+ * 书封。有图就显示图，没有就画一件统一的**丛书装帧**顶上（spec §3.1）。
  *
- * 占位图**不生成图片文件**：CSS 与 SVG/纯盒子就画完了，
+ * 占位图**不生成图片文件**：CSS 与纯盒子就画完了，
  * 而生成真图片要么引图形库、要么手写渲染器，还得管什么时候失效。
  *
  * ⚠️ **封面上只写书名，不写作者。** 作者就印在卡片下面那行
@@ -51,7 +51,7 @@ export function Cover({ bookId, title, version = 0, width, hasCover }: Props) {
       <img
         src={url}
         alt={title}
-        style={{ ...box, objectFit: 'cover', borderRadius: 4, display: 'block' }}
+        style={{ ...box, objectFit: 'cover', borderRadius: '2px 6px 6px 2px', display: 'block' }}
       />
     );
   }
@@ -60,81 +60,37 @@ export function Cover({ bookId, title, version = 0, width, hasCover }: Props) {
   const coverStyle: CSSProperties & Record<`--${string}`, string> = {
     ...box,
     backgroundColor: art.cloth.bg,
-    '--cover-bg': art.cloth.bg,
     '--cover-ink': art.cloth.ink,
     '--cover-line': art.cloth.line,
     '--cover-accent': art.cloth.accent,
-    '--cover-paper': 签纸底,
-    '--cover-paper-ink': 签纸墨,
-    '--cover-band-paper': art.cloth.light ? art.cloth.band : 签纸底,
-    '--cover-band-ink': art.cloth.light ? 深腰纸墨 : 签纸墨,
   };
 
   const fontSize = `${art.fontSize}cqw`;
 
-  const renderTitle = (extraClass = '') => {
-    const dirClass = art.vertical ? 'cover-v' : 'cover-h';
-    const cls = ['cover-title', dirClass, extraClass].filter(Boolean).join(' ');
-    return (
-      <div className={cls}>
-        {art.lines ? (
-          art.lines.map((line, i) => (
-            <span key={i} style={{ fontSize }}>{line}</span>
-          ))
-        ) : (
-          <span className="cover-flow-h" style={{ fontSize }}>{art.text}</span>
-        )}
-      </div>
-    );
-  };
-
   /*
-   * 版式全在 `shell.css` 的 `.cover-ph` 与四种装帧样式里。
+   * 版式全在 `shell.css` 的 `.cover-ph` 与 `.cover-stage` 里。
    * ⚠️ `cover-ph` 这个类名**走查要用**（`audit.mjs` 跳过它里面的书名孤字检查）。
-   * ⚠️ 所有带半透明渐变的质感层（`.cover-sheen`、`.cover-spine` 等）都做成
+   * ⚠️ 所有带半透明渐变的质感层（`.cover-sheen`、`.cover-spine`）都做成
    * **文字节点的兄弟而非祖先**——`audit.mjs` 的 `bgOf` 会把祖先上的渐变颜色
    * 当成不透明底色，导致误报对比度不足。
    * **不挂 `title` 属性**：书名就写在封面正下方，且外层 `.book-art` 挂着短评 title。
    */
   return (
-    <div
-      className={`cover-ph cover-style-${art.style}${art.cloth.light ? ' cover-light' : ''}`}
-      style={coverStyle}
-    >
+    <div className="cover-ph" style={coverStyle}>
       <span className="cover-sheen" aria-hidden="true" />
-
-      {art.style === 'slip' && (
-        <>
-          <span className="cover-stitches" aria-hidden="true" />
-          <div className="cover-slip-stage">
-            <div className="cover-slip">{renderTitle()}</div>
-          </div>
-        </>
-      )}
-
-      {art.style === 'frame' && (
-        <>
-          <span className="cover-frame-box" aria-hidden="true">
-            <i className="cover-ornament" />
-          </span>
-          <div className="cover-frame-stage">{renderTitle()}</div>
-        </>
-      )}
-
-      {art.style === 'band' && (
-        <div className="cover-band-paper">{renderTitle()}</div>
-      )}
-
-      {art.style === 'press' && (
-        <>
-          <div className="cover-press-stage">
-            {renderTitle('cover-left')}
-            <span className="cover-rule" aria-hidden="true" />
-          </div>
-          <span className="cover-press-foot" aria-hidden="true" />
-        </>
-      )}
-
+      <div className="cover-stage">
+        <div className="cover-title">
+          {art.lines ? (
+            art.lines.map((line, i) => (
+              <span key={i} style={{ fontSize }}>{line}</span>
+            ))
+          ) : (
+            <span className="cover-flow-h" style={{ fontSize }}>{art.text}</span>
+          )}
+        </div>
+        <span className="cover-rule" aria-hidden="true" />
+      </div>
+      <span className="cover-foot-line" aria-hidden="true" />
       <span className="cover-spine" aria-hidden="true" />
     </div>
   );

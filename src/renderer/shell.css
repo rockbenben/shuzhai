@@ -193,7 +193,7 @@
   padding: 1.05rem 0.75rem 0.8rem 1rem;
   margin-bottom: 0.55rem;
   border-bottom: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
-  font-family: SimSun, 宋体, serif;
+  font-family: 'Source Han Serif SC', 'Noto Serif CJK SC', 'Noto Serif SC', 'Songti SC', 'STZhongsong', 'STSong', 'SimSun', serif;
   font-size: 1.6rem;
   font-weight: 700;
   letter-spacing: 0.09em;
@@ -570,14 +570,10 @@
  *
  * **九成的书架是这块**，所以它不是兜底样式，它就是书架的底色。
  *
- * 八匹书衣（六深二浅）配四种版式（古籍帖签 / 线框典藏 / 中腰书封 / 现代印本），
+ * 六匹深色书衣配统一横排左对齐「书斋丛书」版式，
  * 所有几何尺寸用 `cqw` 随卡片宽度自适应，算式与不变式收在 `cover-art.ts`。
  *
- * ⚠️ **字体钉死宋体，别把思源宋体排到栈首、也别用楷体。**
- * 黑体＝界面，宋体＝书，楷体＝我（`--say-font`）；且竖排下一个汉字占多长
- * 按字面算，宋体是 1em，思源宋体是 1.44em，换脸会让 `cover-art.ts` 的算式作废。
- *
- * ⚠️ **半透明质感层（`.cover-sheen`、`.cover-spine` 等）必须是文字的兄弟节点而非祖先**：
+ * ⚠️ **半透明质感层（`.cover-sheen`、`.cover-spine`）必须是文字的兄弟节点而非祖先**：
  * `audit.mjs` 的 `bgOf` 会把祖先上的渐变色当成不透明底色，导致误报对比度不足。
  */
 .cover-ph {
@@ -586,9 +582,6 @@
   border-radius: 2px 6px 6px 2px;
   overflow: hidden;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.11);
-}
-.cover-ph.cover-light {
-  box-shadow: inset 0 0 0 1px rgba(43, 39, 35, 0.15);
 }
 [data-theme='night'] .cover-ph {
   box-shadow: inset 0 0 0 1px rgba(255, 248, 232, 0.17);
@@ -606,154 +599,24 @@
     rgba(0, 0, 0, 0.12) 100%
   );
 }
-.cover-ph.cover-light .cover-sheen {
-  background: linear-gradient(
-    135deg,
-    rgba(255, 255, 255, 0.22) 0%,
-    rgba(255, 255, 255, 0) 45%,
-    rgba(43, 39, 35, 0.06) 100%
-  );
-}
 
 .cover-spine {
   position: absolute;
   inset: 0 auto 0 0;
-  width: 7.5%;
+  width: 7%;
   z-index: 3;
   pointer-events: none;
   background: linear-gradient(
     90deg,
-    rgba(255, 255, 255, 0.08) 0%,
+    rgba(255, 255, 255, 0.06) 0%,
     rgba(0, 0, 0, 0.22) 52%,
-    rgba(255, 255, 255, 0.16) 72%,
+    rgba(255, 255, 255, 0.09) 74%,
     rgba(0, 0, 0, 0) 100%
   );
 }
-.cover-ph.cover-light .cover-spine {
-  background: linear-gradient(
-    90deg,
-    rgba(43, 39, 35, 0.04) 0%,
-    rgba(43, 39, 35, 0.13) 52%,
-    rgba(255, 255, 255, 0.35) 74%,
-    rgba(43, 39, 35, 0) 100%
-  );
-}
 
-/* ── 版式一：古籍帖签（slip） ── */
-.cover-stitches {
-  position: absolute;
-  top: 9%;
-  bottom: 9%;
-  left: 3.8%;
-  width: 1.4cqw;
-  z-index: 4;
-  pointer-events: none;
-  background: repeating-linear-gradient(
-    to bottom,
-    rgba(243, 235, 217, 0.52) 0 4.5%,
-    transparent 4.5% 24%
-  );
-}
-
-.cover-slip-stage {
-  position: absolute;
-  top: 9%;
-  bottom: 13%;
-  left: 12%;
-  right: 8%;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.cover-slip {
-  background-color: var(--cover-paper);
-  color: var(--cover-paper-ink);
-  padding: 7cqw 6cqw;
-  border: 1px solid rgba(36, 31, 26, 0.22);
-  outline: 1px solid rgba(36, 31, 26, 0.34);
-  outline-offset: -3.2cqw;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.24);
-  max-width: 100%;
-  max-height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-/* ── 版式二：线框典藏（frame） ── */
-.cover-frame-box {
-  position: absolute;
-  top: 7%;
-  bottom: 9.5%;
-  left: 12.5%;
-  right: 7.5%;
-  z-index: 1;
-  pointer-events: none;
-  border: 1px solid var(--cover-line);
-}
-.cover-frame-box::before {
-  content: '';
-  position: absolute;
-  inset: 3cqw;
-  border: 1px solid var(--cover-line);
-  opacity: 0.65;
-}
-.cover-ornament {
-  position: absolute;
-  left: 50%;
-  bottom: 0;
-  width: 4cqw;
-  height: 4cqw;
-  background: var(--cover-accent);
-  transform: translate(-50%, 50%) rotate(45deg);
-  box-shadow: 0 0 0 2cqw var(--cover-bg);
-}
-
-.cover-frame-stage {
-  position: absolute;
-  top: 13%;
-  bottom: 16%;
-  left: 17%;
-  right: 12%;
-  z-index: 2;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--cover-ink);
-}
-
-/* ── 版式三：中腰书封（band） ── */
-.cover-band-paper {
-  position: absolute;
-  top: 22%;
-  bottom: 24%;
-  left: 0;
-  right: 0;
-  z-index: 2;
-  background-color: var(--cover-band-paper);
-  color: var(--cover-band-ink);
-  border-top: 1px solid rgba(36, 31, 26, 0.24);
-  border-bottom: 1px solid rgba(36, 31, 26, 0.24);
-  box-shadow:
-    inset 0 2.6cqw 0 -1.8cqw rgba(36, 31, 26, 0.16),
-    inset 0 -2.6cqw 0 -1.8cqw rgba(36, 31, 26, 0.16);
-  padding: 6cqw 8% 6cqw 14%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.cover-ph.cover-light .cover-band-paper {
-  border-top-color: rgba(243, 235, 217, 0.24);
-  border-bottom-color: rgba(243, 235, 217, 0.24);
-  box-shadow:
-    inset 0 2.6cqw 0 -1.8cqw rgba(243, 235, 217, 0.2),
-    inset 0 -2.6cqw 0 -1.8cqw rgba(243, 235, 217, 0.2);
-}
-
-/* ── 版式四：现代印本（press） ── */
-.cover-press-stage {
+/* ── 统一横排丛书版式 ── */
+.cover-stage {
   position: absolute;
   top: 15%;
   bottom: 20%;
@@ -768,56 +631,40 @@
 }
 .cover-rule {
   display: block;
-  width: 28%;
+  width: 24%;
   height: 1.5px;
-  margin-top: 7cqw;
+  margin-top: 6.5cqw;
   background-color: var(--cover-accent);
+  opacity: 0.85;
   flex: none;
 }
-.cover-press-foot {
+.cover-foot-line {
   position: absolute;
   left: 15%;
   bottom: 10%;
-  width: 22%;
+  width: 20%;
   height: 1px;
   z-index: 1;
   pointer-events: none;
   background-color: var(--cover-line);
 }
 
-/* ── 题签文字排布（与 cover-art.ts 的版式参数对齐） ── */
-.cover-title.cover-v {
-  display: flex;
-  flex-direction: row-reverse;
-  align-items: center;
-  justify-content: center;
-}
-.cover-title.cover-v > span {
-  writing-mode: vertical-rl;
-  white-space: nowrap;
-  font-family: 'SimSun', '宋体', serif;
-  line-height: 1.26;
-}
-
-.cover-title.cover-h {
+/* ── 书名排布（与 cover-art.ts 的版式参数对齐） ── */
+.cover-title {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
+  align-items: flex-start;
+  justify-content: flex-start;
+  text-align: left;
   width: 100%;
 }
-.cover-title.cover-h.cover-left {
-  align-items: flex-start;
-  text-align: left;
-}
-.cover-title.cover-h > span {
-  font-family: 'SimSun', '宋体', serif;
-  line-height: 1.34;
-  letter-spacing: 0.06em;
+.cover-title > span {
+  font-family: var(--cover-font);
+  font-weight: 500;
+  font-synthesis-weight: none;
+  line-height: 1.38;
+  letter-spacing: 0.04em;
   white-space: nowrap;
-}
-.cover-press-stage .cover-title.cover-h > span {
-  line-height: 1.36;
 }
 .cover-title > span.cover-flow-h {
   white-space: normal;
@@ -829,14 +676,8 @@
 
 /* 编辑弹窗等 64px 缩略预览里去掉细碎线脚，只保留干净轮廓 */
 @container (max-width: 85px) {
-  .cover-stitches,
-  .cover-ornament,
-  .cover-frame-box::before,
-  .cover-press-foot {
+  .cover-foot-line {
     display: none;
-  }
-  .cover-slip {
-    outline: none;
   }
 }
 
@@ -951,19 +792,19 @@
   text-overflow: ellipsis;
 }
 
-/* 进度压在封面下沿，一眼扫过去就知道读到哪了 */
+/* 进度压在封面下沿，一眼扫过去就知道读到哪了；深布面下改用暖亮金槽对比 */
 .book-progress {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
   height: 3px;
-  background: rgba(0, 0, 0, 0.28);
+  background: rgba(20, 18, 15, 0.55);
 }
 .book-progress > i {
   display: block;
   height: 100%;
-  background: var(--accent);
+  background: #f0d9a8;
 }
 
 /*

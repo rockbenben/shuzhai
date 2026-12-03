@@ -414,7 +414,7 @@ export function applyFontFaces(fonts: Array<{ name: string; file: string }>): vo
 }
 
 /** 快捷键绑定（spec §6：全部可自定义）。存 localStorage，和排版一样是可再生的偏好 */
-export type Action = 'prev' | 'next' | 'exit' | 'toc' | 'bookmark' | 'search' | 'autoScroll';
+export type Action = 'prev' | 'next' | 'exit' | 'toc' | 'bookmark' | 'search' | 'autoScroll' | 'immersive';
 
 export const ACTION_NAMES: Record<Action, string> = {
   prev: '上一章',
@@ -424,6 +424,7 @@ export const ACTION_NAMES: Record<Action, string> = {
   bookmark: '加书签',
   search: '书内搜索',
   autoScroll: '开关自动滚动',
+  immersive: '开关纯净阅读',
 };
 
 export const DEFAULT_KEYS: Record<Action, string[]> = {
@@ -434,6 +435,7 @@ export const DEFAULT_KEYS: Record<Action, string[]> = {
   bookmark: ['b'],
   search: ['f'],
   autoScroll: [' '],
+  immersive: ['z'],
 };
 
 

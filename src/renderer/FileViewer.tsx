@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useReadingActivity } from './useReadingActivity.ts';
 import { ICO } from './icons.tsx';
 import { rpc } from './rpc.ts';
@@ -14,7 +14,7 @@ import { TtsLayer, useSleepTimer } from './TtsLayer.tsx';
 import { HighlightsPanel } from './HighlightsPanel.tsx';
 import { NoteCard } from './NoteCard.tsx';
 import { useTts } from './useTts.ts';
-import { NightToggle, ReaderPager, TocHead, TtsEnginesModal } from './ReaderChrome.tsx';
+import { ImmersiveExit, ImmersiveToggle, NightToggle, ReaderPager, TocHead, TtsEnginesModal } from './ReaderChrome.tsx';
 import {
   画划线, 清划线, 命中, 闪一下, 找第几处, HL_COLORS, use色名, 画矩形, 命中矩形, 底色, RECT_CLASS,
   type 画布,
@@ -189,6 +189,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
    */
   const [toc, setToc] = useState<Array<{ label: string; index: number }>>([]);
   const [tocOpen, setTocOpen] = useState(false);
+  const [纯净, set纯净] = useState(false);
   /** 「书签与划线」那一层。**和 txt 阅读器同一个组件**，不在这儿抄一份 */
   const [看笔记面板, set看笔记面板] = useState(false);
   /** 书内搜索那一层。同样是 txt 那个组件，只有「怎么搜」不一样 */
@@ -1888,6 +1889,10 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
     (w: 浮层) => 只开一个(开着的 === w ? null : w),
     [只开一个, 开着的],
   );
+  const 切纯净 = useCallback(() => {
+    if (!纯净) 只开一个(null);
+    set纯净((v) => !v);
+  }, [纯净, 只开一个]);
 
   const 设置位 = useAnchored(panel, 设置键, 设置层, 左轨, 'left-top');
   const 朗读键 = useRef<HTMLButtonElement>(null);
@@ -2261,6 +2266,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
       // 而这段注释当时已经写着「Esc 先关最上面那一层」，代码没做到，
       // 于是它自己就是那个假的判据。
       if (有浮层) 只开一个(null);
+      else if (纯净) set纯净(false);
       else onExit();
       return;
     }
@@ -2291,6 +2297,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
     if (act === 'bookmark') { e.preventDefault(); void 切书签(); }
     // 空格开关自动滚（默认键位）。翻页模式下这一档不成立，按了也不理
     if (act === 'autoScroll' && settings.mode !== 'page') { e.preventDefault(); set滚着((v) => !v); }
+    if (act === 'immersive') { e.preventDefault(); 切纯净(); }
   };
 
   /**
@@ -2520,7 +2527,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
      * **真不成立的只有一样**：按字节偏移那一套（全库正文索引），
      * 而它本来就不在右轨上。
      */
-    <div className="reader">
+    <div className={纯净 ? 'reader immersive' : 'reader'}>
       {/* **和 txt 阅读器同一套 class**（`.toc` / `.toc-item` …），样式、窄屏那套
           浮层规则、纸色全都直接生效，一行 CSS 都不用加。
           里面的逻辑比那边简单得多：EPUB 的 nav 通常几十条，
@@ -2629,6 +2636,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
       )}
 
       <div className="reader-main" ref={mainRef}>
+        {纯净 && <ImmersiveExit shortcut={键('immersive')} onExit={() => set纯净(false)} />}
         {/* **和 txt 阅读器一样分两条轨**（用户：「非 txt 的阅读界面也应该和 txt 一致的，
             不该分开」）。判据抄 `styles.css` 那条：**左轨在左上放常驻动作，
             右轨在右下放读的时候临时用一下的**。原来这些键全挤在左边一条上，
@@ -2663,6 +2671,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
             {ICO.gear}<span>设置</span>
           </button>
           <NightToggle theme={settings.theme} setTheme={(v) => set('theme', v)} />
+          <ImmersiveToggle active={纯净} shortcut={键('immersive')} onToggle={切纯净} />
           {viewer === 'pdf' && (
             <>
               <button onClick={() => setZoom((z) => Math.min(4, Number((z + 0.2).toFixed(1))))}
@@ -3075,6 +3084,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
               min={1}
               max={pages}
               value={page}
+              style={{ '--foot-fill': `${((page - 1) / (pages - 1)) * 100}%` } as CSSProperties}
               aria-label="跳到第几页"
               aria-valuetext={`第 ${page} 页`}
               onChange={(e) => 手动定位('goto', Number(e.target.value))}

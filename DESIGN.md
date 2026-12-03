@@ -49,7 +49,8 @@
 | 用在 | 栈 | 为什么是它 |
 |---|---|---|
 | 界面标题和控件 | 系统默认（不声明） | 书架标题、筛选、排序和侧栏档位统一用界面字体 |
-| 侧栏「书斋」、占位封面的竖排题签 | `SimSun, 宋体, serif`（`shell.css`） | **题签钉死宋体，别把思源宋体排到栈首**：竖排一个汉字占多长是**按脸算的**——宋体和系统 serif 都是 1em，思源宋体 1.44em，而题签字号那个式子按 1em 解的，换脸就把五字书名截成三字（判据在 `AGENTS.md` 的 Cover 那行） |
+| 侧栏「书斋」 | `'Source Han Serif SC', 'Noto Serif CJK SC', 'Noto Serif SC', 'Songti SC', 'STZhongsong', 'STSong', 'SimSun', serif`（`shell.css`） | 品牌徽标使用书宋衬线体；没有矢量书宋时退到宋体 |
+| 占位封面书名 | `--cover-font` = `'Source Han Serif SC', …, 'HarmonyOS Sans SC', 'Microsoft YaHei', sans-serif`（`styles.css`） | 全横排不再受竖排 `vhea` 行高限制，优先矢量书宋，Windows 裸机退到清晰无衬线体而非点阵宋体 |
 | 用户自己写的那句短评 | `--say-font` = `LXGW WenKai Screen, …, KaiTi, 楷体, STKaiti, serif` | 中文书里给引文和批注排的就是楷体；书评册那一屏「我写的话是正文，书是落款」 |
 
 正文（阅读器）的字号/行距/宽度是**用户可调的**（`--read-size` 默认 21px、`--read-line` 1.8、`--read-width` 53em、`--read-indent` 2em），不是设计常量。
@@ -96,8 +97,8 @@
 | 五颗星 | `StarRating.tsx` | 各写一份（原来两份） |
 | 划线卡里面长什么样 | `NoteCard.tsx` | 两个阅读界面各一份（曾分叉：一边一点就删） |
 | 共用面板里「这一章」的那个量词 | 调用方传 `位`（txt 章 / PDF 页 / EPUB 节），认的是 `book-format.ts` 的 `位置名` | 在 `TtsLayer` / `TtsPanel` / `ReadSettingsPanel` 里写死「章」——PDF 手里没有「章」，那句话就没有对应物 |
-| 阅读界面的壳（白天/夜间、引擎弹窗、目录头） | `ReaderChrome.tsx` | 只收「两边判据必须一样」的，算法不同的不硬并 |
-| 阅读页的书名与翻阅导航 | `TocHead` 和 `ReaderPager`（`ReaderChrome.tsx`） | 书名放在目录标题旁。底栏左端往前翻，右端往后翻，中间显示进度。TXT 左右翻页模式还提供独立的跳章入口 |
+| 阅读界面的壳（白天/夜间、纯净阅读、引擎弹窗、目录头） | `ReaderChrome.tsx`（含 `ImmersiveToggle` / `ImmersiveExit`） | 只收「两边判据必须一样」的，算法不同的不硬并；左右轨默认 `--muted` 轻量化，纯净阅读同时收起两轨与底栏并留右上角「退出纯净」入口 |
+| 阅读页的书名与翻阅导航 | `TocHead` 和 `ReaderPager`（`ReaderChrome.tsx`） | 书名放在目录标题旁。底栏融入 `--bg` 桌面底色、轻量无框翻页键、悬停或聚焦进度条时显出滑块，中间显示进度；TXT 左右翻页模式还提供独立的跳章入口 |
 | 浮层贴哪儿开 + 焦点规矩 | `anchor.ts` | 自己写定位 |
 | 弹窗键盘可达性 | `modal-a11y.ts`（一处管全部） | 每个弹窗各接一遍 |
 | 状态的中文说法 | `core/labels.ts`（全应用唯一一份） | 在渲染进程里写字面量 |

@@ -59,6 +59,9 @@
    */
   --say-font: 'LXGW WenKai Screen', 'LXGW WenKai', 'KaiTi', '楷体', 'STKaiti', serif;
 
+  /* 占位封面书名字体：全横排不再受竖排 vhea 限制，优先矢量书宋，Windows 裸机退到清晰无衬线体而非点阵宋体 */
+  --cover-font: 'Source Han Serif SC', 'Noto Serif CJK SC', 'Noto Serif SC', 'Songti SC', 'STZhongsong', 'STSong', 'HarmonyOS Sans SC', 'Microsoft YaHei', sans-serif;
+
   /* 阅读器版式，JS 会覆盖 */
   --read-size: 21px;
   --read-line: 1.8;
@@ -1478,31 +1481,62 @@ button.toc-more:hover {
 .reader-foot .foot-range::-webkit-slider-runnable-track {
   height: 3px;
   border-radius: 3px;
-  background: var(--line);
+  background: linear-gradient(
+    to right,
+    color-mix(in srgb, var(--accent) 55%, transparent) 0%,
+    color-mix(in srgb, var(--accent) 55%, transparent) var(--foot-fill, 0%),
+    color-mix(in srgb, var(--line) 75%, transparent) var(--foot-fill, 0%),
+    color-mix(in srgb, var(--line) 75%, transparent) 100%
+  );
+}
+.reader-foot:hover .foot-range::-webkit-slider-runnable-track,
+.reader-foot:focus-within .foot-range::-webkit-slider-runnable-track,
+.reader-foot .foot-range:active::-webkit-slider-runnable-track {
+  background: linear-gradient(
+    to right,
+    var(--accent) 0%,
+    var(--accent) var(--foot-fill, 0%),
+    var(--line) var(--foot-fill, 0%),
+    var(--line) 100%
+  );
 }
 
 .reader-foot .foot-range::-webkit-slider-thumb {
   appearance: none;
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
   background: var(--accent);
-  /* 描一圈纸色：滑块压在细轨道上，没有这圈会糊成一团 */
-  box-shadow: 0 0 0 2px var(--panel);
+  /* 描一圈底栏背景色：滑块压在细轨道上，没有这圈会糊成一团 */
+  box-shadow: 0 0 0 2px var(--bg);
   cursor: grab;
-  transition: transform 0.12s ease, box-shadow 0.12s ease;
+  opacity: 0;
+  transform: scale(0.5);
+  transition: opacity 0.14s ease, transform 0.14s ease, box-shadow 0.12s ease;
   /* track 现在有自己的高度了，滑块要自己往上提才能骑在线上
-     （(3 - 12) / 2 = -4.5） */
-  margin-top: -4.5px;
+     （(3 - 11) / 2 = -4） */
+  margin-top: -4px;
+}
+.reader-foot:hover .foot-range::-webkit-slider-thumb,
+.reader-foot:focus-within .foot-range::-webkit-slider-thumb,
+.reader-foot .foot-range:active::-webkit-slider-thumb {
+  opacity: 1;
+  transform: scale(1);
+}
+@media (hover: none) {
+  .reader-foot .foot-range::-webkit-slider-thumb {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 .reader-foot .foot-range:hover::-webkit-slider-thumb {
-  transform: scale(1.12);
+  transform: scale(1.15);
 }
 
 .reader-foot .foot-range:active::-webkit-slider-thumb { cursor: grabbing; }
 .reader-foot .foot-range:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .reader-foot .foot-range:focus-visible::-webkit-slider-thumb {
-  box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px color-mix(in srgb, var(--accent) 45%, transparent);
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
 /*
@@ -1527,16 +1561,25 @@ button.toc-more:hover {
   flex-direction: column;
   /* 半透明 + 模糊：轨道压在正文上方，实心会切掉一条 */
   backdrop-filter: blur(6px);
+  background: color-mix(in srgb, var(--panel) 78%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+  border-radius: 10px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+  overflow: hidden;
+  transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.reader-rail:hover,
+.reader-rail:focus-within,
+.reader-tools:hover,
+.reader-tools:focus-within {
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  border-color: var(--line);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
 }
 
 .reader-rail {
   top: 2rem;
   left: max(1.1rem, calc(50% - var(--read-col, 1113px) / 2 - 4.6rem));
-  background: color-mix(in srgb, var(--panel) 88%, transparent);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12), 0 1px 4px rgba(0, 0, 0, 0.06);
-  overflow: hidden;
 }
 
 /*
@@ -1563,17 +1606,27 @@ button.toc-more:hover {
   border: 0;
   border-radius: 0;
   background: none;
-  color: var(--fg);
+  color: var(--muted);
   font-size: 0.72rem;
   line-height: 1.1;
 }
 
 .reader-rail button + button,
-.reader-tools button + button { border-top: 1px solid var(--line); }
+.reader-tools button + button { border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
 .reader-rail button:hover:not(:disabled),
-.reader-tools button:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.reader-tools button:hover:not(:disabled),
+.reader-rail button:focus-visible,
+.reader-tools button:focus-visible {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--fg);
+}
 .reader-rail button[aria-current="true"],
-.reader-tools button[aria-current="true"] { background: var(--accent); color: var(--on-accent); }
+.reader-tools button[aria-current="true"],
+.reader-rail button[aria-current="true"]:hover:not(:disabled),
+.reader-tools button[aria-current="true"]:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--on-accent);
+}
 
 /* 工具轨裁圆角，外描边会被裁成横线。把键盘焦点圈画进按钮。 */
 .reader-rail button:focus-visible,
@@ -1594,11 +1647,37 @@ button.toc-more:hover {
   /* 右下：贴着正文栏的右外沿，落在底部状态条上方 */
   bottom: 3.4rem;
   right: max(1.1rem, calc(50% - var(--read-col, 1113px) / 2 - 4.6rem));
-  background: color-mix(in srgb, var(--panel) 88%, transparent);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12), 0 1px 4px rgba(0, 0, 0, 0.06);
-  overflow: hidden;
+}
+
+/* 纯净阅读：同时收起左右轨和底栏，只留正文与右上角出口 */
+.reader.immersive {
+  --rail-clear: 1.5rem;
+}
+.reader.immersive .reader-rail,
+.reader.immersive .reader-tools,
+.reader.immersive .reader-foot {
+  display: none;
+}
+.immersive-exit {
+  position: absolute;
+  top: 0.9rem;
+  right: 1.1rem;
+  z-index: 5;
+  min-height: 2rem;
+  padding: 0.25rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+  background: color-mix(in srgb, var(--panel) 72%, transparent);
+  backdrop-filter: blur(6px);
+  color: var(--muted);
+  font-size: 0.78rem;
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+.immersive-exit:hover,
+.immersive-exit:focus-visible {
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--fg);
 }
 
 /* 这一轨的盒模型和四条状态归上面那份（`.reader-rail button, .reader-tools button`）——
@@ -1763,7 +1842,8 @@ button.toc-more:hover {
   }
 
   /* 轨不在两侧了，正文左右不用再让——**改这一个变量，滚动和翻页两个模式一起跟上** */
-  .reader { --rail-clear: 1rem; }
+  .reader,
+  .reader.immersive { --rail-clear: 1rem; }
 
   .reader-rail,
   .reader-tools,
@@ -1776,7 +1856,7 @@ button.toc-more:hover {
   .reader-rail,
   .reader-tools { flex-direction: row; }
   .reader-rail button + button,
-  .reader-tools button + button { border-top: 0; border-left: 1px solid var(--line); }
+  .reader-tools button + button { border-top: 0; border-left: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
 
   /*
    * ⚠️ **窄屏这套是竖向排的，两条轨会被上面的浮层挤扁。** 量出来（760×520）：
@@ -2071,6 +2151,9 @@ button.toc-more:hover {
 @media (prefers-reduced-motion: reduce) {
   .reader-body.page-mode .reader-text,
   .reader-foot .foot-range::-webkit-slider-thumb,
+  .reader-rail,
+  .reader-tools,
+  .immersive-exit,
   button,
   input,
   select,
@@ -2208,9 +2291,9 @@ button.toc-more:hover {
  */
 .reader-foot {
   flex: none;
-  border-top: 1px solid var(--line);
-  background: var(--panel);
-  padding: 0.35rem max(var(--rail-clear), calc(50% - var(--read-col, 1113px) / 2));
+  border-top: 1px solid color-mix(in srgb, var(--line) 45%, transparent);
+  background: var(--bg);
+  padding: 0.2rem max(var(--rail-clear), calc(50% - var(--read-col, 1113px) / 2));
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 0.8rem;
@@ -2237,11 +2320,26 @@ button.toc-more:hover {
   min-height: 2rem;
   padding: 0.2rem 0.55rem;
   border-radius: 6px;
-  background: var(--bg);
   font-size: 0.78rem;
   white-space: nowrap;
 }
-.reader-foot .foot-return { flex: none; }
+.reader-foot > button {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+.reader-foot > button:hover:not(:disabled),
+.reader-foot > button:focus-visible {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+  color: var(--fg);
+}
+.reader-foot .foot-return {
+  flex: none;
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--fg);
+}
 .reader-foot > button svg {
   width: 0.9rem;
   height: 0.9rem;
