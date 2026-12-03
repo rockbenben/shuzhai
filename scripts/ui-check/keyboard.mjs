@@ -81,6 +81,24 @@ const TRAP = [
 ];
 const leak = [];
 const landed = [];
+// autoFocus 在遮罩观察器之前发生，合上弹窗后应回到书架的入口。
+if (await ev(`(() => {
+  const more = [...document.querySelectorAll('.nav-tool')].find((b) => b.textContent.trim() === '更多工具');
+  if (more) more.click();
+  return true;
+})()`) && await until("[...document.querySelectorAll('.nav-tool')].some((b) => b.textContent.trim() === '添读过的书')")) {
+  await ev(`(() => {
+    const trigger = [...document.querySelectorAll('.nav-tool')].find((b) => b.textContent.trim() === '添读过的书');
+    trigger.focus();
+    trigger.click();
+  })()`);
+  const focused = await until("document.activeElement.matches('.modal input[placeholder^=书名]')");
+  await key('Escape', 'Escape', 27);
+  const restored = await until("!document.querySelector('.modal') && document.activeElement.textContent.trim() === '添读过的书'");
+  if (!focused || !restored) leak.push({ 界面: '添读过的书', 问题: '打开时未聚焦书名，或关闭后未回到入口' });
+} else {
+  leak.push({ 界面: '添读过的书', 问题: '找不到入口，未测焦点归还' });
+}
 /*
  * 弹窗自己有没有名字。**`role="dialog"` 只说了「这是个对话框」，没说是哪个**——
  * 这个应用里每个弹窗都这么念，屏幕阅读器统一念一句「对话框」等于没念，

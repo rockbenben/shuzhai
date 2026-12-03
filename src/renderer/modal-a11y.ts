@@ -51,14 +51,12 @@
  */
 export const 浮层选择器 = '.reader-panel, .reader-pop, .note-pop, .toc, .rate-pop';
 
-const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE = 'a[href], button, input, select, textarea, summary, [tabindex]';
 
 /** 这一层里真正能聚焦的东西。disabled 和藏起来的不算 */
 function focusables(box: Element): HTMLElement[] {
   return [...box.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-    // `offsetParent` 对 position: fixed 的元素恒为 null，会把整块判没；
-    // 用有没有渲染出矩形来判，弹窗里怎么定位都不会误伤
-    (el) => !el.hasAttribute('disabled') && el.getClientRects().length > 0,
+    (el) => el.tabIndex >= 0 && !el.matches(':disabled') && el.checkVisibility({ visibilityProperty: true }),
   );
 }
 
@@ -87,6 +85,12 @@ export function installModalA11y(): () => void {
    * 认元素才认得出「换了一层」。
    */
   let top: HTMLElement | null = null;
+  // React 的 autoFocus 先于观察器执行。记住旧层的最后一次焦点，别把新层输入框当成入口。
+  let lastFocused = document.activeElement;
+  const onFocus = (event: FocusEvent) => {
+    const target = event.target;
+    if (target instanceof HTMLElement && target.closest('.modal') === top) lastFocused = target;
+  };
   /**
    * 开了但还没送进焦点。
    *
@@ -169,7 +173,9 @@ export function installModalA11y(): () => void {
 
     if (now > count) {
       // 开了新的一层：记下触发它的那个元素，关掉时还回去
-      for (let i = count; i < now; i++) stack.push(document.activeElement as HTMLElement | null);
+      const active = document.activeElement;
+      const back = active === document.body || (active && nowTop?.contains(active)) ? lastFocused : active;
+      for (let i = count; i < now; i++) stack.push(back instanceof HTMLElement ? back : null);
     } else if (now < count) {
       // 关掉一层：把焦点还给当初打开它的那个东西
       pending = false;
@@ -193,6 +199,7 @@ export function installModalA11y(): () => void {
     }
     count = now;
     top = nowTop;
+    lastFocused = document.activeElement;
   };
 
   /**
@@ -225,6 +232,7 @@ export function installModalA11y(): () => void {
   });
 
   document.addEventListener('keydown', onKey);
+  document.addEventListener('focusin', onFocus);
   obs.observe(document.body, { childList: true, subtree: true });
   // 挂上来之前就已经在 DOM 里的浮层（首屏、或者热更新）
   for (const 层 of document.querySelectorAll<HTMLElement>(浮层选择器)) 接浮层名字(层);
@@ -232,6 +240,7 @@ export function installModalA11y(): () => void {
 
   return () => {
     document.removeEventListener('keydown', onKey);
+    document.removeEventListener('focusin', onFocus);
     obs.disconnect();
   };
 }
