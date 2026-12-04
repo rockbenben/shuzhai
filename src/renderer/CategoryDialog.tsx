@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { rpc } from './rpc.ts';
-import type { DirNode, Filter, SmartShelf, Tag } from '../core/library.ts';
+import type { DirNode, Filter, SmartShelf, Tag, planShelfByFilter } from '../core/library.ts';
 import { READING_STATUS, SERIAL_STATUS } from '../core/labels.ts';
 import { extOf } from '../core/book-format.ts';
 
@@ -73,7 +73,7 @@ function 字数条件(key: 'minWords' | 'maxWords', 填的: string): Filter {
  * 三个点了必然圈中 0 本的芯片。
  */
 export default function CategoryDialog(
-  { editing, seed, dirs, tags, onClose, onApply }:
+  { editing, seed, dirs, tags, closeButtonRef, onClose, onApply }:
   {
     editing: SmartShelf | null;
     /**
@@ -86,6 +86,7 @@ export default function CategoryDialog(
     seed?: Filter;
     dirs: DirNode[];
     tags: Tag[];
+    closeButtonRef: React.RefObject<HTMLButtonElement | null>;
     onClose: (changed: boolean) => void;
     /**
      * 「就这么筛，不存」。给了这个回调才会出现那个键。
@@ -122,8 +123,7 @@ export default function CategoryDialog(
   /** 库里真的出现过的那几个「读完年份」。同「格式」那条：只列真有的 */
   const [有的年份, set有的年份] = useState<Array<{ year: string; n: number }>>([]);
   const [err, setErr] = useState<string | null>(null);
-  const [n, setN] = useState<number | null>(null);
-  const [预览, set预览] = useState<Book[]>([]);
+  const [规则预览, set规则预览] = useState<{ rule: string; total?: number; books?: Book[]; error?: string }>();
   /** 库里真的有的那几种格式（带本数）。空数组＝还没问回来，或者只有一种 */
   const [有的格式, set有的格式] = useState<Array<{ format: string; n: number }>>([]);
 
@@ -149,6 +149,10 @@ export default function CategoryDialog(
     ...(year === '' ? {} : { finishedYear: Number(year) }),
   };
   const rule = JSON.stringify(filter);
+  const 当前规则 = 规则预览?.rule === rule ? 规则预览 : undefined;
+  const n = 当前规则?.total ?? null;
+  const 预览 = 当前规则?.books ?? [];
+  const 空规则 = Object.keys(filter).length === 0;
 
   /*
    * 规则一变就重问两样：**多少本**，以及**头几本是谁**。
@@ -157,18 +161,18 @@ export default function CategoryDialog(
    * 不挡的话屏幕上会闪回上一条规则的结果。
    */
   useEffect(() => {
+    if (空规则) return;
     let alive = true;
     const f = JSON.parse(rule) as Filter;
-    void rpc<{ n: number }>('book.matchCount', { filter: f })
-      .then((v) => alive && setN(v.n))
-      .catch(() => alive && setN(null));
-    void rpc<Book[]>('book.list', { filter: f, limit: 12, sort: 'title' })
-      .then((v) => alive && set预览(v))
-      .catch(() => alive && set预览([]));
+    void Promise.all([
+      rpc<{ n: number }>('book.matchCount', { filter: f }),
+      rpc<Book[]>('book.list', { filter: f, limit: 12, sort: 'title' }),
+    ]).then(
+      ([count, books]) => { if (alive) set规则预览({ rule, total: count.n, books }); },
+      (e: Error) => { if (alive) set规则预览({ rule, error: e.message }); },
+    );
     return () => { alive = false; };
-  }, [rule]);
-
-  const 空规则 = Object.keys(filter).length === 0;
+  }, [rule, 空规则]);
 
   /*
    * ── **「把当前圈中的这些，都放进这一分类」** ─────────────────────
@@ -185,55 +189,60 @@ export default function CategoryDialog(
    * **已经是手动成员的既不算进来、也不进撤销名单**。
    */
   /** 预览那三条数：还差几本、已经在了几本、样本是哪几本 */
-  interface 批量预览 { sample: Array<{ bookId: number; title: string }>; total: number; already: number }
-  const [批量, set批量] = useState<批量预览 | null>(null);
-  const [新加的, set新加的] = useState<number[] | null>(null);
+  type 批量预览 = ReturnType<typeof planShelfByFilter>;
+  const [批量版本, set批量版本] = useState(0);
+  const [批量结果, set批量结果] = useState<{ shelfId: number; rule: string; version: number; plan?: 批量预览; error?: string }>();
+  const 当前批量 = 批量结果?.shelfId === editing?.id && 批量结果?.rule === rule && 批量结果.version === 批量版本
+    ? 批量结果 : undefined;
+  const 批量 = 当前批量?.plan;
+  const [新加的, set新加的] = useState<number[]>([]);
+  const [改过成员, set改过成员] = useState(false);
   const [批量忙, set批量忙] = useState(false);
   const [批量话, set批量话] = useState<string | null>(null);
   // 依赖记的是**序列化之后的那一条**（`rule`）：`filter` 每次渲染都是新的对象引用，
   // 拿它当依赖等于每敲一个字重问一次后端。上面那个预览的 effect 早就是靠 `rule`
-  const 问批量 = (那一个: SmartShelf) => rpc<批量预览>('shelf.planAddByFilter', {
-    shelfId: 那一个.id, filter: JSON.parse(rule) as Filter,
-  });
-
+  const shelfId = editing?.id;
   useEffect(() => {
-    if (!editing) { set批量(null); return; }
+    if (shelfId === undefined || 空规则) return;
     let alive = true;
-    void 问批量(editing)
-      .then((p) => alive && set批量(p))
-      .catch(() => alive && set批量(null));
+    const request = { shelfId, rule, version: 批量版本 };
+    void rpc<批量预览>('shelf.planAddByFilter', { shelfId, filter: JSON.parse(rule) as Filter }).then(
+      (plan) => { if (alive) set批量结果({ ...request, plan }); },
+      (e: Error) => { if (alive) set批量结果({ ...request, error: e.message }); },
+    );
     return () => { alive = false; };
-  }, [editing, rule]);
+  }, [shelfId, rule, 空规则, 批量版本]);
 
   const 批量加进去 = async () => {
-    if (!editing) return;
+    if (!editing || 批量忙 || !批量?.total) return;
     set批量忙(true);
     set批量话(null);
     try {
       const r = await rpc<{ bookIds: number[] }>('shelf.addBooksByFilter', {
-        shelfId: editing.id, filter: JSON.parse(rule) as Filter,
+        shelfId: editing.id, filter: JSON.parse(rule) as Filter, previewToken: 批量.token,
       });
-      set新加的(r.bookIds);
+      set新加的((ids) => [...new Set([...ids, ...r.bookIds])]);
+      if (r.bookIds.length) set改过成员(true);
       set批量话(`已经把 ${r.bookIds.length} 本放进「${editing.name}」。`);
-      set批量(await 问批量(editing));
     } catch (e) {
       set批量话((e as Error).message);
     } finally {
+      set批量版本((v) => v + 1);
       set批量忙(false);
     }
   };
 
   const 撤销批量 = async () => {
-    if (!editing || !新加的) return;
+    if (!editing || !新加的.length || 批量忙) return;
     set批量忙(true);
     try {
       // 一次把整批发过去——逐本发就是几千次 IPC，同 `reading.restoreStatus` 那条
       const r = await rpc<{ removed: number }>('shelf.removeBooks', {
         shelfId: editing.id, bookIds: 新加的,
       });
-      set批量话(`已经摘掉这次放进去的 ${r.removed} 本（原来就在的没动）。`);
-      set新加的(null);
-      set批量(await 问批量(editing));
+      set批量话(`已经摘掉在本窗口加入的 ${r.removed} 本。`);
+      set新加的([]);
+      set批量版本((v) => v + 1);
     } catch (e) {
       set批量话((e as Error).message);
     } finally {
@@ -242,20 +251,26 @@ export default function CategoryDialog(
   };
 
   const save = async () => {
+    if (批量忙) return;
+    set批量忙(true);
     setErr(null);
     try {
       await rpc('shelf.save', { name, filter, ...(editing ? { id: editing.id } : {}) });
       onClose(true);
     } catch (e) { setErr((e as Error).message); }
+    finally { set批量忙(false); }
   };
 
   const 删掉 = async () => {
-    if (!editing) return;
+    if (!editing || 批量忙) return;
+    set批量忙(true);
     try {
       await rpc('shelf.remove', { id: editing.id });
       onClose(true);
     } catch (e) {
       setErr((e as Error).message);
+    } finally {
+      set批量忙(false);
     }
   };
 
@@ -291,7 +306,7 @@ export default function CategoryDialog(
   );
 
   return (
-    <div className="modal-backdrop" onClick={() => onClose(false)}>
+    <div className="modal-backdrop" onClick={() => { if (!批量忙 && !要删吗 && !新加的.length) onClose(改过成员); }}>
       <div className="modal cat-modal" onClick={(e) => e.stopPropagation()}>
         {/*
           * **一个编辑器，两种用法**：挑完条件可以「就这么筛」（临时的，不留下东西），
@@ -449,12 +464,14 @@ export default function CategoryDialog(
 
           <div className="cat-hit">
             <div className="cat-hit-head">
-              {空规则 ? '还没设规则' : n === null ? '正在数…' : '圈中 ' + n + ' 本'}
+              {空规则 ? '还没设规则' : 当前规则?.error ? '预览失败' : n === null ? '正在数…' : '圈中 ' + n + ' 本'}
             </div>
             {空规则 ? (
               <p className="muted cat-hit-say">
                 还没挑条件。存下来也行——以后往里手动加书就好。
               </p>
+            ) : 当前规则?.error ? (
+              <p className="danger">{当前规则.error}</p>
             ) : n === 0 ? (
               <p className="muted cat-hit-say">
                 这条规则一本都没圈到。松一个条件试试——几个条件之间是<strong>同时</strong>成立的。
@@ -483,27 +500,29 @@ export default function CategoryDialog(
              * 而「存成分类」和「一次性塞一百本」不该挤在同一次点击里——
              * 那是两件事，先把规则定下来再谈塞书。
              */}
-            {editing && !空规则 && (
+            {editing && (!空规则 || 批量话 || 新加的.length > 0) && (
               <div className="cat-batch">
-                {批量 && 批量.total === 0 ? (
+                {!空规则 && (批量 && 批量.total === 0 ? (
                   <p className="muted cat-hit-say">
                     {批量.already > 0
                       ? <>这一批<strong>已经是</strong>「{editing.name}」的成员了（{批量.already} 本）。</>
                       : '右边这些一本都不用加。'}
                   </p>
+                ) : 当前批量?.error ? (
+                  <p className="danger">{当前批量.error}</p>
                 ) : (
-                  <button className="mini" disabled={批量忙} onClick={() => void 批量加进去()}>
+                  <button className="mini" disabled={批量忙 || !批量} onClick={() => void 批量加进去()}>
                     {批量
                       ? <>把这 {批量.total} 本都放进「{editing.name}」</>
                       : <>正在数会放进「{editing.name}」几本…</>}
                   </button>
-                )}
-                {批量话 && (
+                ))}
+                {(批量话 || 新加的.length > 0) && (
                   <p className="muted cat-hit-say">
                     {批量话}
-                    {新加的 && 新加的.length > 0 && (
+                    {新加的.length > 0 && (
                       <button className="mini" disabled={批量忙} onClick={() => void 撤销批量()}>
-                        撤销
+                        撤销本窗口加入的 {新加的.length} 本
                       </button>
                     )}
                   </p>
@@ -530,13 +549,13 @@ export default function CategoryDialog(
           {editing && (
             要删吗 ? (
               <>
-                <button className="danger" onClick={() => void 删掉()}>
+                <button className="danger" disabled={批量忙} onClick={() => void 删掉()}>
                   确认删掉「{editing.name}」
                 </button>
-                <button onClick={() => set要删吗(false)}>再看看</button>
+                <button ref={closeButtonRef} disabled={批量忙} onClick={() => set要删吗(false)}>再看看</button>
               </>
             ) : (
-              <button className="mini" onClick={() => set要删吗(true)} style={{ marginRight: 'auto' }}>
+              <button className="mini" disabled={批量忙} onClick={() => set要删吗(true)} style={{ marginRight: 'auto' }}>
                 删掉这个分类
               </button>
             )
@@ -552,19 +571,21 @@ export default function CategoryDialog(
                 * 而「就这么筛」不需要名字。
                 */}
               {onApply && !editing && (
-                <button className="primary" onClick={() => onApply(filter)} disabled={空规则}>
+                <button className="primary" onClick={() => onApply(filter)} disabled={空规则 || 批量忙}>
                   就这么筛
                 </button>
               )}
               <button
                 className={onApply && !editing ? undefined : 'primary'}
                 onClick={() => void save()}
-                disabled={!name.trim()}
+                disabled={批量忙 || !name.trim()}
                 title={!name.trim() ? '存成分类要先起个名字' : undefined}
               >
                 {editing ? '保存' : '存成分类'}
               </button>
-              <button onClick={() => onClose(false)}>取消</button>
+              <button ref={closeButtonRef} disabled={批量忙} onClick={() => onClose(改过成员)}>
+                {新加的.length ? '关闭（保留本次加入）' : '取消'}
+              </button>
             </>
           )}
         </div>

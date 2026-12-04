@@ -15,6 +15,14 @@ import { ICO } from './icons.tsx';
 import { TtsEngines } from './TtsEngines.tsx';
 import { isNightTheme, type ReadSettings, type ThemeId } from './settings.ts';
 
+/** 控件的原生激活键优先于阅读快捷键，含 EPUB iframe 送来的事件。 */
+export function 阅读键交给控件(e: KeyboardEvent): boolean {
+  const target = e.target as HTMLElement | null;
+  if (target?.isContentEditable || target?.closest?.('input, select, textarea')) return true;
+  if (e.key !== ' ' && e.key !== 'Enter') return false;
+  return !!target?.closest?.(e.key === 'Enter' ? 'button, summary, [role="button"], a[href]' : 'button, summary, [role="button"]');
+}
+
 export function ReaderPager({ unit, previous, next, position, children }: {
   unit: '章' | '页';
   previous: { run: () => void; title: string; disabled?: boolean };
@@ -57,9 +65,6 @@ export function ResumeFromLookup({ disabled, onResume }: { disabled: boolean; on
       className="foot-return"
       disabled={disabled}
       onClick={onResume}
-      onKeyDown={(e) => {
-        if (e.key === ' ' || e.key === 'Enter') e.stopPropagation();
-      }}
     >
       从这里继续读
     </button>
@@ -113,9 +118,6 @@ export function ImmersiveExit({ shortcut, onExit }: {
       type="button"
       className="immersive-exit"
       onClick={onExit}
-      onKeyDown={(e) => {
-        if (e.key === ' ' || e.key === 'Enter') e.stopPropagation();
-      }}
       title={`退出纯净阅读（${shortcut} / Esc）`}
     >
       退出纯净

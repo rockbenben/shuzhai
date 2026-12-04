@@ -492,6 +492,9 @@ export function App() {
   const [editing, setEditing] = useState<number | null>(null);
   const [ruleFor, setRuleFor] = useState<{ id: number; title: string } | null>(null);
   const ruleCloseButton = useRef<HTMLButtonElement>(null);
+  const categoryCloseButton = useRef<HTMLButtonElement>(null);
+  const renameCloseButton = useRef<HTMLButtonElement>(null);
+  const batchCloseButton = useRef<HTMLButtonElement>(null);
   const [linksFor, setLinksFor] = useState<{ id: number; title: string } | null>(null);
   const [renaming, setRenaming] = useState<number[] | null>(null);
   const batchButton = useRef<HTMLButtonElement>(null);
@@ -592,18 +595,19 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const layers: Array<[unknown, () => void]> = [
+    const batch = dialog === 'batchTag' || dialog === 'batchStatus';
+    const layers: Array<[unknown, () => void, boolean?]> = [
       [rating, () => setRating(null)],
       [exporting, () => setExporting(null)],
       [linksFor, () => setLinksFor(null)],
-      [ruleFor, () => ruleCloseButton.current?.click()],
-      [renaming, () => setRenaming(null)],
+      [ruleFor, () => ruleCloseButton.current?.click(), true],
+      [renaming, () => renameCloseButton.current?.click(), true],
       [editing, () => setEditing(null)],
-      [editCat, () => setEditCat(null)],
-      [dialog, () => setDialog(null)],
+      [editCat, () => categoryCloseButton.current?.click(), true],
+      [dialog, batch ? () => batchCloseButton.current?.click() : () => setDialog(null), batch],
     ];
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || e.isComposing || e.repeat) return;
       /*
        * **弹窗里面自己处理掉的 Esc，这里不许再抢一次。**
        *
@@ -617,8 +621,8 @@ export function App() {
       if (!top) return;
       e.preventDefault();
       top[1]();
-      // 规则弹窗由关闭按钮按保存状态决定能否关闭，以及是否刷新当前阅读器。
-      if (top[0] === ruleFor) return;
+      // 由弹窗自己的关闭按钮处理操作中的锁定、草稿清理和刷新。
+      if (top[2]) return;
       /*
        * **Esc 也要刷新书架。** 每个弹窗的 `onClose(changed)` 都带着「改没改过」
        * 回来，App 据此决定要不要 refresh；而这里只调裸 setter，那条信息就丢了——
@@ -1367,7 +1371,7 @@ export function App() {
         />
       )}
       {renaming && (
-        <RenameDialog bookIds={renaming} onClose={(c) => { setRenaming(null); if (c) void refresh(); }} />
+        <RenameDialog bookIds={renaming} closeButtonRef={renameCloseButton} onClose={(c) => { setRenaming(null); if (c) void refresh(); }} />
       )}
       {exporting && <ExportDialog book={exporting} onClose={() => setExporting(null)} />}
     </>
@@ -1426,6 +1430,7 @@ export function App() {
           而这个仓库已经被「抄第二份」咬过八次 */}
       {editCat && (
         <CategoryDialog
+          closeButtonRef={categoryCloseButton}
           editing={editCat.id ? editCat : null}
           // id 0 ＝ 还不是一个分类，那时 `editing` 是 null，规则得从这儿喂进去
           seed={editCat.id ? undefined : editCat.filter}
@@ -1433,7 +1438,7 @@ export function App() {
           tags={allTags}
           onClose={(changed) => {
             setEditCat(null);
-            if (changed) void loadCounts().catch(() => {});
+            if (changed) void refresh().catch(() => {});
           }}
           onApply={(f) => {
             // 临时筛选和分类**互斥**（见 `adhoc` 那段）：设一个就清掉另一个，
@@ -1449,12 +1454,14 @@ export function App() {
         <BatchTagDialog
           filter={filter}
           initialNames={tagNames}
+          closeButtonRef={batchCloseButton}
           onClose={(c) => { setDialog(null); setTagNames([]); if (c) void refresh(); }}
         />
       )}
       {dialog === 'batchStatus' && (
         <BatchStatusDialog
           filter={filter}
+          closeButtonRef={batchCloseButton}
           onClose={(c) => { setDialog(null); if (c) void refresh(); }}
         />
       )}
@@ -1877,7 +1884,7 @@ export function App() {
           </button>
           <div id="shelf-batch" className="batch-popover" popover="auto" role="group" aria-label="批量操作">
             <p>作用于当前结果（{(matched ?? 0).toLocaleString()} 本）</p>
-            <button disabled={!matched} onClick={() => { closeBatchActions(); setDialog('batchTag'); }}>批量打标签</button>
+            <button disabled={!matched} onClick={() => { closeBatchActions(); setTagNames([]); setDialog('batchTag'); }}>批量打标签</button>
             <button disabled={!matched} onClick={() => { closeBatchActions(); setDialog('batchStatus'); }}>批量改状态</button>
             <button
               disabled={!matched}

@@ -237,6 +237,42 @@ test('磁盘已改名而数据库未更新的中断状态可以从日志撤回',
 const pathOf = (bookId: number) =>
   (db.prepare('select path from book_file where book_id = ?').get(bookId) as { path: string }).path;
 
+test('旧批次撤回不能把后续改名的书指向原路径上的另一本书', async () => {
+  const [book] = ids();
+  const original = pathOf(book);
+  const first = await previewRename(db, [book], { template: '第一次{ext}' });
+  assert.equal((await applyRename(db, null, first, 'first')).ok, 1);
+  const next = await previewRename(db, [book], { template: '第二次{ext}' });
+  assert.equal((await applyRename(db, null, next, 'second')).ok, 1);
+  const latest = pathOf(book);
+  writeFileSync(original, '新出现的其他文件');
+  const result = await undoBatch(db, null, 'first');
+  assert.equal(result.ok, 0);
+  assert.match(result.failed[0].error, /后续改名/);
+  assert.equal(pathOf(book), latest);
+  assert.equal(readFileSync(original, 'utf8'), '新出现的其他文件');
+  assert.equal(readFileSync(latest, 'utf8'), body);
+});
+
+test('撤回中断后只认得与书库指纹相同的原路径文件', async () => {
+  const [book] = ids();
+  const original = pathOf(book);
+  const rows = await previewRename(db, [book], { template: '临时文件名{ext}' });
+  assert.equal((await applyRename(db, null, rows, 'fingerprint')).ok, 1);
+  const current = pathOf(book);
+  const moved = join(dir, 'moved.txt');
+  renameSync(current, moved);
+  writeFileSync(original, '另一本书');
+  const blocked = await undoBatch(db, null, 'fingerprint');
+  assert.equal(blocked.ok, 0);
+  assert.match(blocked.failed[0].error, /文件与书库记录不符/);
+  assert.equal(pathOf(book), current);
+  rmSync(original);
+  renameSync(moved, original);
+  assert.equal((await undoBatch(db, null, 'fingerprint')).ok, 1);
+  assert.equal(pathOf(book), original);
+});
+
 test('模板变量替换，缺失的变量不留字面量', () => {
   const v = { title: '书名', author: null, status: 'finished', wordcount: 100, index: 1, ext: '.txt' };
   assert.equal(renderTemplate('《{title}》{author}{ext}', v), '《书名》.txt');

@@ -2,28 +2,18 @@ import { useCallback, useEffect, useState } from 'react';
 import { rpc } from './rpc.ts';
 import { BatchPlanList } from './BatchPlanList.tsx';
 import type { Filter } from '../core/library.ts';
+import type { BulkStatusResult, planStatusByFilter, restoreStatus } from '../core/status.ts';
 import { READING_STATUS } from '../core/labels.ts';
 
 interface Props {
   /** 当前筛选条件。批量作用于整个筛选结果，不是当前加载的那 120 本 */
   filter: Filter;
+  closeButtonRef: React.RefObject<HTMLButtonElement | null>;
   onClose: (changed: boolean) => void;
 }
 
 
-interface Result {
-  changed: Array<{ bookId: number; from: string }>;
-  same: number;
-  kept: number;
-}
-
-interface Plan {
-  /** 只回前 20 本当样本，`total` 才是会变的全量——整库 8000 本时全传是 334 KB */
-  sample: Array<{ bookId: number; title: string }>;
-  total: number;
-  same: number;
-  kept: number;
-}
+type Plan = ReturnType<typeof planStatusByFilter>;
 
 /**
  * 给整个筛选结果改阅读状态。
@@ -42,12 +32,16 @@ interface Plan {
  * 按钮上写着「（153 本）」，点完卡片说「已把 0 本标成…」。
  * 现在预览和执行共用后端同一份判定，列出来的就是待会真会变的。
  */
-export function BatchStatusDialog({ filter, onClose }: Props) {
+export function BatchStatusDialog({ filter, closeButtonRef, onClose }: Props) {
   const [status, setStatus] = useState<string>('finished');
-  const [plan, setPlan] = useState<Plan | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [preview, setPreview] = useState<{ filter: Filter; status: string; revision: number; plan?: Plan; error?: string }>();
+  const current = preview?.filter === filter && preview.status === status && preview.revision === revision ? preview : undefined;
+  const plan = current?.plan;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<Result | null>(null);
+  const [done, setDone] = useState<BulkStatusResult | null>(null);
+  const [changed, setChanged] = useState(false);
 
   // 换目标状态要重算：「本来就是这个状态」这一档跟着目标走
   useEffect(() => {
@@ -55,55 +49,54 @@ export function BatchStatusDialog({ filter, onClose }: Props) {
     void (async () => {
       try {
         const p = await rpc<Plan>('reading.planStatusByFilter', { filter, status });
-        if (alive) setPlan(p);
+        if (alive) setPreview({ filter, status, revision, plan: p });
       } catch (e) {
-        if (alive) setError((e as Error).message);
+        if (alive) setPreview({ filter, status, revision, error: (e as Error).message });
       }
     })();
     return () => { alive = false; };
-  }, [filter, status]);
-
-  const apply = useCallback(async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      setDone(await rpc<Result>('reading.setStatusByFilter', { filter, status }));
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }, [filter, status]);
+  }, [filter, status, revision]);
 
   const [msg, setMsg] = useState<string | null>(null);
 
-  const undo = useCallback(async () => {
-    if (!done) return;
+  const apply = useCallback(async () => {
+    if (busy || !plan?.total) return;
     setBusy(true);
+    setError(null);
+    setMsg(null);
+    try {
+      const result = await rpc<BulkStatusResult>('reading.setStatusByFilter', { filter, status, previewToken: plan.token });
+      setDone(result);
+      if (result.changed.length) setChanged(true);
+    } catch (e) {
+      setError((e as Error).message);
+      setRevision((value) => value + 1);
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, filter, plan, status]);
+
+  const undo = useCallback(async () => {
+    if (!done || busy) return;
+    setBusy(true);
+    setError(null);
     try {
       // 一次把整批发过去。逐本发的话八千本就是八千次 IPC——这个仓库在封面上栽过
-      const r = await rpc<{ restored: number }>('reading.restoreStatus', { rows: done.changed });
-      /*
-       * **撤完要说一声。** 原来是 `setDone(null)` 了事：结果卡消失，
-       * 撤了几本无从得知——和当年「整理书名」那个「点完弹窗就关，改了几本不知道」
-       * 是同一个形状。
-       *
-       * 数对不上时要说清为什么：那几本的记录已经不在了（中途被
-       * 「只留这一份」或「整理数据库」删掉），撤销够不着它们。
-       */
-      const 没撤回来 = done.changed.length - r.restored;
-      setMsg(
-        没撤回来 > 0
-          ? `已经把 ${r.restored} 本改回原来的状态。另外 ${没撤回来} 本的记录已经不在了，撤销够不着它们。`
-          : `已经把 ${r.restored} 本改回原来的状态。`,
-      );
+      const r = await rpc<ReturnType<typeof restoreStatus>>('reading.restoreStatus', { rows: done.changed });
+      const missing = done.changed.length - r.restored - r.conflicts;
+      setMsg([
+        `已经把 ${r.restored} 本改回原来的状态。`,
+        r.conflicts ? `有 ${r.conflicts} 本在批量操作后又有改动，保留了最新状态和进度。` : '',
+        missing > 0 ? `有 ${missing} 本的记录已经不在了。` : '',
+      ].join(''));
       setDone(null);
+      setRevision((value) => value + 1);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
-  }, [done]);
+  }, [done, busy]);
 
   const name = READING_STATUS.find((s) => s.id === status)?.name ?? status;
   const n = plan?.total ?? 0;
@@ -113,7 +106,7 @@ export function BatchStatusDialog({ filter, onClose }: Props) {
    * 那样的落库日志）。所以改完之后点遮罩不再关——那是最容易误触的一下，
    * 而代价是撤销机会没了。关闭按钮就在旁边，上面写着这句话。
    */
-  const close = () => { if (!busy) onClose(done !== null); };
+  const close = () => { if (!busy) onClose(changed); };
 
   return (
     <div className="modal-backdrop" onClick={() => { if (!done) close(); }}>
@@ -142,7 +135,7 @@ export function BatchStatusDialog({ filter, onClose }: Props) {
             <div className="panel-section" style={{ marginBottom: '.75rem' }}>
               <div className="tabs" style={{ marginLeft: 0, flexWrap: 'wrap' }}>
                 {READING_STATUS.map((s) => (
-                  <button key={s.id} aria-current={status === s.id} onClick={() => setStatus(s.id)}>
+                  <button key={s.id} aria-current={status === s.id} disabled={busy} onClick={() => setStatus(s.id)}>
                     {s.name}
                   </button>
                 ))}
@@ -151,7 +144,7 @@ export function BatchStatusDialog({ filter, onClose }: Props) {
 
             <div className="card">
               <strong>
-                {plan == null ? '正在算会改哪些…' : n === 0 ? '这一批里没有会变的书' : `会被改的 ${n} 本`}
+                {current?.error ? '预览失败' : plan == null ? '正在算会改哪些…' : n === 0 ? '这一批里没有会变的书' : `会被改的 ${n} 本`}
               </strong>
               {/* 和「批量打标签」共用一份（`BatchPlanList.tsx`）。
                   「样本条数由服务端定、这边不另立上限」那条判据跟着它走 */}
@@ -166,7 +159,7 @@ export function BatchStatusDialog({ filter, onClose }: Props) {
           </>
         )}
 
-        {error && <p className="danger" style={{ marginBottom: 0 }}>{error}</p>}
+        {(error || current?.error) && <p className="danger" style={{ marginBottom: 0 }}>{error || current?.error}</p>}
         {msg && <p style={{ color: 'var(--accent)', marginBottom: 0 }}>{msg}</p>}
 
         <div className="row modal-actions" style={{ marginTop: '.9rem', justifyContent: 'flex-end' }}>
@@ -174,12 +167,12 @@ export function BatchStatusDialog({ filter, onClose }: Props) {
             <button onClick={() => void undo()} disabled={busy}>撤销</button>
           )}
           <span style={{ flex: 1 }} />
-          <button onClick={close} disabled={busy}>
+          <button ref={closeButtonRef} onClick={close} disabled={busy}>
             {done && done.changed.length > 0 ? '关闭（撤销机会就没了）' : '关闭'}
           </button>
           {!done && (
             <button className="primary" onClick={() => void apply()} disabled={busy || n === 0}>
-              标成「{name}」（{n} 本）
+              {plan ? `标成「${name}」（${n} 本）` : `标成「${name}」`}
             </button>
           )}
         </div>

@@ -264,8 +264,11 @@ export function Settings({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (!capturing) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.repeat) return;
+      if (e.key === 'Tab') { setCapturing(null); return; }
+      if (e.key === 'Escape') { e.preventDefault(); setCapturing(null); return; }
+      if (e.ctrlKey || e.altKey || e.metaKey || ['Control', 'Alt', 'Meta', 'Shift'].includes(e.key)) return;
       e.preventDefault();
-      if (e.key === 'Escape') { setCapturing(null); return; }
       const next = { ...keys, [capturing]: [e.key] };
       setKeys(next);
       saveKeys(next);
@@ -531,12 +534,10 @@ export function Settings({ onClose }: { onClose: () => void }) {
                 ))}
               </tbody>
             </table>
-            {/* Esc 取消早就实现了，屏上第一次写出来；「只记单个键」也是真的——
-                录键那里收的是 `e.key` 一个值，按 Ctrl+T 只会记下 t */}
             <p className="muted" style={{ fontSize: '.78rem', margin: '.35rem 0 0' }}>
               {capturing
                 ? `正在录「${ACTION_NAMES[capturing]}」：按一个新键记下，Esc 取消。`
-                : '「改」是点一下再按一个新键；这里只记单个键，不带 Ctrl / Shift。'}
+                : '「改」是点一下再按一个新键。阅读快捷键只支持单键，Tab 保留给界面导航。'}
             </p>
 
             <div className="field">

@@ -68,7 +68,7 @@ const enter = (sel) => `(() => {
   const i = document.querySelector(${JSON.stringify(sel)});
   if (!i) return 0;
   const k = Object.keys(i).find((x) => x.startsWith('__reactProps'));
-  i[k].onKeyDown({ key: 'Enter', preventDefault() {}, target: i });
+  i[k].onKeyDown({ key: 'Enter', nativeEvent: { isComposing: false }, preventDefault() {}, target: i });
   return 1;
 })()`;
 
@@ -114,7 +114,8 @@ await wait(3000);
  * 所以收拾放在**开头**、放在**一处**：让造数据的步骤各写一遍 pre-clean，
  * 就又是「同一份约定抄成几份」了。
  */
-const FIXTURE_TAGS = ['走查标签', '走查甲', '走查甲乙', '临时·待删'];
+const 批量标签 = ['走查标签', '走查补标签'];
+const FIXTURE_TAGS = [...批量标签, '走查甲', '走查甲乙', '临时·待删'];
 for (const t of ((await rpc('tag.list')).r ?? [])) {
   if (FIXTURE_TAGS.includes(t.name)) await rpc('tag.delete', { tagId: t.id, confirmed: true });
 }
@@ -144,22 +145,30 @@ await closeModal();
 // 两种写法给出同一个数——**这条判据就永远绿**。第一版就是这么写的：
 // 把第一轮那个 bug（按钮上写 matchCount）原样放回去，走查照样全过。
 // 判据要自己造出那个差值，不能指望库里恰好有。
-// 这一步靠「先有 2 本带着这个标签」造出差值。上一次的残局在开头统一清过了
-const someBooks = ((await rpc('book.list', { limit: 2 })).r ?? []).map((b) => b.id);
-await rpc('tag.add', { bookIds: someBooks, names: ['走查标签'] });
+// 一本两样都有，另外两本各带一样。撤销时只还原各书本来就有的标签。
+const someBooks = await ev("Array.from(document.querySelectorAll('.book[data-book-id]')).slice(0, 3).map(b=>Number(b.dataset.bookId))");
+if (someBooks.length !== 3) throw new Error('批量走查需要三本可见夹具');
+const 原有标签 = [[批量标签[0]], 批量标签, [批量标签[1]]];
+for (const [i, bookId] of someBooks.entries()) {
+  await rpc('tag.add', { bookIds: [bookId], names: 原有标签[i] });
+}
 await reload();
 await wait(2600);
 const matched = ((await rpc('book.matchCount', { filter: {} })).r ?? {}).n ?? 0;
 
 if (await openTool('批量打标签')) {
-  // ⚠️ `setInput` 收的是**取元素的表达式**，不是选择器——直接传 '.modal input'
-  // 会拼成 `const el = .modal input`，一个语法错误。而它的返回值不看就发现不了：
-  // 表面现象是「打上（0 本）」，看起来像批量打标签坏了
-  await ev(setInput("document.querySelector('.modal input[placeholder*=\"标签名\"]')", '走查标签'));
-  await wait(600);
-  await ev(enter('.modal input[placeholder*="标签名"]'));
-  // 等预览算完（按钮上的数从 0 变成真数），别按固定时间猜
-  await until("(() => { const b=[...document.querySelectorAll('.modal-actions button')].find(x=>/打上/.test(x.textContent)); return b && !/（0 本）/.test(b.textContent); })()");
+  const 输入框 = '.modal input[placeholder*="标签名"]';
+  const 取输入框 = `document.querySelector(${JSON.stringify(输入框)})`;
+  for (const [i, tag] of 批量标签.entries()) {
+    await ev(setInput(取输入框, tag));
+    await until(`${取输入框}.value === ${JSON.stringify(tag)}`);
+    if (i === 0) {
+      await ev(`${取输入框}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, isComposing: true }))`);
+      step('批量标签在组字时按回车保留输入', await ev(`${取输入框}.value === ${JSON.stringify(tag)} && !document.querySelector('.modal .chip.on')`));
+    }
+    await ev(enter(输入框));
+    await until("!!document.querySelector('.modal-actions .primary:not(:disabled)')");
+  }
   const planned = await ev(numIn('.modal-actions button', /打上/));
   await ev("(() => { const b=[...document.querySelectorAll('.modal-actions button')].find(x=>/打上/.test(x.textContent)); if(b) b.click(); return 1; })()");
   await until("(document.querySelector('.modal .card')||{}).textContent?.includes('已给')");
@@ -171,17 +180,19 @@ if (await openTool('批量打标签')) {
   );
 
   await ev("(() => { const b=[...document.querySelectorAll('.modal-actions button')].find(x=>x.textContent.trim()==='撤销'); if(b) b.click(); return 1; })()");
-  await wait(1600);
+  await until("!!document.querySelector('.modal-actions .primary')");
   await closeModal();
-  // 撤销只该摘掉**这次新打上的**，先前那两本要原样留着——
-  // `tag.addByFilter` 返回的是实际新增的关联，撤销靠的就是它
-  const left = ((await rpc('tag.list')).r ?? []).find((t) => t.name === '走查标签');
+  const after = await Promise.all(someBooks.map(async (bookId) => {
+    const { r } = await rpc('book.detail', { bookId });
+    return 批量标签.filter((name) => r.tags?.split(',').includes(name));
+  }));
+  const left = ((await rpc('tag.list')).r ?? []).filter((t) => 批量标签.includes(t.name));
   step(
-    '撤销只摘这次新打的，不动之前打好的',
-    !!left && left.count === someBooks.length,
-    left ? `还挂着 ${left.count} 本（该是 ${someBooks.length}）` : '标签整个没了',
+    '多标签撤销只摘这次新打的',
+    left.length === 2 && left.every((tag) => tag.count === 2) && JSON.stringify(after) === JSON.stringify(原有标签),
+    JSON.stringify(after),
   );
-  await rpc('tag.delete', { tagId: left?.id });
+  for (const tag of left) await rpc('tag.delete', { tagId: tag.id, confirmed: true });
 } else {
   step('批量打标签：能打开', false, '按钮点不开');
 }
@@ -330,9 +341,14 @@ if (await openTool('批量改状态')) {
       .find((s) => s.id === 分类.id);
     step('批量归入分类：落库的是手动成员', !!成员?.manual,
       成员 ? `manual=${成员.manual}` : '这本书的分类里没有这一条');
-    // 撤销：等**自己写出来的那句话**换出来，不能假定上一个请求已经落地（同一文件 ⑮ 栽过）
-    await ev("(() => { const b=[...document.querySelectorAll('.cat-batch button')].find(x=>x.textContent.trim()==='撤销'); if(b) b.click(); return 1; })()");
+    // 清空草稿筛选后，成员已写库，撤销仍要留在当前窗口。
+    const tagGroup = "Array.from(document.querySelectorAll('.cat-modal .cond')).find(g=>g.querySelector('.cond-label')?.textContent.startsWith('标签'))";
+    await ev(`${tagGroup}.querySelector('button').click()`);
+    const 可撤销 = await until("!![...document.querySelectorAll('.cat-batch button')].find(x=>x.textContent.trim().startsWith('撤销本窗口')) && document.querySelector('.cat-hit-head').textContent.includes('还没设规则')");
+    step('批量归入分类：清空筛选后仍能撤销', 可撤销);
+    await ev("(() => { const b=[...document.querySelectorAll('.cat-batch button')].find(x=>x.textContent.trim().startsWith('撤销本窗口')); if(b) b.click(); return 1; })()");
     const 撤回了 = await until("((document.querySelector('.cat-batch')||{}).textContent||'').includes('摘掉')", 12000);
+    await ev(`Array.from((${tagGroup}).querySelectorAll('button')).find(b=>b.textContent.trim().startsWith(${JSON.stringify(TAG)}))?.click()`);
     const 又是两本 = await until("((document.querySelector('.cat-batch button')||{}).textContent||'').includes('2')", 8000);
     step('批量归入分类：撤销摘得回去、按钮上的数回到 2', !!撤回了 && 又是两本,
       `撤回了 ${!!撤回了} / 数回到 ${又是两本}`);

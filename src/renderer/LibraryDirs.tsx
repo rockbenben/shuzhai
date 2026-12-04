@@ -270,7 +270,7 @@ export function LibraryDirs({ onClose }: { onClose: (changed: boolean) => void }
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && draft.trim()) {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing && draft.trim()) {
                 void save([...patterns, draft.trim()]);
                 setDraft('');
               }

@@ -356,6 +356,30 @@ test('撤销不许在没读过的书上留下进度条', () => {
   assert.equal(after.finished_at, null);
 });
 
+test('批量撤销跳过后来写入的进度，其他书照常恢复', () => {
+  const later = mkBook('后来读过', 'none');
+  const untouched = mkBook('没有再动', 'none');
+  const preview = planStatusByFilter(db, {}, 'reading');
+  const batch = setStatusByFilter(db, {}, 'reading', preview.token);
+  db.prepare('update reading_state set chapter_idx = 3, char_offset = 42, percent = 21 where book_id = ?').run(later);
+  assert.deepEqual(restoreStatus(db, batch.changed), { restored: 2, fixed: 0, conflicts: 1 });
+  const state = db.prepare('select status, chapter_idx, char_offset, percent from reading_state where book_id = ?');
+  assert.deepEqual({ ...state.get(later) }, { status: 'reading', chapter_idx: 3, char_offset: 42, percent: 21 });
+  assert.equal(state.get(untouched)?.status, 'none');
+});
+
+test('同样的改变数量换成了另一本书，也要重新预览批量状态', () => {
+  const a = mkBook('甲', 'none');
+  const b = mkBook('乙', 'reading');
+  const filter = { readingStatus: ['none'] };
+  const before = planStatusByFilter(db, filter, 'finished');
+  setStatus(db, a, { status: 'reading' });
+  setStatus(db, b, { status: 'none' });
+  assert.equal(planStatusByFilter(db, filter, 'finished').total, before.total);
+  assert.throws(() => setStatusByFilter(db, filter, 'finished', before.token), /核对新预览/);
+  assert.equal(db.prepare('select status from reading_state where book_id = ?').get(b)?.status, 'none');
+});
+
 /*
  * 筛选键拼错 = 没有任何条件 = 整个书库。读的时候顶多是结果不对，
  * 而按筛选批量**写**会当场把整库改掉，还返回一个成功。

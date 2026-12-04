@@ -139,6 +139,7 @@ export function NoteCard({ 笔记, 颜色, 存笔记, 改颜色, 删掉, 关闭,
               if (写的.current) 写的.current.草稿 = v;
             }}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
               // Esc 放弃这次编辑（不动库里那条），判据同笔记面板里那个行内框
               if (e.key === 'Escape') {
                 e.stopPropagation();
@@ -152,7 +153,7 @@ export function NoteCard({ 笔记, 颜色, 存笔记, 改颜色, 删掉, 关闭,
                * 这个仓库在阅读器的笔记输入框上踩过一次（da6ab94），
                * 笔记面板那个行内框也带着同款防护——第三处，判据一模一样。
                */
-              if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+              if (e.key !== 'Enter') return;
               存();
             }}
           />

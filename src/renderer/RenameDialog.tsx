@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { rpc } from './rpc.ts';
 
 /*
@@ -40,15 +40,21 @@ const FIRST_USE_KEY = 'novel.rename-warned';
 
 interface Props {
   bookIds: number[];
+  closeButtonRef: React.RefObject<HTMLButtonElement | null>;
   onClose: (changed: boolean) => void;
 }
 
-export function RenameDialog({ bookIds, onClose }: Props) {
+export function RenameDialog({ bookIds, closeButtonRef, onClose }: Props) {
   const [template, setTemplate] = useState(PRESETS[0].template);
   const [onConflict, setOnConflict] = useState<'skip' | 'number'>('skip');
-  const [rows, setRows] = useState<Row[] | null>(null);
+  const [revision, setRevision] = useState(0);
+  const request = useMemo(() => ({ bookIds, template, onConflict, revision }), [bookIds, template, onConflict, revision]);
+  const [preview, setPreview] = useState<{ request: typeof request; rows?: Row[]; error?: string }>();
+  const current = preview?.request === request ? preview : undefined;
+  const rows = current?.rows;
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [report, setReport] = useState<Report | null>(null);
+  const [changed, setChanged] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // 首次使用要说清楚这会真的改磁盘上的文件（spec §3.3 的安全阀）
@@ -62,23 +68,21 @@ export function RenameDialog({ bookIds, onClose }: Props) {
    */
   const [undoable, setUndoable] = useState<Array<{ batchId: string; count: number; renamedAt: string }>>([]);
 
-  const preview = useCallback(async () => {
-    setError(null);
-    try {
-      const r = await rpc<Row[]>('rename.preview', { bookIds, template, onConflict });
-      setRows(r);
-      // 只默认勾选能安全执行的行；冲突、缺失、无变化都不勾
-      setPicked(new Set(r.filter((x) => x.status === 'ok').map((x) => x.fileId)));
-    } catch (e) {
-      setRows(null);
-      setError((e as Error).message);
-    }
-  }, [bookIds, template, onConflict]);
-
   useEffect(() => {
-    const t = setTimeout(() => void preview(), 300);
-    return () => clearTimeout(t);
-  }, [preview]);
+    let alive = true;
+    const { bookIds, template, onConflict } = request;
+    const timer = setTimeout(() => {
+      void rpc<Row[]>('rename.preview', { bookIds, template, onConflict }).then(
+        (rows) => {
+          if (!alive) return;
+          setPreview({ request, rows });
+          setPicked(new Set(rows.filter((x) => x.status === 'ok').map((x) => x.fileId)));
+        },
+        (e: Error) => { if (alive) setPreview({ request, error: e.message }); },
+      );
+    }, 300);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [request]);
 
   const loadUndoable = useCallback(async () => {
     try {
@@ -88,17 +92,19 @@ export function RenameDialog({ bookIds, onClose }: Props) {
   useEffect(() => { void loadUndoable(); }, [loadUndoable]);
 
   const undo = async (batchId: string) => {
+    if (busy || confirming) return;
     setBusy(true);
     setError(null);
     try {
       const r = await rpc<{ restored: number; failed: string[] }>('rename.undo', { batchId });
+      if (r.restored) setChanged(true);
       setError(
         r.failed.length
           ? `撤回了 ${r.restored} 个，${r.failed.length} 个没撤成（文件可能又被改过或被占用）`
           : null,
       );
       await loadUndoable();
-      await preview();
+      setRevision((value) => value + 1);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -115,7 +121,7 @@ export function RenameDialog({ bookIds, onClose }: Props) {
     });
 
   const doApply = async () => {
-    if (!rows) return;
+    if (!rows || !picked.size || busy) return;
     setBusy(true);
     setConfirming(false);
     setError(null);
@@ -123,8 +129,10 @@ export function RenameDialog({ bookIds, onClose }: Props) {
       const chosen = rows.filter((r) => picked.has(r.fileId));
       // `confirmed` 的意思是「预览已经摆给人看过了」——超过阈值时 rpc 会认这个标记，
       // 见 `src/main/rpc.ts` 的 `rename.apply`。界面这边的二次确认就是那道预览
-      setReport(await rpc<Report>('rename.apply', { rows: chosen, confirmed: true }));
-      await preview();
+      const result = await rpc<Report>('rename.apply', { rows: chosen, confirmed: true });
+      setReport(result);
+      if (result.ok) setChanged(true);
+      setRevision((value) => value + 1);
       /*
        * **改完要立刻把「撤回这一批」摆出来。**
        *
@@ -143,6 +151,7 @@ export function RenameDialog({ bookIds, onClose }: Props) {
   };
 
   const onApplyClick = () => {
+    if (!rows || !picked.size || busy) return;
     if (picked.size > CONFIRM_THRESHOLD) setConfirming(true);
     else void doApply();
   };
@@ -170,7 +179,7 @@ export function RenameDialog({ bookIds, onClose }: Props) {
             每次批量改名都会记录日志，最近 {UNDO_BATCHES} 批可以整批撤销。改名这一步只换文件名——不删、不搬，扫描等后台流程也不会自动改名。只有你在这里点下去才会动。
           </p>
           <div className="row modal-actions" style={{ justifyContent: 'flex-end' }}>
-            <button onClick={() => onClose(false)}>取消</button>
+            <button ref={closeButtonRef} onClick={() => onClose(false)}>取消</button>
             <button
               className="primary"
               onClick={() => {
@@ -191,7 +200,7 @@ export function RenameDialog({ bookIds, onClose }: Props) {
     : {};
 
   return (
-    <div className="modal-backdrop" onClick={() => !busy && onClose(report !== null)}>
+    <div className="modal-backdrop" onClick={() => !busy && !confirming && onClose(changed)}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <h2>批量改名（{bookIds.length} 本）</h2>
         <p className="muted" style={{ margin: '0 0 0.7rem', fontSize: '0.85rem' }}>
@@ -214,7 +223,7 @@ export function RenameDialog({ bookIds, onClose }: Props) {
                   <span title={whenAgo(b.renamedAt)?.title}>{whenAgo(b.renamedAt)?.text ?? b.renamedAt}</span>
                   {' · '}{b.count} 个文件
                 </span>
-                <button onClick={() => void undo(b.batchId)} disabled={busy}>撤回这一批</button>
+                <button onClick={() => void undo(b.batchId)} disabled={busy || confirming}>撤回这一批</button>
               </div>
             ))}
           </div>
@@ -223,7 +232,7 @@ export function RenameDialog({ bookIds, onClose }: Props) {
         <div className="panel-section" style={{ marginBottom: '.75rem' }}>
           <div className="row" style={{ marginBottom: '.5rem' }}>
             {PRESETS.map((p) => (
-              <button key={p.label} onClick={() => setTemplate(p.template)} style={{ fontSize: '0.82rem' }}>
+              <button key={p.label} onClick={() => setTemplate(p.template)} disabled={busy || confirming} style={{ fontSize: '0.82rem' }}>
                 {p.label}
               </button>
             ))}
@@ -231,6 +240,7 @@ export function RenameDialog({ bookIds, onClose }: Props) {
 
           <input
             value={template}
+            disabled={busy || confirming}
             onChange={(e) => setTemplate(e.target.value)}
             style={{ width: '100%', fontFamily: 'ui-monospace, monospace' }}
             placeholder="可用变量：{title} {author} {status} {wordcount} {index} {ext}"
@@ -240,6 +250,7 @@ export function RenameDialog({ bookIds, onClose }: Props) {
             <span className="muted" style={{ fontSize: '0.85rem' }}>重名时</span>
             <select
               value={onConflict}
+              disabled={busy || confirming}
               onChange={(e) => setOnConflict(e.target.value as 'skip' | 'number')}
               // 「重名时」是旁边那个 <span>，不是这个下拉的名字——读屏只念得出选项
               aria-label="重名时怎么办"
@@ -257,7 +268,8 @@ export function RenameDialog({ bookIds, onClose }: Props) {
           </div>
         </div>
 
-        {error && <p className="danger">{error}</p>}
+        {(error || current?.error) && <p className="danger">{error || current?.error}</p>}
+        {!current && <p className="muted" role="status">正在试算改名…</p>}
 
         {report && (
           <div className="card" style={{ marginBottom: '.6rem' }}>
@@ -306,7 +318,7 @@ export function RenameDialog({ bookIds, onClose }: Props) {
                           type="checkbox"
                           aria-label={`勾选改名：${r.oldName}`}
                           checked={picked.has(r.fileId)}
-                          disabled={r.status !== 'ok' && r.status !== 'sanitized'}
+                          disabled={busy || confirming || (r.status !== 'ok' && r.status !== 'sanitized')}
                           onChange={() => toggle(r.fileId)}
                         />
                       </td>
@@ -333,15 +345,15 @@ export function RenameDialog({ bookIds, onClose }: Props) {
               这会真的修改磁盘上的文件名。执行后可以整批撤销。
             </p>
             <div className="row" style={{ justifyContent: 'flex-end' }}>
-              <button onClick={() => setConfirming(false)}>再看看</button>
-              <button className="primary" onClick={doApply}>确认改名</button>
+              <button ref={closeButtonRef} onClick={() => setConfirming(false)}>再看看</button>
+              <button className="primary" onClick={doApply} disabled={busy || !rows || !picked.size}>确认改名</button>
             </div>
           </div>
         ) : (
           <div className="row modal-actions" style={{ justifyContent: 'flex-end' }}>
-            <button onClick={() => onClose(report !== null)} disabled={busy}>关闭</button>
-            <button className="primary" onClick={onApplyClick} disabled={busy || picked.size === 0}>
-              改这 {picked.size} 个文件名
+            <button ref={closeButtonRef} onClick={() => onClose(changed)} disabled={busy}>关闭</button>
+            <button className="primary" onClick={onApplyClick} disabled={busy || !rows || picked.size === 0}>
+              {rows ? `改这 ${picked.size} 个文件名` : '改文件名'}
             </button>
           </div>
         )}

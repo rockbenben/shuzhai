@@ -26,7 +26,7 @@ import {
   type ReadSettings, type Action, 滚动方式 } from './settings.ts';
 import { FindInBook, type Hit } from './FindInBook.tsx';
 import { TtsPanel } from './TtsPanel.tsx';
-import { ImmersiveExit, ImmersiveToggle, NightToggle, ReaderPager, ResumeFromLookup, TocHead, TtsEnginesModal } from './ReaderChrome.tsx';
+import { ImmersiveExit, ImmersiveToggle, NightToggle, ReaderPager, ResumeFromLookup, TocHead, TtsEnginesModal, 阅读键交给控件 } from './ReaderChrome.tsx';
 import { HighlightsPanel } from './HighlightsPanel.tsx';
 import { splitParagraphs, sliceByMarks, speakingParagraph, splitImages, 第n处, type Mark } from '../core/paragraphs.ts';
 import { 是机械分段 } from '../core/labels.ts';
@@ -1138,8 +1138,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
        * Esc），按方向键/空格会在弹窗背后翻页、自动滚。Esc 关弹窗交给 App 那条
        * window 监听；这条 effect 没有依赖数组、每次渲染重挂，闭包里的 modalOpen 是新的。
        */
-      if (modalOpen) return;
-      const t = e.target as HTMLElement;
+      if (modalOpen || e.defaultPrevented || e.isComposing) return;
       /*
        * **Esc 关掉最上面那一层浮层；一层都没有的时候才是「退出阅读器」。**
        *
@@ -1158,24 +1157,22 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
        * 只认 `Escape` 本身，不走 `actionFor`——退出键可以改绑成普通字母，
        * 那时候在短评框里打那个字母不该把卡片关掉。
        */
-      if (e.key === 'Escape' && 收浮层.current()) {
+      const 收起或退出 = () => {
         e.preventDefault();
+        if (收浮层.current()) return;
+        if (纯净) 切纯净();
+        else onExit();
+      };
+      if (e.key === 'Escape') {
+        if (!e.repeat) 收起或退出();
         return;
       }
-      if (e.key === 'Escape' && 纯净) {
-        e.preventDefault();
-        切纯净();
-        return;
-      }
-      if (
-        t.tagName === 'INPUT' || t.tagName === 'SELECT' ||
-        t.tagName === 'TEXTAREA' || t.isContentEditable
-      ) return;
+      if (阅读键交给控件(e)) return;
 
-      switch (actionFor(keys, e.key)) {
+      switch (actionFor(keys, e)) {
         case 'prev': e.preventDefault(); turn(-1); break;
         case 'next': e.preventDefault(); turn(1); break;
-        case 'exit': onExit(); break;
+        case 'exit': 收起或退出(); break;
         case 'toc': 切换('目录'); break;
         case 'search': e.preventDefault(); 切换('搜索'); break;
         case 'bookmark': void toggleBookmark(); break;
@@ -2194,13 +2191,15 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
                   placeholder="记一句：为什么划这里"
                   style={{ width: '14rem' }}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
                     // Escape 清空笔记草稿，退出输入
                     if (e.key === 'Escape') {
+                      e.preventDefault();
                       setNoteDraft(null);
                       return;
                     }
                     // 中文输入法选词的回车是确认候选词，不是提交
-                    if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                    if (e.key !== 'Enter') return;
                     // 空笔记不存
                     if (!noteDraft.trim()) return;
                     void 记下来();
@@ -2552,9 +2551,6 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
               type="button"
               className="foot-return"
               onClick={回到刚才}
-              onKeyDown={(e) => {
-                if (e.key === ' ' || e.key === 'Enter') e.stopPropagation();
-              }}
             >
               回到刚才的位置
             </button>

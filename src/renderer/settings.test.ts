@@ -1,9 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  keyLabel, DEFAULT_KEYS, loadKeys, hydrateUserThemes, loadImportedThemes, colorThemes, isNightTheme,
+  actionFor, keyLabel, DEFAULT_KEYS, loadKeys, hydrateUserThemes, loadImportedThemes, colorThemes, isNightTheme,
   loadView, saveView, loadSort, saveSort,
 } from './settings.ts';
+
+test('阅读快捷键让出组合键和 Tab，长按只允许翻页', () => {
+  const event = { key: 'b', ctrlKey: false, altKey: false, metaKey: false, repeat: false };
+  assert.equal(actionFor(DEFAULT_KEYS, event), 'bookmark');
+  assert.equal(actionFor(DEFAULT_KEYS, { ...event, ctrlKey: true }), null);
+  assert.equal(actionFor(DEFAULT_KEYS, { ...event, repeat: true }), null);
+  assert.equal(actionFor(DEFAULT_KEYS, { ...event, key: 'ArrowRight', repeat: true }), 'next');
+  assert.equal(actionFor({ ...DEFAULT_KEYS, next: ['Tab'] }, { ...event, key: 'Tab' }), null);
+});
 
 /** 这个模块读 localStorage，node 里没有——喂一个最小的 */
 function stubStorage(raw: string | null): void {

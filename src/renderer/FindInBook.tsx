@@ -101,8 +101,9 @@ export function FindInBook({ 搜, onJump, onClose, 上限, 层Ref }: Props) {
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
             if (e.key === 'Enter') void search();
-            if (e.key === 'Escape') onClose();
+            if (e.key === 'Escape') { e.preventDefault(); onClose(); }
           }}
           placeholder="在这本书里找一段话"
           style={{ flex: 1 }}

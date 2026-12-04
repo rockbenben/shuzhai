@@ -15,7 +15,7 @@ import { TtsLayer, useSleepTimer } from './TtsLayer.tsx';
 import { HighlightsPanel } from './HighlightsPanel.tsx';
 import { NoteCard } from './NoteCard.tsx';
 import { useTts } from './useTts.ts';
-import { ImmersiveExit, ImmersiveToggle, NightToggle, ReaderPager, ResumeFromLookup, TocHead, TtsEnginesModal } from './ReaderChrome.tsx';
+import { ImmersiveExit, ImmersiveToggle, NightToggle, ReaderPager, ResumeFromLookup, TocHead, TtsEnginesModal, 阅读键交给控件 } from './ReaderChrome.tsx';
 import {
   画划线, 清划线, 命中, 闪一下, 找第几处, HL_COLORS, use色名, 画矩形, 命中矩形, 底色, RECT_CLASS,
   type 画布,
@@ -2263,10 +2263,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
    * （见 `Reader.tsx` 里「原来是写死的（T）」那段：原来写着「（T）」「（←）」「（B）」，恰好等于默认绑定，
    * 所以怎么测都是对的），**这一侧和两侧的「自动滚」都漏了**。
    *
-   * ⚠️ `exit` 不在这里：Esc 是硬编码的「收最上面那一层」，不走 `actionFor`
-   * （判据写在 `Reader.tsx` 那段——退出键改绑成普通字母之后，
-   * 在短评框里打那个字母不该把卡片关掉）。所以「回书架（Esc）」那句**是真的**，
-   * 别顺手把它也改成 `键('exit')`，那反而变成假的。
+   * Esc 始终逐层收起。自定义退出键做同一件事，输入框里的按键先交给控件。
    */
   const 键 = (a: Action) => keyLabel(键表.current[a][0]);
   const 按键 = useRef<(e: KeyboardEvent) => void>(() => {});
@@ -2274,10 +2271,11 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
     // App 层弹窗（编辑/在线地址/改名…）压在上面时键盘一个键都不接——判据抄
     // `Reader.tsx`：不然 Esc 一边关弹窗一边退出查看，方向键/空格在背后翻页。
     // 这个 ref 每次渲染重赋，闭包里的 modalOpen 是新的；Esc 关弹窗归 App 那条监听。
-    if (modalOpen) return;
+    if (modalOpen || e.defaultPrevented || e.isComposing) return;
     // Esc 先关最上面那一层。判据抄 `Reader.tsx`：**Esc 是「关掉」不是「不要了」**，
     // 所以走 closeReview（把没存的那句话存了），不是 setReviewing(null)
-    if (e.key === 'Escape') {
+    const 收起或退出 = () => {
+      e.preventDefault();
       // **有浮层就先关浮层**，一层都没有才是「退出阅读器」。
       // 原来这儿只认目录和评价——**设置、朗读、划线卡开着的时候按 Esc
       // 直接退回书架**（实测：开着设置按一下 Esc，`.reader` 就没了）。
@@ -2286,6 +2284,9 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
       if (有浮层) 只开一个(null);
       else if (纯净) set纯净(false);
       else onExit();
+    };
+    if (e.key === 'Escape') {
+      if (!e.repeat) 收起或退出();
       return;
     }
     /*
@@ -2295,12 +2296,9 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
      * 盖上来、打「b」加一枚书签、按空格**一边打出空格一边把自动滚打开**。
      * 上一轮接上这三个动作之前先补这道 guard，不然就是新接的键先把输入吃掉。
      */
-    const t = e.target as HTMLElement;
-    if (
-      t.tagName === 'INPUT' || t.tagName === 'SELECT' ||
-      t.tagName === 'TEXTAREA' || t.isContentEditable
-    ) return;
-    const act = actionFor(键表.current, e.key);
+    if (阅读键交给控件(e)) return;
+    const act = actionFor(键表.current, e);
+    if (act === 'exit') 收起或退出();
     if (act === 'prev') { e.preventDefault(); 手动定位('prev'); }
     if (act === 'next') { e.preventDefault(); 手动定位('next'); }
     /*
@@ -2593,7 +2591,8 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
                   aria-label="给这一条目录改名"
                   onChange={(e) => set改目录({ key: c.key, draft: e.target.value })}
                   onKeyDown={(e) => {
-                    if (e.key === 'Escape') { set改目录(null); return; }
+                    if (e.nativeEvent.isComposing) return;
+                    if (e.key === 'Escape') { e.preventDefault(); set改目录(null); return; }
                     if (e.key !== 'Enter') return;
                     const t = 改目录.draft.trim();
                     set改目录(null);
@@ -2851,7 +2850,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
                   value={笔记草稿}
                   placeholder="记一句：为什么划这里"
                   onChange={(e) => set笔记草稿(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter' && 笔记草稿.trim()) void 存划线('yellow', 笔记草稿); }}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && 笔记草稿.trim()) void 存划线('yellow', 笔记草稿); }}
                 />
                 <button className="primary" disabled={!笔记草稿.trim()} onClick={() => void 存划线('yellow', 笔记草稿)}
                   title="先写一句笔记">

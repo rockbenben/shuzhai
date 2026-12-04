@@ -504,10 +504,15 @@ export function saveKeys(keys: Record<Action, string[]>): void {
   localStorage.setItem(KEYS_KEY, JSON.stringify(keys));
 }
 
-/** 按下的这个键对应哪个动作，没绑就返回 null */
-export function actionFor(keys: Record<Action, string[]>, key: string): Action | null {
+/** 阅读快捷键只匹配单键。长按只允许连续翻页。 */
+export function actionFor(
+  keys: Record<Action, string[]>,
+  event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'altKey' | 'metaKey' | 'repeat'>,
+): Action | null {
+  const { key, ctrlKey, altKey, metaKey, repeat } = event;
+  if (ctrlKey || altKey || metaKey || key === 'Tab') return null;
   for (const [action, bound] of Object.entries(keys) as Array<[Action, string[]]>) {
-    if (bound.includes(key)) return action;
+    if (bound.includes(key)) return !repeat || action === 'prev' || action === 'next' ? action : null;
   }
   return null;
 }

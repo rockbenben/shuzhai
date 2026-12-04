@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { rpc } from './rpc.ts';
 import { BatchPlanList } from './BatchPlanList.tsx';
-import type { Filter, Tag } from '../core/library.ts';
+import type { Filter, Tag, planTagByFilter, tagBooksByFilter } from '../core/library.ts';
 
 interface Props {
   /** 当前筛选条件。批量作用于**整个筛选结果**，不是当前加载的那 120 本 */
   filter: Filter;
   /** 预填的标签名。从「按书名打标签」点进来时就是那个词 */
   initialNames?: string[];
+  closeButtonRef: React.RefObject<HTMLButtonElement | null>;
   onClose: (changed: boolean) => void;
 }
 
@@ -21,28 +22,38 @@ interface Props {
  *
  * 形状照抄重命名对话框那条规矩：**先预览、确认了才落库**，做完还给一次撤销。
  */
-export function BatchTagDialog({ filter, initialNames, onClose }: Props) {
+export function BatchTagDialog({ filter, initialNames, closeButtonRef, onClose }: Props) {
   const [names, setNames] = useState<string[]>(initialNames ?? []);
   const [draft, setDraft] = useState('');
   const [all, setAll] = useState<Tag[]>([]);
-  const [total, setTotal] = useState<number | null>(null);
-  const [plan, setPlan] = useState<{ sample: Array<{ bookId: number; title: string }>; total: number; already: number } | null>(null);
+  const [count, setCount] = useState<{ filter: Filter; total: number }>();
+  const [revision, setRevision] = useState(0);
+  const [preview, setPreview] = useState<{
+    filter: Filter;
+    names: string[];
+    revision: number;
+    plan?: ReturnType<typeof planTagByFilter>;
+    error?: string;
+  }>();
+  const current = preview?.filter === filter && preview.names === names && preview.revision === revision ? preview : undefined;
+  const plan = current?.plan;
+  const total = count?.filter === filter ? count.total : null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** 刚打上的那一批，撤销要用。`tag.addByFilter` 返回的是**实际新增**的，
-   *  所以撤销不会误摘用户之前打好的 */
-  const [done, setDone] = useState<{ tagIds: number[]; bookIds: number[]; names: string[]; already: number } | null>(null);
+  const [done, setDone] = useState<(ReturnType<typeof tagBooksByFilter> & { names: string[]; already: number }) | null>(null);
 
   useEffect(() => {
     void rpc<Tag[]>('tag.list').then(setAll).catch(() => {});
   }, []);
 
   useEffect(() => {
+    let alive = true;
     // 用 matchCount 而不是 book.counts：后者要算 7 个分档，这里只要一个数
     void rpc<{ n: number }>('book.matchCount', { filter })
-      .then((r) => setTotal(r.n))
-      .catch((e: Error) => setError(e.message));
-  }, [filter]);
+      .then((r) => { if (alive) setCount({ filter, total: r.n }); })
+      .catch((e: Error) => { if (alive) setError(e.message); });
+    return () => { alive = false; };
+  }, [filter, revision]);
 
   /*
    * **预览走 `tag.planByFilter`，不是 `book.list`。**
@@ -52,14 +63,14 @@ export function BatchTagDialog({ filter, initialNames, onClose }: Props) {
    * 标签一变就要重算——加一个标签，本来「已经有了」的书就又会变了。
    */
   useEffect(() => {
-    if (names.length === 0) { setPlan(null); return; }
+    if (names.length === 0) return;
     let alive = true;
-    void rpc<{ sample: Array<{ bookId: number; title: string }>; total: number; already: number }>(
+    void rpc<ReturnType<typeof planTagByFilter>>(
       'tag.planByFilter', { filter, names },
-    ).then((p) => { if (alive) setPlan(p); })
-      .catch((e: Error) => { if (alive) setError(e.message); });
+    ).then((plan) => { if (alive) setPreview({ filter, names, revision, plan }); })
+      .catch((e: Error) => { if (alive) setPreview({ filter, names, revision, error: e.message }); });
     return () => { alive = false; };
-  }, [filter, names]);
+  }, [filter, names, revision]);
 
   const add = (raw: string) => {
     const n = raw.trim();
@@ -74,33 +85,35 @@ export function BatchTagDialog({ filter, initialNames, onClose }: Props) {
   }, [all, names, draft]);
 
   const apply = useCallback(async () => {
+    if (busy || !plan?.total) return;
     setBusy(true);
     setError(null);
     try {
-      const r = await rpc<{ tagIds: number[]; bookIds: number[] }>('tag.addByFilter', { filter, names });
+      const r = await rpc<ReturnType<typeof tagBooksByFilter>>('tag.addByFilter', { filter, names, previewToken: plan.token });
       // 「本来就有」的数取自刚才那份预览——它和这次写入是同一份判定算出来的
-      setDone({ ...r, names, already: plan?.already ?? 0 });
+      setDone({ ...r, names, already: plan.already });
     } catch (e) {
       setError((e as Error).message);
+      setRevision((value) => value + 1);
     } finally {
       setBusy(false);
     }
-  }, [filter, names, plan]);
+  }, [busy, filter, names, plan]);
 
   const undo = useCallback(async () => {
-    if (!done) return;
+    if (!done || busy) return;
     setBusy(true);
+    setError(null);
     try {
-      for (const tagId of done.tagIds) {
-        await rpc('tag.remove', { bookIds: done.bookIds, tagId });
-      }
+      await rpc('tag.undoByFilter', { additions: done.additions });
       setDone(null);
+      setRevision((value) => value + 1);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
-  }, [done]);
+  }, [done, busy]);
 
   /*
    * **撤销只活在这个弹窗里**（那批 bookId 存在 React state 里，没有落库的日志）。
@@ -141,7 +154,7 @@ export function BatchTagDialog({ filter, initialNames, onClose }: Props) {
               {names.length > 0 && (
                 <div className="chip-row">
                   {names.map((n) => (
-                    <button key={n} className="chip on" title="从这个筛选结果里去掉这个标签" onClick={() => setNames((x) => x.filter((y) => y !== n))}>
+                    <button key={n} className="chip on" title="从这个筛选结果里去掉这个标签" disabled={busy} onClick={() => setNames((x) => x.filter((y) => y !== n))}>
                       {n} ×
                     </button>
                   ))}
@@ -152,14 +165,15 @@ export function BatchTagDialog({ filter, initialNames, onClose }: Props) {
                 value={draft}
                 placeholder="标签名，回车加一个"
                 onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') add(draft); }}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) add(draft); }}
+                disabled={busy}
                 style={{ width: '100%' }}
               />
 
               {matches.length > 0 && (
                 <div className="chip-row" style={{ marginTop: '.45rem', marginBottom: 0 }}>
                   {matches.map((t) => (
-                    <button key={t.id} className="chip" onClick={() => add(t.name)}>
+                    <button key={t.id} className="chip" disabled={busy} onClick={() => add(t.name)}>
                       {t.name}
                       <span className="muted"> {t.count}</span>
                     </button>
@@ -171,6 +185,7 @@ export function BatchTagDialog({ filter, initialNames, onClose }: Props) {
             <div className="card" style={{ marginTop: '.75rem' }}>
               <strong>
                 {names.length === 0 ? '先加一个标签'
+                  : current?.error ? '预览失败'
                   : plan == null ? '正在算会给哪几本打上…'
                   : n === 0 ? '圈中的书都已经有这些标签了'
                   : `会打上标签的 ${n} 本`}
@@ -187,12 +202,12 @@ export function BatchTagDialog({ filter, initialNames, onClose }: Props) {
           </>
         )}
 
-        {error && <p className="danger" style={{ marginBottom: 0 }}>{error}</p>}
+        {(error || current?.error) && <p className="danger" style={{ marginBottom: 0 }}>{error || current?.error}</p>}
 
         <div className="row modal-actions" style={{ justifyContent: 'flex-end' }}>
           {done && <button onClick={() => void undo()} disabled={busy}>撤销</button>}
           <span style={{ flex: 1 }} />
-          <button onClick={close} disabled={busy}>
+          <button ref={closeButtonRef} onClick={close} disabled={busy}>
             {done ? '关闭（撤销机会就没了）' : '关闭'}
           </button>
           {!done && (
@@ -201,7 +216,7 @@ export function BatchTagDialog({ filter, initialNames, onClose }: Props) {
               onClick={() => void apply()}
               disabled={busy || names.length === 0 || n === 0}
             >
-              打上（{n} 本）
+              {plan ? `打上（${n} 本）` : '打上'}
             </button>
           )}
         </div>

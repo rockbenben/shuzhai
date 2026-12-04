@@ -156,7 +156,7 @@ export function TagPicker({ bookId, tags, onChange, onError, onGrow }: Props) {
         value={draft}
         placeholder="加标签，回车新建"
         onChange={(e) => setDraft(e.target.value)}
-        onKeyDown={(e) => { if (e.key === 'Enter') void addTag(draft); }}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void addTag(draft); }}
       />
 
       {候选.length > 0 && (

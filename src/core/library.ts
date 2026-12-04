@@ -5,6 +5,7 @@
 // 智能书架说 9 本」，而两边各自都说得通、谁也不知道哪个对。
 
 import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { UNREVIEWED, orderBy, type SortBy } from './library-options.ts';
 export { UNREVIEWED, SORT_KEYS } from './library-options.ts';
 export type { SortBy } from './library-options.ts';
@@ -201,21 +202,35 @@ export function tagBooks(db: DatabaseSync, bookIds: number[], names: string[]): 
 }
 
 export function untagBooks(db: DatabaseSync, bookIds: number[], tagId: number): void {
+  const remove = db.prepare('delete from book_tag where book_id = ? and tag_id = ?');
   for (const bookId of bookIds) {
-    db.prepare('delete from book_tag where book_id = ? and tag_id = ?').run(bookId, tagId);
+    remove.run(bookId, tagId);
   }
 }
 
-/**
- * 给**整个筛选结果**打标签。
- *
- * 为什么不在渲染进程里取完 id 再调 `tagBooks`：书架是分页的（一次 120 本），
- * 前端手上根本没有第 121 本以后的 id；而这个库有 8172 本，把 id 全传过来
- * 也只是白白搬一遍数据。圈书这件事在主进程做，前端只给筛选条件。
- *
- * **返回的是实际新增关联的 bookIds**——本来就有这个标签的不算。界面拿它做「撤销」，
- * 撤销时只摘掉这一批，不会把用户之前打好的一起摘掉。
- */
+interface TagAdditions { tagId: number; bookIds: number[] }
+
+export function batchPreviewToken(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+export function assertBatchPreview(expected: string | undefined, current: () => string): void {
+  if (expected !== undefined && expected !== current()) {
+    throw new Error('书库内容已变化，请核对新预览后再执行。');
+  }
+}
+
+export function undoTagBatch(db: DatabaseSync, additions: TagAdditions[]): void {
+  db.exec('begin');
+  try {
+    for (const { tagId, bookIds } of additions) untagBooks(db, bookIds, tagId);
+    db.exec('commit');
+  } catch (e) {
+    db.exec('rollback');
+    throw e;
+  }
+}
+
 /**
  * 打标签之前先看会给哪几本**新增**关联。
  *
@@ -238,7 +253,7 @@ export function planTagByFilter(
    * 回传的东西缩到界面真正要用的那些。
    */
   sampleSize = 20,
-): { sample: Array<{ bookId: number; title: string }>; total: number; already: number } {
+): { sample: Array<{ bookId: number; title: string }>; total: number; already: number; token: string } {
   const { sql, params } = buildFilter(filter);
   const books = db
     .prepare(`select b.id, b.title ${BOOK_JOIN} where ${sql} order by b.title collate nocase, b.id`)
@@ -247,7 +262,7 @@ export function planTagByFilter(
   // **和写入那头共用同一份理名字的规则**，否则「科幻,悬疑」在预览里算一个
   // 不存在的标签（于是每本都「会变」），执行时却切成两个——预览和执行分叉
   const wanted = splitTagNames(names);
-  if (wanted.length === 0) return { sample: [], total: 0, already: 0 };
+  if (wanted.length === 0) return { sample: [], total: 0, already: 0, token: batchPreviewToken([]) };
 
   // 还不存在的标签，谁都还没有——那一档下面按「缺了它」处理
   const known = new Map<string, number>();
@@ -255,8 +270,6 @@ export function planTagByFilter(
     const row = db.prepare('select id from tag where name = ?').get(n) as { id: number } | undefined;
     if (row) known.set(n, row.id);
   }
-  const missing = wanted.length - known.size;
-
   const have = new Map<number, Set<number>>();
   if (known.size) {
     const ids = [...known.values()];
@@ -268,36 +281,36 @@ export function planTagByFilter(
   }
 
   const sample: Array<{ bookId: number; title: string }> = [];
+  const additions: Array<[number, string[]]> = [];
   let total = 0;
   let already = 0;
   for (const b of books) {
     // 缺了任意一个就算「会变」——有几个新标签就至少新增几条关联
     const mine = have.get(b.id);
-    const lacks = missing > 0 || [...known.values()].some((t) => !mine?.has(t));
-    if (lacks) {
+    const missing = wanted.filter((name) => {
+      const id = known.get(name);
+      return id === undefined || !mine?.has(id);
+    });
+    if (missing.length) {
+      additions.push([b.id, missing]);
       total++;
       if (sample.length < sampleSize) sample.push({ bookId: b.id, title: b.title });
     } else already++;
   }
-  return { sample, total, already };
+  return { sample, total, already, token: batchPreviewToken([additions, already]) };
 }
 
+/** 圈书在主进程完成，撤销按每个标签这次实际新增的书籍逐组执行。 */
 export function tagBooksByFilter(
   db: DatabaseSync,
   filter: Filter,
   names: string[],
-): { tagIds: number[]; bookIds: number[] } {
+  previewToken?: string,
+): { tagIds: number[]; bookIds: number[]; additions: TagAdditions[] } {
   const { sql, params } = buildFilter(filter);
-  const ids = (
-    db
-      .prepare(
-        `select b.id ${BOOK_JOIN} where ${sql}`,
-      )
-      .all(...params) as unknown as Array<{ id: number }>
-  ).map((r) => r.id);
-
   const tagIds: number[] = [];
   const changed = new Set<number>();
+  const additions: TagAdditions[] = [];
   // **prepare 提到循环外面。** `ids` 可能是几千本（批量作用于整个筛选结果），
   // 每次循环重新 prepare 一遍纯属浪费——这个仓库在 `parseAndStore` 上量过
   // 同一件事：1000 条 insert 不复用语句 404ms，复用 1ms。
@@ -305,20 +318,26 @@ export function tagBooksByFilter(
   const idOf = tagIdFor(db);
   db.exec('begin');
   try {
+    assertBatchPreview(previewToken, () => planTagByFilter(db, filter, names, 0).token);
+    const ids = db.prepare(`select b.id ${BOOK_JOIN} where ${sql}`).all(...params) as unknown as Array<{ id: number }>;
     const link = db.prepare('insert or ignore into book_tag(book_id, tag_id) values(?, ?)');
     for (const name of splitTagNames(names)) {
       const tagId = idOf(name).id;
       tagIds.push(tagId);
-      for (const bookId of ids) {
-        if (link.run(bookId, tagId).changes > 0) changed.add(bookId);
+      const bookIds: number[] = [];
+      for (const { id: bookId } of ids) {
+        if (link.run(bookId, tagId).changes === 0) continue;
+        bookIds.push(bookId);
+        changed.add(bookId);
       }
+      if (bookIds.length) additions.push({ tagId, bookIds });
     }
     db.exec('commit');
   } catch (e) {
     db.exec('rollback');
     throw e;
   }
-  return { tagIds, bookIds: [...changed] };
+  return { tagIds, bookIds: [...changed], additions };
 }
 
 /**
@@ -1021,7 +1040,7 @@ export function planShelfByFilter(
   shelfId: number,
   filter: Filter,
   sampleSize = 20,
-): { sample: Array<{ bookId: number; title: string }>; total: number; already: number } {
+): { sample: Array<{ bookId: number; title: string }>; total: number; already: number; token: string } {
   assertShelfExists(db, shelfId);
   const { sql, params } = buildFilter(filter);
   const books = db
@@ -1032,14 +1051,16 @@ export function planShelfByFilter(
     )
     .all(shelfId, ...params) as unknown as Array<{ id: number; title: string; is_member: number }>;
   const sample: Array<{ bookId: number; title: string }> = [];
+  const additions: number[] = [];
   let total = 0;
   let already = 0;
   for (const b of books) {
     if (b.is_member) { already++; continue; }
+    additions.push(b.id);
     total++;
     if (sample.length < sampleSize) sample.push({ bookId: b.id, title: b.title });
   }
-  return { sample, total, already };
+  return { sample, total, already, token: batchPreviewToken([shelfId, additions, already]) };
 }
 
 /** 执行批量加入。返回实际新增成员的书 id——撤销只摘这些，别把人家原来就在的摘掉 */
@@ -1047,20 +1068,18 @@ export function addShelfBooksByFilter(
   db: DatabaseSync,
   shelfId: number,
   filter: Filter,
+  previewToken?: string,
 ): { bookIds: number[] } {
-  assertShelfExists(db, shelfId);
   const { sql, params } = buildFilter(filter);
-  const ids = (
-    db
-      .prepare(`select b.id ${BOOK_JOIN} where ${sql}`)
-      .all(...params) as unknown as Array<{ id: number }>
-  ).map((r) => r.id);
   // 一条事务、prepare 一次——同 tagBooksByFilter 那条「几千本时 404ms→1ms」
   const link = db.prepare('insert or ignore into shelf_member(shelf_id, book_id) values(?, ?)');
   const changed: number[] = [];
   db.exec('begin');
   try {
-    for (const id of ids) {
+    assertShelfExists(db, shelfId);
+    assertBatchPreview(previewToken, () => planShelfByFilter(db, shelfId, filter, 0).token);
+    const ids = db.prepare(`select b.id ${BOOK_JOIN} where ${sql}`).all(...params) as unknown as Array<{ id: number }>;
+    for (const { id } of ids) {
       if (link.run(shelfId, id).changes > 0) changed.push(id);
     }
     db.exec('commit');

@@ -26,6 +26,7 @@ import {
   titleKeywords,
   listTags,
   tagBooksByFilter,
+  undoTagBatch,
   planTagByFilter,
   renameTag,
   deleteTag,
@@ -1277,9 +1278,9 @@ export function createRpc(
     },
 
     'tag.addByFilter': (params) => {
-      const { filter, names } = asRecord(params);
+      const { filter, names, previewToken } = asRecord(params);
       if (!Array.isArray(names) || names.length === 0) throw new Error('缺少 names');
-      return tagBooksByFilter(db, (filter ?? {}) as Filter, names as string[]);
+      return tagBooksByFilter(db, (filter ?? {}) as Filter, names as string[], previewToken as string | undefined);
     },
 
     /**
@@ -1341,6 +1342,17 @@ export function createRpc(
     /** **写库**：批量取消某个标签 */
     'tag.remove': (params) => {
       untagBooks(db, nums(params, 'bookIds'), num(params, 'tagId'));
+      return { ok: true };
+    },
+
+    /** 按新增关联撤销批量打标签，先校验全部参数，再一次性写库。 */
+    'tag.undoByFilter': (params) => {
+      const { additions } = asRecord(params);
+      if (!Array.isArray(additions)) throw new Error('参数 additions 缺失或者不是数组');
+      undoTagBatch(db, additions.map((group) => ({
+        tagId: num(group, 'tagId'),
+        bookIds: nums(group, 'bookIds'),
+      })));
       return { ok: true };
     },
 
@@ -1482,6 +1494,7 @@ export function createRpc(
       db,
       num(params, 'shelfId'),
       (asRecord(params).filter ?? {}) as Filter,
+      asRecord(params).previewToken as string | undefined,
     ),
 
     // ── 阅读状态 / 书签 / 会话（spec §5）───────────────────────────
@@ -1500,8 +1513,8 @@ export function createRpc(
      * 撤销走 `reading.restoreStatus`。「已读完」的书一律不动，理由见 `status.ts`。
      */
     'reading.setStatusByFilter': (params) => {
-      const { filter, status } = asRecord(params);
-      return setStatusByFilter(db, (filter ?? {}) as Filter, status as ReadingStatus);
+      const { filter, status, previewToken } = asRecord(params);
+      return setStatusByFilter(db, (filter ?? {}) as Filter, status as ReadingStatus, previewToken as string | undefined);
     },
 
     /**

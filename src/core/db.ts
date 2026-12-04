@@ -678,6 +678,13 @@ const MIGRATIONS: Array<(db: DatabaseSync) => void> = [
     create index if not exists idx_reading_stats_day on reading_stats_day(day, book_id);
     create index if not exists idx_reading_stats_book on reading_stats_day(book_id, day);
   `),
+  // 撤销改名中断后，凭移动前的指纹认回已经移到原路径的文件。
+  (db) => {
+    const columns = db.prepare('pragma table_info(rename_log)').all() as Array<{ name: string }>;
+    if (!columns.some(({ name }) => name === 'undo_fingerprint')) {
+      db.exec('alter table rename_log add column undo_fingerprint text');
+    }
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

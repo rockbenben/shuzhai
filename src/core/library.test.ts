@@ -28,6 +28,7 @@ import {
   applySerialByDir,
   shelfCounts,
   tagBooksByFilter,
+  undoTagBatch,
   TAG_NAME_MAX,
   planTagByFilter,
   renameTag,
@@ -213,7 +214,13 @@ test('批量归入分类：预览报几本就真会动几本', () => {
   assert.equal(前.total, 1, '只有还差的那一本算「会新增」');
   assert.equal(前.already, 1);
 
-  const 后 = addShelfBooksByFilter(db, id, 规则);
+  removeShelfBooks(db, id, [甲]);
+  addShelfBooks(db, id, [乙]);
+  assert.throws(() => addShelfBooksByFilter(db, id, 规则, 前.token), /核对新预览/);
+  assert.deepEqual(planShelfByFilter(db, id, 规则).sample.map((s) => s.bookId), [甲]);
+  removeShelfBooks(db, id, [乙]);
+  addShelfBooks(db, id, [甲]);
+  const 后 = addShelfBooksByFilter(db, id, 规则, 前.token);
   assert.deepEqual(后.bookIds, [乙], '撤销名单只能有这次真新加的那本');
   assert.equal(
     planShelfByFilter(db, id, 规则).total,
@@ -1167,17 +1174,35 @@ test('预览说会变几本，就得真的变几本', () => {
 
 test('一次打两个标签，只缺其中一个的书也算会变', () => {
   const a = addBook('重生之甲');
-  addBook('重生之乙');
+  const b = addBook('重生之乙');
   tagBooks(db, [a], ['玄幻']);   // 甲已经有「玄幻」，还缺「重生」
+  tagBooks(db, [b], ['重生']);
 
   const plan = planTagByFilter(db, { keyword: '重生' }, ['玄幻', '重生']);
   assert.equal(plan.total, 2, '缺任意一个就算会变');
   assert.equal(plan.already, 0);
 
-  tagBooksByFilter(db, { keyword: '重生' }, ['玄幻', '重生']);
+  const 玄幻Id = listTags(db).find((tag) => tag.name === '玄幻')!.id;
+  untagBooks(db, [a], 玄幻Id);
+  assert.equal(planTagByFilter(db, { keyword: '重生' }, ['玄幻', '重生']).total, plan.total);
+  assert.throws(() => tagBooksByFilter(db, { keyword: '重生' }, ['玄幻', '重生'], plan.token), /核对新预览/);
+  tagBooks(db, [a], ['玄幻']);
+  const result = tagBooksByFilter(db, { keyword: '重生' }, ['玄幻', '重生'], plan.token);
   const done = planTagByFilter(db, { keyword: '重生' }, ['玄幻', '重生']);
   assert.equal(done.total, 0);
   assert.equal(done.already, 2);
+
+  const [玄幻, 重生] = result.tagIds;
+  assert.deepEqual(result.additions, [
+    { tagId: 玄幻, bookIds: [b] },
+    { tagId: 重生, bookIds: [a] },
+  ]);
+  undoTagBatch(db, result.additions);
+  undoTagBatch(db, result.additions);
+  const books = listBooks(db, { keyword: '重生' }) as Array<{ id: number; tags: string }>;
+  const tags = new Map(books.map((book) => [book.id, book.tags]));
+  assert.equal(tags.get(a), '玄幻');
+  assert.equal(tags.get(b), '重生');
 });
 
 test('改标签名撞上已有的名字就是合并，书数取并集不是和', () => {

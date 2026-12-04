@@ -149,7 +149,8 @@ export function TagManager({ onClose }: { onClose: (changed: boolean) => void })
                   onChange={(e) => setDraft(e.target.value)}
                   onBlur={() => void rename(t)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                    if (e.nativeEvent.isComposing) return;
+                    if (e.key === 'Enter') e.currentTarget.blur();
                     // preventDefault 是给 App 那个「Esc 关掉最上面一层」看的：
                     // 不挡的话按一次 Esc 既取消了改名、又把整个标签管理关掉
                     if (e.key === 'Escape') { e.preventDefault(); setEditing(null); }

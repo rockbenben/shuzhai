@@ -15,6 +15,7 @@ export { UNDO_BATCHES, CONFIRM_THRESHOLD, PRESETS } from './rename-options.ts';
 import { basename, dirname, extname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { FileCache } from './reader.ts';
+import { fingerprint } from './scan.ts';
 
 const fileOperations = new WeakMap<DatabaseSync, Promise<unknown>>();
 
@@ -629,13 +630,19 @@ export async function undoBatch(
 
 async function undoBatchRows(db: DatabaseSync, cache: FileCache | null, batchId: string, mover: WindowsFileMover): Promise<RenameReport> {
   const entries = db
-    .prepare('select id, file_id, old_path, new_path from rename_log where batch_id = ? and undone = 0 order by id desc')
-    .all(batchId) as Array<{ id: number; file_id: number; old_path: string; new_path: string }>;
+    .prepare('select id, file_id, old_path, new_path, undo_fingerprint from rename_log where batch_id = ? and undone = 0 order by id desc')
+    .all(batchId) as Array<{ id: number; file_id: number; old_path: string; new_path: string; undo_fingerprint: string | null }>;
 
   const report: RenameReport = { batchId, ok: 0, failed: [] };
 
+  const readFileRecord = db.prepare('select path, content_hash from book_file where id = ?');
+  const recordUndoFingerprint = db.prepare('update rename_log set undo_fingerprint = ? where id = ?');
   for (const e of entries) {
     try {
+      const current = readFileRecord.get(e.file_id) as { path: string; content_hash: string | null } | undefined;
+      if (!current || (current.path !== e.new_path && current.path !== e.old_path)) {
+        throw new Error('书库中的文件位置已变化，请先撤回后续改名。');
+      }
       const temporary = [`${e.new_path}.renaming-${e.id}`, `${e.old_path}.renaming-undo-${e.id}`];
       for (const path of temporary) {
         const pending = await entryAt(path);
@@ -654,7 +661,19 @@ async function undoBatchRows(db: DatabaseSync, cache: FileCache | null, batchId:
         await windowsFileOperation(removeLegacyAlias, e.new_path, e.old_path);
       } else if (!oldExists || newExists) {
         await cache?.release(e.new_path);
+        if (!oldExists && newExists) {
+          const source = await entryAt(e.new_path);
+          if (!source?.isFile()) throw new Error('找不到可撤回的原文件。');
+          recordUndoFingerprint.run(await fingerprint(e.new_path, Number(source.size)), e.id);
+        }
         await moveFile(mover, e.new_path, e.old_path, `undo-${e.id}`);
+      } else if (current.path !== e.old_path) {
+        // 上次撤销可能已移动成功。旧路径上出现的也可能是另一个文件。
+        const old = await entryAt(e.old_path);
+        const expected = e.undo_fingerprint ?? current.content_hash;
+        if (!old?.isFile() || !expected || await fingerprint(e.old_path, Number(old.size)) !== expected) {
+          throw new Error('原路径的文件与书库记录不符，无法安全撤销。');
+        }
       }
       db.prepare('update book_file set path = ? where id = ?').run(e.old_path, e.file_id);
       db.prepare('update rename_log set undone = 1 where id = ?').run(e.id);

@@ -7,7 +7,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { READING_STATUS as STATUS_LABELS } from './labels.ts';
 import { noteGuard } from './highlight.ts';
 import { sqlTime } from './format.ts';
-import { buildFilter, BOOK_JOIN, type Filter } from './library.ts';
+import { assertBatchPreview, batchPreviewToken, buildFilter, BOOK_JOIN, type Filter } from './library.ts';
 
 /** spec §5.1。弃坑必须有，网文场景高频 */
 /**
@@ -89,7 +89,11 @@ export interface StatusSnapshot {
   dropReason: string | null;
   chapterIdx: number;
   charOffset: number;
+  undoToken?: string;
 }
+
+const undoState = `select status, finished_at, percent, reread_count, drop_reason,
+  chapter_idx, char_offset, last_read_at from reading_state where book_id = ?`;
 
 export interface BulkStatusResult {
   /** 真的改动过的，带上改之前那一行的快照——撤销全靠它 */
@@ -132,12 +136,16 @@ export function setStatusByFilter(
   db: DatabaseSync,
   filter: Filter,
   status: ReadingStatus,
+  previewToken?: string,
 ): BulkStatusResult {
-  const rows = pick(db, filter, status);
   const changed: StatusSnapshot[] = [];
+  let rows: ReturnType<typeof pick>;
 
   db.exec('begin');
   try {
+    rows = pick(db, filter, status);
+    assertBatchPreview(previewToken, () => batchPreviewToken([status, rows.change, rows.same, rows.kept]));
+    const readUndoState = db.prepare(undoState);
     for (const r of rows.change) {
       /*
        * **读的那头容得下「没有 reading_state 行」的书，写的这头也得容得下。**
@@ -155,6 +163,7 @@ export function setStatusByFilter(
         finishedAt: r.finishedAt, percent: r.percent,
         rereadCount: r.rereadCount, dropReason: r.dropReason,
         chapterIdx: r.chapterIdx, charOffset: r.charOffset,
+        undoToken: batchPreviewToken(readUndoState.get(r.id)),
       });
     }
     db.exec('commit');
@@ -187,7 +196,7 @@ export function planStatusByFilter(
   sampleSize = 20,
 ): {
   sample: Array<{ bookId: number; title: string; from: ReadingStatus }>;
-  total: number; same: number; kept: number;
+  total: number; same: number; kept: number; token: string;
 } {
   const r = pick(db, filter, status);
   return {
@@ -195,6 +204,7 @@ export function planStatusByFilter(
     total: r.change.length,
     same: r.same,
     kept: r.kept,
+    token: batchPreviewToken([status, r.change, r.same, r.kept]),
   };
 }
 
@@ -294,11 +304,13 @@ export function sanitizeSnapshot(r: StatusSnapshot): { row: StatusSnapshot; fixe
   return { row, fixed: n };
 }
 
-export function restoreStatus(db: DatabaseSync, rows: StatusSnapshot[]): { restored: number; fixed: number } {
+export function restoreStatus(db: DatabaseSync, rows: StatusSnapshot[]): { restored: number; fixed: number; conflicts: number } {
   let restored = 0;
   let fixed = 0;
+  let conflicts = 0;
   db.exec('begin');
   try {
+    const readUndoState = db.prepare(undoState);
     const up = db.prepare(
       `update reading_state
           set status = ?, finished_at = ?, percent = ?, reread_count = ?,
@@ -306,6 +318,11 @@ export function restoreStatus(db: DatabaseSync, rows: StatusSnapshot[]): { resto
         where book_id = ?`,
     );
     for (const raw of rows) {
+      if (raw.undoToken !== undefined) {
+        const current = readUndoState.get(raw.bookId);
+        if (!current) continue;
+        if (raw.undoToken !== batchPreviewToken(current)) { conflicts++; continue; }
+      }
       const { row: r, fixed: f } = sanitizeSnapshot(raw);
       fixed += f;
       /*
@@ -324,7 +341,7 @@ export function restoreStatus(db: DatabaseSync, rows: StatusSnapshot[]): { resto
     db.exec('rollback');
     throw e;
   }
-  return { restored, fixed };
+  return { restored, fixed, conflicts };
 }
 
 export function setStatus(db: DatabaseSync, bookId: number, patch: StatusPatch): void {

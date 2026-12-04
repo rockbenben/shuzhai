@@ -253,11 +253,12 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
         placeholder={类 === '书签' ? '记一句：为什么标这儿' : '记一句'}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
           // Escape 放弃编辑，不保存草稿
-          if (e.key === 'Escape') { setEditing(null); return; }
+          if (e.key === 'Escape') { e.preventDefault(); setEditing(null); return; }
           // 中文输入法选词的回车是确认候选词，不是提交——
           // 这个仓库已经在 Reader.tsx 的笔记输入框踩过一次（da6ab94），这里同款防护
-          if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+          if (e.key !== 'Enter') return;
           void saveNote(类, id);
         }}
       />
@@ -764,7 +765,7 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
               autoFocus
               value={标签草稿}
               onChange={(e) => set标签草稿(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') void 批量打标签(标签草稿); }}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void 批量打标签(标签草稿); }}
               placeholder="标签名，逗号分隔"
               aria-label="给选中的笔记打标签"
               style={{ flex: 1, minWidth: 0 }}

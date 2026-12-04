@@ -392,7 +392,7 @@ export function BookEditor({ bookId, onClose, onLinks, onChapters, onRename, onE
       className="modal-backdrop"
       onClick={requestClose}
       onKeyDown={(e) => {
-        if (e.key !== 'Escape') return;
+        if (e.key !== 'Escape' || e.nativeEvent.isComposing) return;
         // 确认正开着：Esc = 收回确认、接着编辑（别让 App 那张 Esc 总表把弹窗整个关掉）
         if (confirmClose) { e.preventDefault(); setConfirmClose(null); return; }
         // 有没存的改动：拦下 App 的关闭，先问。干净就不拦，交给 App 那张总表关
@@ -797,6 +797,7 @@ export function BookEditor({ bookId, onClose, onLinks, onChapters, onRename, onE
                 placeholder="新分类的名字"
                 onChange={(e) => setNewCat(e.target.value)}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
                   // 回车就建。**Esc 在这儿只收起这个小表单**，别让它冒到遮罩上
                   // ——遮罩那条管的是「关整个弹窗」，而用户此刻想关的是这一行
                   if (e.key === 'Enter') void 建分类();
