@@ -50,6 +50,22 @@ export function ReaderPager({ unit, previous, next, position, children }: {
  * `night` 是 true 而 id 不以 `-night` 结尾，于是应用外观已经是暗的，
  * 这个键却还写着「切到夜间」、图标还是月亮。
  */
+export function ResumeFromLookup({ disabled, onResume }: { disabled: boolean; onResume: () => void }) {
+  return (
+    <button
+      type="button"
+      className="foot-return"
+      disabled={disabled}
+      onClick={onResume}
+      onKeyDown={(e) => {
+        if (e.key === ' ' || e.key === 'Enter') e.stopPropagation();
+      }}
+    >
+      从这里继续读
+    </button>
+  );
+}
+
 export function NightToggle({ theme, setTheme }: {
   theme: ThemeId;
   setTheme: (v: ThemeId) => void;
@@ -97,6 +113,9 @@ export function ImmersiveExit({ shortcut, onExit }: {
       type="button"
       className="immersive-exit"
       onClick={onExit}
+      onKeyDown={(e) => {
+        if (e.key === ' ' || e.key === 'Enter') e.stopPropagation();
+      }}
       title={`退出纯净阅读（${shortcut} / Esc）`}
     >
       退出纯净

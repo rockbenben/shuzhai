@@ -35,6 +35,16 @@ export interface OpenBook {
 }
 
 /** 「打开」这一下该发生什么。副作用由调用方去做 */
+export interface TextSearchAnchor {
+  /** 清洗、转换后的整章字符偏移，包含章名。 */
+  offset: number;
+  text: string;
+}
+
+export type OriginalLocation =
+  | { kind: 'search'; chapterIdx: number; anchor: TextSearchAnchor }
+  | { kind: 'note'; chapterIdx: number; charOffset: number; highlightId?: number; cfi?: string };
+
 export type OpenPlan =
   /** 进阅读器，从第 `at` 章、章内第 `off` 个字节起 */
   | { kind: 'reader'; at: number; off: number | undefined }

@@ -34,7 +34,7 @@ import { KeywordTags } from './KeywordTags.tsx';
 import { AddBookDialog } from './AddBookDialog.tsx';
 import { ExportDialog } from './ExportDialog.tsx';
 import type { Filter, ShelfCounts, SmartShelf, SortBy, Tag } from '../core/library.ts';
-import { planOpen } from '../core/open.ts';
+import { planOpen, type OriginalLocation } from '../core/open.ts';
 import { UNREVIEWED } from '../core/library-options.ts';
 import type { DirNode } from '../core/library.ts';
 import type { SplitIssue as BadSplit } from '../core/health.ts';
@@ -461,13 +461,8 @@ export function App() {
   useEffect(() => { void loadHints(); }, [loadHints]);
   const updateIds = useMemo(() => new Set(hints.filter((h) => h.hasUpdate).map((h) => h.bookId)), [hints]);
 
-  const [reading, setReading] = useState<{ id: number; title: string; at: number; off?: number } | null>(null);
-  /**
-   * 阅读器的重开计数。**从目录里改完章节规则要用它强制换一个 Reader 实例。**
-   *
-   * 只把 `reading` 设成同一个 id 时 React 会复用原来的 Reader，它的
-   * `chapters`/`toc` 还是旧章节表——实测改完规则回来标题仍是「未识别章节 1」。
-   */
+  const [reading, setReading] = useState<{ id: number; title: string; at: number; off?: number; location?: OriginalLocation } | null>(null);
+  // 同一本也会从笔记或新目录再次打开，每次都要读新的位置。
   const [readerReload, setReaderReload] = useState(0);
   /** 最近一本「在读」的书。跟着书架刷新一起取；没有就不显示入口 */
   const [resume, setResume] = useState<ResumeRow | null>(null);
@@ -1146,7 +1141,7 @@ export function App() {
   const [toolsOpen, setToolsOpen] = useState(false);
   /** 正在用内置查看器看的 PDF / EPUB。和 `reading`（txt 阅读器）是两条路 */
   const [viewing, setViewing] = useState<
-    { id: number; title: string; viewer: 'pdf' | 'epub'; path: string; at?: number } | null
+    { id: number; title: string; viewer: 'pdf' | 'epub'; path: string; location?: OriginalLocation } | null
   >(null);
   useEffect(() => {
     void (async () => {
@@ -1211,7 +1206,7 @@ export function App() {
    * ⚠️ **两个状态都要先清掉。** 从一本 txt 跳到一本 PDF 时，`reading` 不清的话
    * 退出查看器会掉回**上一本书的阅读器**——而用户以为自己回的是书架。
    */
-  const 打开别的书 = (bookId: number, at?: number) => {
+  const 打开别的书 = (bookId: number, location?: OriginalLocation) => {
     return (async () => {
       /*
        * ⚠️ **类型要和别处一致**（`dup-decls.mjs` 盯着「同一个 rpc 两种返回类型」）：
@@ -1255,7 +1250,7 @@ export function App() {
         rated_at: null, finished_at: null,
       };
       // 走同一条 `open`：那四条判断（报错 / 评价 / 系统程序 / 阅读器）只此一份
-      open(b, at);
+      open(b, location);
     })();
   };
 
@@ -1289,8 +1284,8 @@ export function App() {
     void loadCounts();
   };
 
-  const open = (b: Book, at?: number, off?: number) => {
-    const plan = planOpen(b, at, off);
+  const open = (b: Book, location?: OriginalLocation) => {
+    const plan = planOpen(b, location?.chapterIdx, location?.kind === 'note' ? location.charOffset : undefined);
     switch (plan.kind) {
       case 'error':
         setError(plan.message);
@@ -1299,17 +1294,17 @@ export function App() {
         setRating(b);
         return;
       case 'view':
-        // PDF / EPUB 走内置查看器（`FileViewer`）——它和 txt 阅读器是两个东西，
-        // 理由写在那个文件顶上。`at` 是「从哪儿开」（页码 / 节序号），
-        // 从「全库笔记」点过来时用得上；平时不传，查看器自己读上次的位置
-        setViewing({ id: b.id, title: b.title, viewer: plan.viewer, path: plan.path, at });
+        // 查看器用自己的页码或节号定位，普通打开时由它恢复已存位置。
+        setViewing({ id: b.id, title: b.title, viewer: plan.viewer, path: plan.path, location });
+        setReaderReload((n) => n + 1);
         return;
       case 'external':
         // mobi / azw3 / djvu：没有能进渲染包的现成库，交给系统默认程序
         void rpc('ui.openFile', { path: plan.path }).catch((e: Error) => setError(e.message));
         return;
       case 'reader':
-        setReading({ id: b.id, title: b.title, at: plan.at, off: plan.off });
+        setReading({ id: b.id, title: b.title, at: plan.at, off: plan.off, location });
+        setReaderReload((n) => n + 1);
         return;
     }
   };
@@ -1359,7 +1354,7 @@ export function App() {
              * 再换一个 Reader 实例——只改 props 的话 React 会复用旧实例。
              */
             if (c && reading?.id === ruleFor.id) {
-              void 打开别的书(ruleFor.id).then(() => setReaderReload((n) => n + 1));
+              void 打开别的书(ruleFor.id);
             }
           }}
         />
@@ -1382,11 +1377,12 @@ export function App() {
     return (
       <>
       <FileViewer
+        key={readerReload}
         bookId={viewing.id}
         bookTitle={viewing.title}
         viewer={viewing.viewer}
         path={viewing.path}
-        startAt={viewing.at}
+        location={viewing.location}
         onOpenBook={打开别的书}
         // 就地盖编辑弹窗，不退出查看器（PDF/EPUB 页码存在 app_setting，关了弹窗还在原处）
         onEdit={() => setEditing(viewing.id)}
@@ -1407,6 +1403,7 @@ export function App() {
         bookTitle={reading.title}
         startAt={reading.at}
         startOffset={reading.off}
+        location={reading.location}
         onOpenBook={打开别的书}
         // 就地盖编辑弹窗，不退出阅读器（位置边读边存，关了弹窗还在这本书里）
         onEdit={() => setEditing(reading.id)}
@@ -1526,15 +1523,15 @@ export function App() {
       {dialog === 'notes' && (
         <HighlightsPanel
           onClose={() => setDialog(null)}
-          跳到别的书={(bookId, chapterIdx) => { setDialog(null); 打开别的书(bookId, chapterIdx); }}
+          跳到别的书={(bookId, location) => { setDialog(null); void 打开别的书(bookId, location); }}
         />
       )}
       {dialog === 'search' && (
         <SearchPanel
           onClose={() => setDialog(null)}
-          onOpen={(bookId, chapterIdx) => {
+          onOpen={(bookId, location) => {
             setDialog(null);
-            打开别的书(bookId, chapterIdx);
+            void 打开别的书(bookId, location);
           }}
         />
       )}

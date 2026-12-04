@@ -1,3 +1,4 @@
+import type { OriginalLocation } from '../core/open.ts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 /* ⚠️ **引 core 那一份，别手抄。** 这儿原来是个手抄的 `Row`，
    而它已经掉了 `cfi` 这一列——`dup-decls.mjs` 当场报「同一个 rpc 两种返回类型」 */
@@ -36,7 +37,8 @@ interface BookmarkRow {
 
 /** highlight.notes 的行（那个 rpc 在 SQL 里已转驼峰） */
 interface NoteRow {
-  id: number; bookId: number; title: string; chapterIdx: number;
+  id: number; bookId: number; title: string; chapterIdx: number; charOffset: number;
+  cfi: string | null;
   excerpt: string | null; note: string; color: string | null; createdAt: string;
   /**
    * 这条笔记记在哪儿：划线上，还是书签上。
@@ -114,7 +116,7 @@ interface Props {
    * 点「全库笔记」里的一条：**打开那本书、落到那一处**。
    * 不给的话那一档还是只读的（判据同这个仓库那条：不给入口好过给一个点了不动的）。
    */
-  跳到别的书?: (bookId: number, chapterIdx: number) => void;
+  跳到别的书?: (bookId: number, location: OriginalLocation) => void;
   /**
    * 目录里没有这一条时，这个位置该怎么称呼。
    *
@@ -1088,7 +1090,14 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
                     跳到别的书 ? `打开《${n.title}》中这条笔记所在的位置` : '',
                     n.color ? `划的是${色名[n.color as HighlightColor] ?? n.color}` : '',
                   ].filter(Boolean).join('　') || undefined}
-                  onClick={() => { 跳到别的书?.(n.bookId, n.chapterIdx); onClose(); }}
+                  onClick={() => {
+                    跳到别的书?.(n.bookId, {
+                      kind: 'note', chapterIdx: n.chapterIdx, charOffset: n.charOffset,
+                      highlightId: n.kind === 'highlight' ? n.id : undefined,
+                      cfi: n.cfi ?? undefined,
+                    });
+                    onClose();
+                  }}
                 >
                   {/* **书签上的笔记要看得出是书签。** 两种笔记摆在一列里，
                       摘录那一行长得一样，可它们回去之后是两回事：

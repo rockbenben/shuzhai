@@ -7,7 +7,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { openDb } from './db.ts';
 import { countBooks } from './library.ts';
 import { scanRoot } from './scan.ts';
-import { FileCache } from './reader.ts';
+import { chapterBody, FileCache, readChapter } from './reader.ts';
+import { splitParagraphs, 第n处 } from './paragraphs.ts';
 import {
   buildIndex, dropIndex, isIndexed, indexedBooks,
   searchFullText, searchMeta, searchInBook, MIN_TRIGRAM,
@@ -99,6 +100,32 @@ test('建索引后能搜到正文，并给出上下文片段', async () => {
   assert.equal(hits[0].bookTitle, '示例书甲乙');
   assert.equal(hits[0].chapterTitle, '第二章 客栈遇故人');
   assert.match(hits[0].snippet, /【客栈里】/, '命中词要标出来');
+});
+
+test('全库搜索片段和落点对应同一处可见命中', async () => {
+  const { book_id: bookId, path } = db.prepare('select book_id, path from book_file order by id').get() as {
+    book_id: number; path: string;
+  };
+  writeFileSync(path, [
+    '第一章 新篇',
+    '<img src="https://example.com/Beacon.png">',
+    filler,
+    '前一句写着 BEACON，后一句也有 BEACON。',
+  ].join('\n'));
+  const root = db.prepare('select id, path from library_root').get() as { id: number; path: string };
+  await scanRoot(db, root);
+  await buildIndex(db, cache, undefined, [bookId]);
+
+  for (const [query, expected] of [['beacon', 'BEACON'], ['be', 'BE']]) {
+    const [hit] = searchFullText(db, query);
+    assert.ok(hit, query);
+    const { text } = await readChapter(db, cache, bookId, hit.chapterIdx);
+    assert.equal(hit.anchor.text, expected);
+    assert.equal(hit.anchor.offset, text.indexOf('BEACON'));
+    assert.equal(text.slice(hit.anchor.offset, hit.anchor.offset + expected.length), expected);
+    assert.ok(hit.snippet.includes('前一句写着 【' + expected + '】'));
+  }
+  assert.deepEqual(searchFullText(db, 'Beacon.png'), [], '插图地址不是可定位的正文');
 });
 
 test('两个字的查询也必须搜得到（trigram 搜不了，得回落 LIKE）', async () => {
@@ -216,6 +243,28 @@ test('书内搜索只在这一本里找', async () => {
   const bookId = (db.prepare("select id from book where title='示例书甲'").get() as { id: number }).id;
   assert.equal((await searchInBook(db, cache, bookId, '客栈')).length, 0, '那是另一本书里的词');
   assert.ok((await searchInBook(db, cache, bookId, '斗气')).length >= 1);
+});
+
+test('书内搜索跳过插图属性，保留图后命中的原文偏移', async () => {
+  const lib = join(dir, 'books');
+  const tag = '<img src="https://example.invalid/暗号/藏图.png">';
+  const mixed = `图前有暗号。${tag}图后也有暗号。`;
+  const line = `前半${tag}后半`;
+  writeFileSync(join(lib, '示例书插图.txt'), `第一章 开篇\n${mixed}\n${line}\n${filler}`, 'utf8');
+  const rootId = Number(db.prepare('select id from library_root').get()!.id);
+  await scanRoot(db, { id: rootId, path: lib });
+  const bookId = Number(db.prepare("select id from book where title='示例书插图'").get()!.id);
+  const hits = await searchInBook(db, cache, bookId, '暗号');
+  assert.deepEqual(hits.map(({ ordinal }) => ordinal), [1, 2]);
+  assert.deepEqual(hits.map(({ snippet }) => snippet), ['图前有【暗号】。', '图后也有【暗号】。']);
+  assert.deepEqual(await searchInBook(db, cache, bookId, '藏图'), []);
+  assert.deepEqual(await searchInBook(db, cache, bookId, '前半后半'), []);
+
+  const chapter = await readChapter(db, cache, bookId, 0);
+  const body = chapterBody(chapter);
+  const paras = splitParagraphs(body);
+  assert.equal(第n处(chapter.title, paras, '暗号', 1), body.indexOf('图前'));
+  assert.equal(第n处(chapter.title, paras, '暗号', 2), body.indexOf('图后'));
 });
 
 test('索引存的是清洗后的正文，搜到的片段和阅读器里看到的一致', async () => {

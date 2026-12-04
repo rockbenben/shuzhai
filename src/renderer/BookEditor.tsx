@@ -306,11 +306,7 @@ export function BookEditor({ bookId, onClose, onLinks, onChapters, onRename, onE
     }
   };
 
-  /**
-   * 文件没了、用户认了：删掉这条失效指针。跑完这本书要么整条没了（一样你的数据都没有）、
-   * 要么变成「只有记录」（评价进度留着）——两种都不再有文件可编辑，所以直接关弹窗刷新。
-   * 判据在 core 的 `cleanupMissing`，这儿只发 rpc。
-   */
+  // 单本与批量共用清理逻辑。关闭编辑器，让书架重新读取处理结果。
   const doCleanup = async () => {
     setBusy(true);
     setError(null);
@@ -836,7 +832,26 @@ export function BookEditor({ bookId, onClose, onLinks, onChapters, onRename, onE
          * 它们和「打开文件 / 重新解析 / 按编码重解」说的是同一件事（这个文件），
          * 原来被切成两段、中间隔着九格。
          */}
-        {d.path && !fileMissing ? (
+        {fileMissing ? (
+          <section className="card">
+            <strong className="danger">文件已经不在原位置了</strong>
+            <div className="muted" style={{ overflowWrap: 'anywhere' }}>{d.path}</div>
+            <p>如果挪了文件，先重新扫描。确认文件已移除时，可以清理这条记录。带有评价、进度或笔记等资料的书会保留为「只有记录」。</p>
+            {confirmCleanup ? (
+              <div className="row">
+                {dirty && <span>清理会关闭编辑窗口，未保存的改动会丢弃。</span>}
+                <button autoFocus disabled={busy} onClick={() => setConfirmCleanup(false)}>取消</button>
+                <button className="danger" disabled={busy} onClick={() => void doCleanup()}>确实清理</button>
+              </div>
+            ) : (
+              <button
+                className="danger"
+                disabled={busy}
+                onClick={() => setConfirmCleanup(true)}
+              >清理这条失效记录…</button>
+            )}
+          </section>
+        ) : d.path ? (
           <details className="editor-more">
             <summary>
               文件与解析

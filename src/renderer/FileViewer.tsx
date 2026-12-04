@@ -1,3 +1,4 @@
+import type { OriginalLocation } from '../core/open.ts';
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useReadingActivity } from './useReadingActivity.ts';
 import { ICO } from './icons.tsx';
@@ -14,7 +15,7 @@ import { TtsLayer, useSleepTimer } from './TtsLayer.tsx';
 import { HighlightsPanel } from './HighlightsPanel.tsx';
 import { NoteCard } from './NoteCard.tsx';
 import { useTts } from './useTts.ts';
-import { ImmersiveExit, ImmersiveToggle, NightToggle, ReaderPager, TocHead, TtsEnginesModal } from './ReaderChrome.tsx';
+import { ImmersiveExit, ImmersiveToggle, NightToggle, ReaderPager, ResumeFromLookup, TocHead, TtsEnginesModal } from './ReaderChrome.tsx';
 import {
   画划线, 清划线, 命中, 闪一下, 找第几处, HL_COLORS, use色名, 画矩形, 命中矩形, 底色, RECT_CLASS,
   type 画布,
@@ -94,9 +95,9 @@ interface Props {
    * 从哪儿开（PDF 是页码、EPUB 是节序号）。**不给就读上次存的位置**。
    * 「全库笔记」点一条跳过来时用得上——那时候要的是那一处，不是上次读到哪儿。
    */
-  startAt?: number;
+  location?: OriginalLocation;
   /** 从「全库笔记」点一条：打开那本书、落到那一处 */
-  onOpenBook?: (bookId: number, at?: number) => void;
+  onOpenBook?: (bookId: number, location: OriginalLocation) => void;
   /** 就地盖一层「编辑书信息」弹窗改资料——**不退出查看**。读到第几页存在
       app_setting 的 viewer.<bookId>，关了弹窗还在那一页。 */
   onEdit?: () => void;
@@ -150,11 +151,14 @@ function 找滚的(stage: HTMLElement | null): HTMLElement | null {
   return 爹;
 }
 
-export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBook, onEdit, modalOpen = false, onExit }: Props) {
+export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBook, onEdit, modalOpen = false, onExit }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const readingBody = useRef<HTMLDivElement>(null);
   const [readyBook, setReadyBook] = useState<number>();
-  const { activity: readingActivity, watchScroll } = useReadingActivity(bookId, readyBook === bookId, readingBody);
+  const [查阅中, set查阅中] = useState(!!location);
+  const 查阅 = useRef(查阅中);
+  const 查阅位置 = useRef<string | null>(null);
+  const { activity: readingActivity, watchScroll } = useReadingActivity(bookId, !查阅中 && readyBook === bookId, readingBody);
   const epubHandTurn = useRef(0);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
@@ -467,6 +471,10 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
   }, [繁简]);
 
   const 存位置 = useCallback((v: string) => {
+    if (查阅.current) {
+      查阅位置.current = v;
+      return;
+    }
     void rpc('setting.set', { key: posKey(bookId), value: v }).catch(() => {});
   }, [bookId]);
 
@@ -492,14 +500,10 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
          * 在书架上和从没打开过的书一模一样。
          * `markOpened` 只写 `last_read_at` 和状态提升，进度一个字都不碰。
          */
-        void rpc('reading.markOpened', { bookId }).catch(() => {});
-        /*
-         * ⚠️ **`startAt` 压过存下来的位置，但不写回去。**
-         * 从「全库笔记」点一条跳过来时，要的是**那一处**，不是上次读到哪儿。
-         * 写回去是等翻页时 `存位置` 自己做的事——那和「我确实去了那儿」一致。
-         */
-        const 存的 = startAt !== undefined
-          ? String(startAt)
+        if (!查阅.current) void rpc('reading.markOpened', { bookId }).catch(() => {});
+        const 初次查阅 = 查阅.current && 查阅位置.current === null;
+        const 存的 = 查阅.current && location
+          ? 查阅位置.current ?? String(location.chapterIdx)
           : await rpc<string>('setting.get', { key: posKey(bookId) }).catch(() => '');
         if (死了) return;
         const el = box.current;
@@ -1218,13 +1222,17 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
           const 存的页 = m && m[2] ? Number(m[2]) : 1;
           const 存的总 = m && m[3] ? Number(m[3]) : 0;
           const 从哪开 = n > 0 ? n : undefined;
-          const 到位 = await Promise.race([
-            rend.display(从哪开).then(() => true, () => false),
-            new Promise<boolean>((r) => setTimeout(() => r(false), 15000)),
+          const display = (target: string | number | undefined, timeout = 15000) => Promise.race([
+            Promise.resolve().then(() => rend.display(target)).then(() => true, () => false),
+            new Promise<boolean>((r) => setTimeout(() => r(false), timeout)),
           ]);
+          const cfi = 初次查阅 && location?.kind === 'note' ? location.cfi : undefined;
+          let 到位 = cfi ? await display(cfi, 3000) : false;
+          if (!死了 && !到位) 到位 = await display(从哪开);
+          if (死了) return;
           if (!到位) {
             // 那个位置用不了，从头开，并且把它清掉——留着下次还会卡一次
-            void rpc('setting.set', { key: posKey(bookId), value: '' }).catch(() => {});
+            if (!查阅.current) 存位置('');
             /*
              * ⚠️ **本来就是从头开的话，别再原样重试一遍。**
              *
@@ -1238,10 +1246,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
              */
             const 再来 = 从哪开 === undefined
               ? false
-              : await Promise.race([
-                rend.display().then(() => true, () => false),
-                new Promise<boolean>((r) => setTimeout(() => r(false), 15000)),
-              ]);
+              : await display(undefined);
             /*
              * ⚠️ **打不开就明说，别让它永远转圈。**
              *
@@ -1576,7 +1581,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
     })();
 
     return () => { 死了 = true; 收尾?.(); };
-  }, [bookId, viewer, 存位置, settings.mode, watchScroll, readingActivity]);
+  }, [bookId, viewer, location, 存位置, settings.mode, watchScroll, readingActivity]);
 
   /** 缩放要能被上面那个 effect 里的闭包读到，而它只跑一次 */
   const zoomRef = useRef(1);
@@ -2114,20 +2119,33 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
    * 差的只是「精确落到那一行」，为这个弹一句报错是噪音。
    */
   const 定位到 = useRef<(id: number) => void>(() => {});
+  const 定位计时 = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(定位计时.current), []);
   定位到.current = (id) => {
+    clearTimeout(定位计时.current);
     let 试 = 0;
     const 走 = () => {
-      const c = 取画布();
       const h = 划线们Ref.current.find((x) => x.id === id);
-      if (c && h) {
+      if (h?.rect) {
+        const rect = box.current?.querySelector(`.${RECT_CLASS}[data-hl="${id}"]`);
+        if (rect) { rect.scrollIntoView({ block: 'center' }); return; }
+      }
+      const c = 取画布();
+      if (c && h && !h.rect) {
         let r: Range | null = null;
         try { r = c.还原(h); } catch { r = null; }
         if (r) { 闪一下(c, r); return; }
       }
-      if (试++ < 20) setTimeout(走, 150);
+      if (试++ < 20) 定位计时.current = setTimeout(走, 150);
     };
-    setTimeout(走, 200);
+    定位计时.current = setTimeout(走, 200);
   };
+  const 初次划线 = useRef(location?.kind === 'note' ? location.highlightId : undefined);
+  useEffect(() => {
+    if (readyBook !== bookId || 初次划线.current === undefined) return;
+    定位到.current(初次划线.current);
+    初次划线.current = undefined;
+  }, [bookId, readyBook]);
 
   /**
    * **跳搜索命中的那一处**：滚过去 + 闪一下，和 `定位到` 一套定位。
@@ -2212,7 +2230,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
 
   const 到底了 = useRef<(当前0起: number, 共几: number) => void>(() => {});
   到底了.current = (cur, total) => {
-    if (!atEndPaging(cur, total)) return;
+    if (查阅.current || !atEndPaging(cur, total)) return;
     void rpc('reading.markFinished', { bookId }).catch(() => {});
     askReview();
   };
@@ -2512,6 +2530,12 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
     return 谁;
   })();
   const 当前章名 = 当前条?.label.trim() ?? null;
+  const 从这里继续读 = () => {
+    查阅.current = false;
+    set查阅中(false);
+    void rpc('reading.markOpened', { bookId }).catch(() => {});
+    存位置(查阅位置.current ?? String(当前位置));
+  };
 
   return (
     /*
@@ -3057,6 +3081,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, startAt, onOpenBoo
           previous={{ run: () => 手动定位('prev'), disabled: viewer === 'pdf' && page <= 1, title: `上一页（${键('prev')}）` }}
           next={{ run: () => 手动定位('next'), disabled: viewer === 'pdf' && page >= pages, title: `下一页（${键('next')}）` }}
         >
+          {查阅中 && <ResumeFromLookup disabled={busy || readyBook !== bookId} onResume={从这里继续读} />}
           <span className="foot-at" title={当前章名 ?? undefined}>{当前章名 !== bookTitle ? 当前章名 : null}</span>
           {/*
             * **划线漂了要说一声**（判据抄 `Reader.tsx` 那一处）。

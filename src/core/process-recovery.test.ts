@@ -2,13 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fork } from 'node:child_process';
-import childProcess from 'node:child_process';
 import { once } from 'node:events';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { openDb } from './db.ts';
+import { WindowsFileMover } from './rename.ts';
 
 // 只在依赖调用完成的边界暂停真实业务函数，父进程随后强制终止子进程。
 // 没有生产代码故障开关，也不依赖默认档案路径。
@@ -36,19 +36,15 @@ if (childConfig) {
     return statement;
   };
   if (action === 'rename' || action === 'undo') {
-    const originalExec = childProcess.execFile;
+    const move = WindowsFileMover.prototype.move;
     let moved = 0;
-    childProcess.execFile = ((file: string, args: string[], options: { env: NodeJS.ProcessEnv },
-      callback: (error: Error | null, stdout: string, stderr: string) => void) =>
-      originalExec(file, args, options, (error, stdout, stderr) => {
-        if (!error) {
-          moved++;
-          if (point === 'replace-source') fs.writeFileSync(options.env.SHUZHAI_MOVE_FROM!, 'replacement bytes', { flag: 'wx' });
-          if ((point === 'first-move' && moved === 1) || (point === 'second-move' && moved === 2) ||
-              point === 'replace-source') stop();
-        }
-        callback(error, stdout, stderr);
-      })) as typeof childProcess.execFile;
+    WindowsFileMover.prototype.move = async function (from, to) {
+      await move.call(this, from, to);
+      moved++;
+      if (point === 'replace-source') fs.writeFileSync(from, 'replacement bytes', { flag: 'wx' });
+      if ((point === 'first-move' && moved === 1) || (point === 'second-move' && moved === 2) ||
+          point === 'replace-source') stop();
+    };
   }
   const originalSyncRename = fs.renameSync;
   fs.renameSync = (...args) => {

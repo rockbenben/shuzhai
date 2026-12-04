@@ -388,7 +388,7 @@ export function notesOf(db: DatabaseSync, bookId?: number): unknown[] {
     + (bookId === undefined ? '' : ` and ${别名}.book_id = ?`);
   const sql = `select h.id, h.book_id as bookId, b.title, h.chapter_idx as chapterIdx,
                       h.char_offset as charOffset, h.excerpt, h.note, h.color,
-                      h.created_at as createdAt, h.rect, 'highlight' as kind
+                      h.created_at as createdAt, h.rect, h.cfi, 'highlight' as kind
                  from highlight h join book b on b.id = h.book_id
                 ${条件('h')}
                 union all
@@ -396,7 +396,7 @@ export function notesOf(db: DatabaseSync, bookId?: number): unknown[] {
                       k.char_offset, k.excerpt, k.note, null,
                       -- 书签没有 rect（那是 PDF 框选的位置）。
                       -- ⚠️ 列数必须对齐：union all 按位置对，少一列就整个错位
-                      k.created_at, null, 'bookmark'
+                      k.created_at, null, null, 'bookmark'
                  from bookmark k join book b on b.id = k.book_id
                 ${条件('k')}
                 order by bookId, chapterIdx, charOffset`;

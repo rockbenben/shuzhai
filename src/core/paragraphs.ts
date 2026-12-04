@@ -68,7 +68,11 @@ export function 第n处(标题: string, paras: Paragraph[], 词: string, 第几:
     return false;
   };
   if (过(标题)) return 0;
-  for (const p of paras) if (过(p.text)) return p.offset;
+  for (const p of paras) {
+    for (const segment of splitImages(p.text).segments) {
+      if (segment.kind === 'text' && 过(segment.text)) return p.offset + segment.offset;
+    }
+  }
   return null;
 }
 
@@ -196,5 +200,12 @@ export function splitImages(text: string): {
   }
 
   const imageOnly = images.length > 0 && rest.replace(/\p{C}/gu, '').trim() === '';
-  return { text: rest, images, imageOnly, segments };
+  // 和阅读器显示一致：一张图都不能画时保留整段，纯图段不显示残余字符。
+  return {
+    text: rest,
+    images,
+    imageOnly,
+    segments: !images.length && last > 0 ? [{ kind: 'text', text, offset: 0 }]
+      : imageOnly ? segments.filter((segment) => segment.kind === 'img') : segments,
+  };
 }

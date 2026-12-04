@@ -9,10 +9,12 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { ratedSql, likeArg } from './library.ts';
 import { makeSnippet } from './snippet.ts';
+import type { TextSearchAnchor } from './open.ts';
 import { getSetting, setSetting, clearBookIndex, SEARCH_INDEX_KEY } from './db.ts';
 import { readChapter, openBook, type FileCache } from './reader.ts';
 import { splitLines } from './chapter.ts';
 import { loadCleanRules } from './clean.ts';
+import { splitImages } from './paragraphs.ts';
 // 繁简转换。**这里可以 import `convert.ts`**（它带着 opencc——本仓库唯一的运行时依赖）
 // 正因为 `search.ts` 带着 `node:sqlite`，渲染进程从来不引它——同 `snippet.ts` 抽出去的理由。
 import { convertText, bookConvertMode, type ConvertMode } from './convert.ts';
@@ -62,8 +64,7 @@ export interface SearchHit {
    * （`lessons.md`「偏移量是字节，不是字符」、`paragraphs.ts` 顶上那段）。
    * 序号是维度为零的：搜法本来就在数，界面那边数到第 n 处就落在第 n 处。
    *
-   * ⚠️ **可选。** 全库那一档（`searchFullText`）给不出来——FTS5 的 `snippet()`
-   * 只回文本不回位置。给不出就按今天的老样子落到节首，别猜一个。
+   * 全库搜索使用索引中与结果片段对应的整章字符偏移。
    */
   ordinal?: number;
 }
@@ -218,7 +219,11 @@ export function searchMeta(db: DatabaseSync, query: string): unknown[] {
  * 正文全文搜索。查询 ≥3 字走 FTS5，短于 3 字回落到 LIKE 扫索引表——
  * 慢一些，但**有结果**，而不是骗人说没有。
  */
-export function searchFullText(db: DatabaseSync, query: string, limit = 200): SearchHit[] {
+export interface FullTextHit extends SearchHit {
+  anchor: TextSearchAnchor;
+}
+
+export function searchFullText(db: DatabaseSync, query: string, limit = 200): FullTextHit[] {
   const q = query.trim();
   if (!q) return [];
   if (!isIndexed(db)) {
@@ -232,42 +237,37 @@ export function searchFullText(db: DatabaseSync, query: string, limit = 200): Se
       where b.id = ?`,
   );
 
-  const rows =
-    [...q].length >= MIN_TRIGRAM
-      ? (db
-          .prepare(
-            `select book_id as bookId, chapter_idx as chapterIdx,
-                    snippet(chapter_fts, 0, '【', '】', '…', 10) as snippet
-               from chapter_fts where chapter_fts match ? limit ?`,
-          )
-          .all(ftsQuery(q), limit) as unknown as Array<{ bookId: number; chapterIdx: number; snippet: string }>)
-      : (db
-          .prepare(
-            `select book_id as bookId, chapter_idx as chapterIdx, content
-               from chapter_fts where content like ? escape '\\' limit ?`,
-          )
-          .all(likeArg(q), limit) as unknown as Array<{
-          bookId: number;
-          chapterIdx: number;
-          content: string;
-        }>).map((r) => ({
-          bookId: r.bookId,
-          chapterIdx: r.chapterIdx,
-          snippet: makeSnippet(r.content, q),
-        }));
+  const trigram = [...q].length >= MIN_TRIGRAM;
+  const rows = db.prepare(
+    `select book_id as bookId, chapter_idx as chapterIdx, content from chapter_fts
+      where ${trigram ? 'chapter_fts match ?' : "content like ? escape '\\'"} limit ?`,
+  ).iterate(trigram ? ftsQuery(q) : likeArg(q), limit) as Iterable<{
+    bookId: number;
+    chapterIdx: number;
+    content: string;
+  }>;
 
-  return rows.map((r) => {
-    const t = titleOf.get(r.chapterIdx, r.bookId) as
-      | { bookTitle: string; chapterTitle: string }
-      | undefined;
-    return {
-      bookId: r.bookId,
-      chapterIdx: r.chapterIdx,
-      bookTitle: t?.bookTitle ?? '（未知）',
-      chapterTitle: t?.chapterTitle ?? `第 ${r.chapterIdx + 1} 章`,
-      snippet: r.snippet,
-    };
-  });
+  const literal = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu');
+  const hits: FullTextHit[] = [];
+  for (const { bookId, chapterIdx, content } of rows) {
+    // 片段和落点一起从首个可见命中生成，避免插图地址出现在结果里。
+    for (const segment of splitImages(content).segments) {
+      if (segment.kind !== 'text') continue;
+      const match = literal.exec(segment.text);
+      if (!match) continue;
+      const t = titleOf.get(chapterIdx, bookId) as { bookTitle: string; chapterTitle: string } | undefined;
+      hits.push({
+        bookId,
+        chapterIdx,
+        bookTitle: t?.bookTitle ?? '（未知）',
+        chapterTitle: t?.chapterTitle ?? `第 ${chapterIdx + 1} 章`,
+        snippet: makeSnippet(segment.text, match[0], 24, match.index),
+        anchor: { offset: segment.offset + match.index, text: match[0] },
+      });
+      break;
+    }
+  }
+  return hits;
 }
 
 /**
@@ -340,10 +340,10 @@ export async function searchInBook(
     });
 
   /** 字节偏移 → 是第几章。章节按 offset 有序，二分找 */
-  const chapterAt = (byteOffset: number): { idx: number; title: string } => {
+  const chapterAt = (byteOffset: number) => {
     let lo = 0;
     let hi = chapters.length - 1;
-    let found = chapters[0] ?? { idx: 0, title: '' };
+    let found = chapters[0] ?? { idx: 0, title: '', offset: -1 };
     while (lo <= hi) {
       const mid = (lo + hi) >> 1;
       if (chapters[mid].offset <= byteOffset) {
@@ -429,24 +429,31 @@ export async function searchInBook(
         // `text` 就是屏幕上那两份字，片段自然和阅读器里逐字对得上。
         text = convertText(text, 显示);
 
-        let from = 0;
-        for (;;) {
-          const at = text.indexOf(q, from);
-          if (at < 0) break;
-          const c = chapterAt(base + line.byteOffset);
-          const 第几处 = (数到第.get(c.idx) ?? 0) + 1;
-          数到第.set(c.idx, 第几处);
-          hits.push({
-            bookId,
-            bookTitle,
-            chapterIdx: c.idx,
-            // 章名转的是目录里显示的那一份（`reader.ts:236-248` 为同一个理由）
-            chapterTitle: convertText(c.title, 显示),
-            snippet: makeSnippet(text.slice(Math.max(0, at - 20), at + q.length + 20), q),
-            ordinal: 第几处,
-          });
-          from = at + q.length;
-          if (hits.length >= 500) return hits;
+        if (!text.includes(q)) continue;
+        const byteOffset = base + line.byteOffset;
+        const c = chapterAt(byteOffset);
+        const chapterTitle = convertText(c.title, 显示);
+        // 章名由 <h2> 原样显示。只在正文里按插图切开，避免地址或跨图拼接算作命中。
+        const heading = byteOffset === c.offset && text.startsWith(chapterTitle) ? chapterTitle : '';
+        const body = text.slice(heading.length);
+        const segments = splitImages(body).segments;
+        if (heading) segments.unshift({ kind: 'text', text: heading, offset: 0 });
+        for (const segment of segments) {
+          if (segment.kind !== 'text') continue;
+          const visible = segment.text;
+          for (let at = visible.indexOf(q); at >= 0; at = visible.indexOf(q, at + q.length)) {
+            const 第几处 = (数到第.get(c.idx) ?? 0) + 1;
+            数到第.set(c.idx, 第几处);
+            hits.push({
+              bookId,
+              bookTitle,
+              chapterIdx: c.idx,
+              chapterTitle,
+              snippet: makeSnippet(visible.slice(Math.max(0, at - 20), at + q.length + 20), q),
+              ordinal: 第几处,
+            });
+            if (hits.length >= 500) return hits;
+          }
         }
       }
 

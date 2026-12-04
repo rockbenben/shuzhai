@@ -3,13 +3,8 @@ import { loadShowRating } from './settings.ts';
 import { rpc } from './rpc.ts';
 import { 拆标签 } from './TagPicker.tsx';
 
-interface Hit {
-  bookId: number;
-  bookTitle: string;
-  chapterIdx: number;
-  chapterTitle: string;
-  snippet: string;
-}
+import type { FullTextHit } from '../core/search.ts';
+import type { OriginalLocation } from '../core/open.ts';
 
 interface IndexedBook {
   bookId: number;
@@ -35,7 +30,7 @@ interface Props {
    * 书名/作者那档不传——让书自己接着上次读到的地方，而不是从第 1 章重开
    * 并把已存进度覆盖掉。
    */
-  onOpen: (bookId: number, chapterIdx?: number) => void;
+  onOpen: (bookId: number, location?: OriginalLocation) => void;
   onClose: () => void;
 }
 
@@ -61,7 +56,7 @@ export function SearchPanel({ onOpen, onClose }: Props) {
   const [q, setQ] = useState('');
   const [scope, setScope] = useState<'meta' | 'full'>('meta');
   const [meta, setMeta] = useState<MetaHit[]>([]);
-  const [hits, setHits] = useState<Hit[]>([]);
+  const [hits, setHits] = useState<FullTextHit[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -141,7 +136,7 @@ export function SearchPanel({ onOpen, onClose }: Props) {
           .catch(出错)
           .finally(() => { if (代.current === 我的) setSearching(false); });
       } else {
-        rpc<Hit[]>('search.fullText', { query: q })
+        rpc<FullTextHit[]>('search.fullText', { query: q })
           .then((r) => { if (代.current === 我的) setHits(r); })
           .catch(出错)
           .finally(() => { if (代.current === 我的) setSearching(false); });
@@ -326,7 +321,7 @@ export function SearchPanel({ onOpen, onClose }: Props) {
               <ul className="library-result-list">
                 {hits.map((h, i) => (
                   <li key={i}>
-                    <button className="library-result" onClick={() => onOpen(h.bookId, h.chapterIdx)}>
+                    <button className="library-result" onClick={() => onOpen(h.bookId, { kind: 'search', chapterIdx: h.chapterIdx, anchor: h.anchor })}>
                       <span className="library-result-heading"><strong>{h.bookTitle}</strong></span>
                       <span className="library-result-meta">{h.chapterTitle}</span>
                       <span className="library-result-snippet"><Snippet text={h.snippet} /></span>

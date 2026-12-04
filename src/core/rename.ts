@@ -7,7 +7,8 @@
 // Windows 的坑在这个功能上格外密，逐条都在下面的常量和注释里写明了出处。
 
 import { lstat, readdir, stat } from 'node:fs/promises';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { UNDO_BATCHES, CONFIRM_THRESHOLD } from './rename-options.ts';
 export { UNDO_BATCHES, CONFIRM_THRESHOLD, PRESETS } from './rename-options.ts';
@@ -321,22 +322,92 @@ async function destinationOccupied(from: string, to: string): Promise<boolean> {
 /** 文件移动只完成了一部分，需要保留对应日志供恢复。 */
 class PendingFileMove extends Error {}
 
-async function windowsFileOperation(script: string, from: string, to: string): Promise<void> {
+function powershellPath(): string {
   if (process.platform !== 'win32' || !process.env.SystemRoot) throw new Error('当前平台不支持此安全文件操作');
-  const shell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  return join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
+
+function powershellArgs(script: string): string[] {
   const command = Buffer.from("$ErrorActionPreference = 'Stop'; " + script, 'utf16le').toString('base64');
-  await promisify(execFile)(shell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', command], {
+  return ['-NoProfile', '-NonInteractive', '-EncodedCommand', command];
+}
+
+function startMoveWorker() {
+  // 文件名以 UTF-8 JSON 数据传入，每次只提交一项。停止接收请求后进程随管道关闭退出。
+  const child = spawn(powershellPath(), powershellArgs(`
+    [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    while ($null -ne ($line = [Console]::ReadLine())) {
+      try {
+        $request = ConvertFrom-Json -InputObject $line
+        [IO.File]::Move($request.from, $request.to)
+        [Console]::WriteLine('OK')
+      } catch {
+        [Console]::WriteLine('ERROR ' + ($_.Exception.Message -replace '[\r\n]+', ' '))
+      }
+    }
+  `), { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+  const responses = createInterface({ input: child.stdout, crlfDelay: Infinity })[Symbol.asyncIterator]();
+  let error: Error | undefined;
+  let stopped = false;
+  const exited = new Promise<void>((resolve) => child.once('close', () => { stopped = true; resolve(); }));
+  child.on('error', (e) => { error = e; });
+  child.stdin.on('error', (e) => { error = e; });
+  return {
+    get stopped() { return stopped; },
+    async move(from: string, to: string) {
+      child.stdin.write(JSON.stringify({ from, to }) + '\n');
+      const reply = await responses.next();
+      if (reply.done) {
+        await exited;
+        throw error ?? new Error('文件移动进程在返回结果前退出');
+      }
+      if (reply.value !== 'OK') throw new Error(reply.value.replace(/^ERROR /, ''));
+    },
+    async close() {
+      child.stdin.end();
+      await exited;
+    },
+  };
+}
+
+export class WindowsFileMover {
+  private worker?: ReturnType<typeof startMoveWorker>;
+
+  async move(from: string, to: string): Promise<void> {
+    if (!this.worker || this.worker.stopped) this.worker = startMoveWorker();
+    await this.worker.move(from, to);
+  }
+
+  async close(): Promise<void> {
+    await this.worker?.close();
+  }
+}
+
+function withMoveBatch<T>(db: DatabaseSync, work: (mover: WindowsFileMover) => Promise<T>): Promise<T> {
+  return withFileMutation(db, async () => {
+    const mover = new WindowsFileMover();
+    try {
+      return await work(mover);
+    } finally {
+      await mover.close();
+    }
+  });
+}
+
+async function windowsFileOperation(script: string, from: string, to: string): Promise<void> {
+  await promisify(execFile)(powershellPath(), powershellArgs(script), {
     windowsHide: true,
     env: { ...process.env, SHUZHAI_MOVE_FROM: from, SHUZHAI_MOVE_TO: to },
   });
 }
 
 // 在 Windows 上，同卷 File.Move 由系统一次完成，目标存在时会失败。
-async function moveToVacantName(from: string, to: string): Promise<void> {
+async function moveToVacantName(mover: WindowsFileMover, from: string, to: string): Promise<void> {
   if (dirname(from) !== dirname(to)) throw new Error('安全改名只允许在同一目录内执行');
   const source = await entryAt(from);
   try {
-    await windowsFileOperation('[IO.File]::Move($env:SHUZHAI_MOVE_FROM, $env:SHUZHAI_MOVE_TO)', from, to);
+    await mover.move(from, to);
   } catch (error) {
     let destination, current;
     try { [destination, current] = await Promise.all([entryAt(to), entryAt(from)]); }
@@ -408,20 +479,20 @@ public static class LegacyRename {
  * （扫描、别的程序、上一批改名）。**撤销那头更要查**：把文件放回原路径时，
  * 原路径已经被重新占用是很平常的事。
  */
-async function moveFile(from: string, to: string, operationId?: string): Promise<void> {
+async function moveFile(mover: WindowsFileMover, from: string, to: string, operationId?: string): Promise<void> {
   // 只改大小写时通过临时名绕过不区分大小写的文件系统的同名判断。
   if (caseOnly(from, to)) {
     if (await destinationOccupied(from, to)) {
       throw new Error(`目标已经有一个 ${basename(to)} 了——不覆盖，这一个跳过了`);
     }
     const tmp = `${to}.renaming-${operationId ?? Date.now()}`;
-    await moveToVacantName(from, tmp);
+    await moveToVacantName(mover, from, tmp);
     try {
-      await moveToVacantName(tmp, to);
+      await moveToVacantName(mover, tmp, to);
     } catch (error) {
       if (error instanceof PendingFileMove) throw error;
       try {
-        await moveToVacantName(tmp, from);
+        await moveToVacantName(mover, tmp, from);
       }
       catch (recoveryError) {
         throw new PendingFileMove(`改名未完成，原文件保留在 ${tmp}；恢复到 ${from} 失败：${String(recoveryError)}`);
@@ -429,7 +500,7 @@ async function moveFile(from: string, to: string, operationId?: string): Promise
       throw error;
     }
   } else {
-    await moveToVacantName(from, to);
+    await moveToVacantName(mover, from, to);
   }
 }
 
@@ -439,10 +510,10 @@ export async function applyRename(
   rows: RenameRow[],
   batchId: string,
 ): Promise<RenameReport> {
-  return withFileMutation(db, () => applyRenameRows(db, cache, rows, batchId));
+  return withMoveBatch(db, (mover) => applyRenameRows(db, cache, rows, batchId, mover));
 }
 
-async function applyRenameRows(db: DatabaseSync, cache: FileCache | null, rows: RenameRow[], batchId: string): Promise<RenameReport> {
+async function applyRenameRows(db: DatabaseSync, cache: FileCache | null, rows: RenameRow[], batchId: string, mover: WindowsFileMover): Promise<RenameReport> {
   const report: RenameReport = { batchId, ok: 0, failed: [] };
 
   for (const row of rows) {
@@ -479,11 +550,11 @@ async function applyRenameRows(db: DatabaseSync, cache: FileCache | null, rows: 
       ).run(batchId, row.fileId, from, to);
       let moved = false;
       try {
-        await moveFile(from, to, String(log.lastInsertRowid));
+        await moveFile(mover, from, to, String(log.lastInsertRowid));
         moved = true;
         db.prepare('update book_file set path = ? where id = ?').run(to, row.fileId);
       } catch (error) {
-        if (moved) await moveFile(to, from);
+        if (moved) await moveFile(mover, to, from);
         if (!(error instanceof PendingFileMove)) db.prepare('delete from rename_log where id=?').run(log.lastInsertRowid);
         throw error;
       }
@@ -553,10 +624,10 @@ export async function undoBatch(
   cache: FileCache | null,
   batchId: string,
 ): Promise<RenameReport> {
-  return withFileMutation(db, () => undoBatchRows(db, cache, batchId));
+  return withMoveBatch(db, (mover) => undoBatchRows(db, cache, batchId, mover));
 }
 
-async function undoBatchRows(db: DatabaseSync, cache: FileCache | null, batchId: string): Promise<RenameReport> {
+async function undoBatchRows(db: DatabaseSync, cache: FileCache | null, batchId: string, mover: WindowsFileMover): Promise<RenameReport> {
   const entries = db
     .prepare('select id, file_id, old_path, new_path from rename_log where batch_id = ? and undone = 0 order by id desc')
     .all(batchId) as Array<{ id: number; file_id: number; old_path: string; new_path: string }>;
@@ -571,7 +642,7 @@ async function undoBatchRows(db: DatabaseSync, cache: FileCache | null, batchId:
         if (pending && sameFile(pending, await entryAt(e.old_path))) {
           await windowsFileOperation(removeLegacyAlias, path, e.old_path);
         } else if (pending) {
-          await moveFile(path, e.old_path);
+          await moveFile(mover, path, e.old_path);
         }
       }
       // 在不区分大小写的卷上，查两个拼法都会命中。恢复时按实际目录项判断改名到了哪一步。
@@ -583,7 +654,7 @@ async function undoBatchRows(db: DatabaseSync, cache: FileCache | null, batchId:
         await windowsFileOperation(removeLegacyAlias, e.new_path, e.old_path);
       } else if (!oldExists || newExists) {
         await cache?.release(e.new_path);
-        await moveFile(e.new_path, e.old_path, `undo-${e.id}`);
+        await moveFile(mover, e.new_path, e.old_path, `undo-${e.id}`);
       }
       db.prepare('update book_file set path = ? where id = ?').run(e.old_path, e.file_id);
       db.prepare('update rename_log set undone = 1 where id = ?').run(e.id);

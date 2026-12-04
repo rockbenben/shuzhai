@@ -17,6 +17,7 @@ import {
   applyRename,
   undoBatch,
   undoableBatches,
+  WindowsFileMover,
 } from './rename.ts';
 
 let dir: string;
@@ -100,23 +101,40 @@ test('只改大小写时，预览、执行和撤销都保留已占用目标里�
 });
 
 function interceptMove(hook: (from: string, to: string, complete: boolean) => void) {
-  const original = childProcess.execFile;
-  childProcess.execFile = ((file: string, args: string[], options: { env: NodeJS.ProcessEnv },
-    callback: (error: Error | null, stdout?: string, stderr?: string) => void) => {
-    const { SHUZHAI_MOVE_FROM: from, SHUZHAI_MOVE_TO: to } = options.env;
-    try { hook(from!, to!, false); }
-    catch (error) { callback(error as Error); return; }
-    return original(file, args, options, (error, stdout, stderr) => {
-      if (!error) {
-        try { hook(from!, to!, true); }
-        catch (failure) { callback(failure as Error); return; }
-      }
-      callback(error, stdout, stderr);
-    });
-  }) as typeof childProcess.execFile;
-  syncBuiltinESMExports();
-  return () => { childProcess.execFile = original; syncBuiltinESMExports(); };
+  const original = WindowsFileMover.prototype.move;
+  WindowsFileMover.prototype.move = async function (from, to) {
+    hook(from, to, false);
+    await original.call(this, from, to);
+    hook(from, to, true);
+  };
+  return () => { WindowsFileMover.prototype.move = original; };
 }
+
+test('每批改名和撤销分别只启动一个进程，中间的冲突不影响下一项', async () => {
+  const rows = await previewRename(db, ids(), { template: "新 名'O&-{index}{ext}" });
+  const original = childProcess.spawn;
+  let starts = 0;
+  childProcess.spawn = ((...args: Parameters<typeof childProcess.spawn>) => {
+    starts++;
+    return original(...args);
+  }) as typeof childProcess.spawn;
+  syncBuiltinESMExports();
+  const occupied = join(rows[0].dir, rows[0].newName);
+  writeFileSync(occupied, 'occupied', { flag: 'wx' });
+  try {
+    const result = await applyRename(db, null, rows, 'shared-mover');
+    assert.equal(result.ok, 1);
+    assert.equal(result.failed.length, 1);
+    assert.equal(starts, 1);
+    assert.equal(readFileSync(occupied, 'utf8'), 'occupied');
+    assert.equal((await undoBatch(db, null, 'shared-mover')).ok, 1);
+    assert.equal(starts, 2);
+    assert.ok(rows.every((row) => existsSync(join(row.dir, row.oldName))));
+  } finally {
+    childProcess.spawn = original;
+    syncBuiltinESMExports();
+  }
+});
 
 test('只改大小写时，中转后出现的目标不被覆盖，原书可从日志恢复', async () => {
   const from = join(lib, '示例书Case.txt');
