@@ -136,9 +136,8 @@ export function ReviewCard({ bookId, bookTitle, value, onChange, onDone, boxRef,
         * 就只看得见后半截，回头改一个字得先用方向键找。而这句话是这个应用的
         * 立身之本（「别再重复翻开一本烂尾的书」），它值一个能看全的框。
         *
-        * 字体走 `--read-font` / 贴着 `--read-size`：**写出来的字和读的字长一个样**。
-        * 这是这次唯一一处刻意的字体选择——别处一律界面字体、小号。
-        * 它也顺带解释了这张卡为什么长这样：它是压在这张纸上的一张便条。
+        * 字体走 `--say-font` 楷体、字号贴着 `--read-size`：与 `RatePopover`、`BookEditor`、
+        * `NoteCard` 同一支笔；它也是压在这张纸上的一张便条。
         */}
       <textarea
         className="review-say"

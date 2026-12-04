@@ -13,16 +13,16 @@ import { ReadSettingsPanel } from './ReadSettings.tsx';
 import { TtsLayer, useSleepTimer } from './TtsLayer.tsx';
 // 「书签与划线」的回看面板，**和 txt 阅读器共用这一份**
 import { HighlightsPanel } from './HighlightsPanel.tsx';
-import { NoteCard } from './NoteCard.tsx';
+import { HighlightPickCard, NoteCard } from './NoteCard.tsx';
 import { useTts } from './useTts.ts';
 import { ImmersiveExit, ImmersiveToggle, NightToggle, ReaderPager, ResumeFromLookup, TocHead, TtsEnginesModal, 阅读键交给控件 } from './ReaderChrome.tsx';
 import {
-  画划线, 清划线, 命中, 闪一下, 找第几处, HL_COLORS, use色名, 画矩形, 命中矩形, 底色, RECT_CLASS,
+  画划线, 清划线, 命中, 闪一下, 找第几处, 画矩形, 命中矩形, 底色, 实色, RECT_CLASS,
   type 画布,
 } from './highlight-view.ts';
 // PDF 划线的锚：页内偏移 ↔ Range（整段判据在那个文件顶上）
 import { 各页文字层, 造Range, 页内偏移 } from './pdf-text.ts';
-import { COLORS, 解析矩形, type Highlight } from '../core/highlight-data.ts';
+import { 解析矩形, type Highlight } from '../core/highlight-data.ts';
 // 书签那一行也引 core 那一份，理由同上（`dup-decls.mjs` 盯着）
 import type { Bookmark } from '../core/status.ts';
 // 书内搜索的外壳共用 txt 那一份，只有「怎么搜」分岔
@@ -266,7 +266,6 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
       at: { top: number; 锚顶: number; left: number };
     } | null
   >(null);
-  const [笔记草稿, set笔记草稿] = useState<string | null>(null);
   /**
    * **框选模式（只对 PDF）。**
    *
@@ -1725,12 +1724,6 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
   }, []);
 
   /**
-   * 每种颜色代表什么。**用户可以把它改成自己的用途**（黄＝好句、蓝＝待查），
-   * 所以这儿不能再硬编码——正本在 `core/highlight.ts`，共用的取法在 `highlight-view.ts`
-   */
-  const 颜色名 = use色名();
-
-  /**
    * 底下放不下就翻到上面去——判据和 `Reader.tsx` 的 `贴住` 一样：
    * 坐标是选中那一刻算的，**那时候卡片还没渲染、量不到它多高**。
    */
@@ -1841,9 +1834,8 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
       当前内容()?.document.getSelection?.()?.removeAllRanges();
       window.getSelection()?.removeAllRanges();
       set待划(null);
-      set笔记草稿(null);
       重取划线();
-    } catch { set待划(null); set笔记草稿(null); }
+    } catch { set待划(null); }
   }, [待划, bookId, 重取划线, readingActivity]);
 
   /**
@@ -1874,7 +1866,6 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
     if (which !== '搜索') set搜索开(false);
     // 划过的那一段和点开的那条笔记也是浮在正文上的东西，一并收掉
     set待划(null);
-    set笔记草稿(null);
     set看笔记(null);
     if (which === '目录') setTocOpen(true);
     if (which === '设置') setPanel(true);
@@ -2806,58 +2797,29 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
             四个色块前面要有个动词——光四个圆点看不出点下去会发生什么 */}
         {待划 && (
           <div
-            className="note-pop card" role="dialog" aria-label="刚划的这一段"
+            className="note-pop note-pick card" role="dialog" aria-label="刚划的这一段"
             ref={贴住}
             data-anchor-top={待划.at.锚顶}
-            style={{
-              top: 待划.at.top, left: 待划.at.left,
-              flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: '.4rem',
-            }}
+            style={{ top: 待划.at.top, left: 待划.at.left }}
           >
-            <span className="muted" style={{ fontSize: '0.8rem', maxWidth: '13rem', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
-              「{待划.text}」
-            </span>
             {待划.锚.偏移 < 0 ? (
               /* **跨页选中：说清为什么划不了，以及该怎么办。**
                  静默丢弃的话，用户分不清是「划不了」还是「压根没选中」 */
               <>
+                <span className="note-pick-excerpt muted">「{待划.text}」</span>
                 <span className="danger" style={{ fontSize: '0.8rem' }}>
                   这一段跨了两页，划不了——一页一页划。
                 </span>
-                <button className="quiet" onClick={() => set待划(null)}>知道了</button>
-              </>
-            ) : 笔记草稿 === null ? (
-              <>
-                <span style={{ fontSize: '0.82rem' }}>划线</span>
-                {COLORS.map((c) => (
-                  <button
-                    key={c}
-                    className="hl-dot"
-                    aria-label={'用「' + 颜色名[c] + '」划线'}
-                    title={颜色名[c]}
-                    style={{ background: HL_COLORS[c] }}
-                    onClick={() => void 存划线(c)}
-                  />
-                ))}
-                <button className="mini" onClick={() => set笔记草稿('')}>划线并写笔记</button>
-                <button className="quiet" onClick={() => set待划(null)}>取消</button>
+                <div className="note-keys">
+                  <button className="quiet" onClick={() => set待划(null)}>知道了</button>
+                </div>
               </>
             ) : (
-              <>
-                <input
-                  autoFocus
-                  style={{ flex: 1, minWidth: '10rem' }}
-                  value={笔记草稿}
-                  placeholder="记一句：为什么划这里"
-                  onChange={(e) => set笔记草稿(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && 笔记草稿.trim()) void 存划线('yellow', 笔记草稿); }}
-                />
-                <button className="primary" disabled={!笔记草稿.trim()} onClick={() => void 存划线('yellow', 笔记草稿)}
-                  title="先写一句笔记">
-                  记下来
-                </button>
-                <button className="quiet" onClick={() => set笔记草稿(null)}>不写笔记</button>
-              </>
+              <HighlightPickCard
+                摘录={待划.text}
+                存划线={(c, n) => 存划线(c, n)}
+                取消={() => set待划(null)}
+              />
             )}
           </div>
         )}
@@ -2870,7 +2832,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
             className="note-pop card" role="dialog" aria-label="这条划线的笔记"
             ref={贴住}
             data-anchor-top={看笔记.at.锚顶}
-            style={{ top: 看笔记.at.top, left: 看笔记.at.left }}
+            style={{ top: 看笔记.at.top, left: 看笔记.at.left, '--note-color': 实色(看笔记.h.color) } as CSSProperties}
           >
             {/* 卡片里面**和 txt 阅读器共用一份**（`NoteCard`）——
                 这两张卡原来各写各的，而且真的分叉了（那边没笔记的一点就删）。

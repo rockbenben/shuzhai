@@ -687,12 +687,14 @@ export function BookEditor({ bookId, onClose, onLinks, onChapters, onRename, onE
             )}
           </div>
 
-          <input
+          <textarea
+            className="editor-comment"
+            rows={2}
             // 评价与弃坑原因合一：同一件事只保留一个输入框，符合用户直觉习惯
             key={reading.status === 'dropped' ? 'dropped' : 'normal'}
             ref={() => { saved.current.comment = reading.comment ?? reading.drop_reason ?? ''; }}
-            onInput={(e) => { draft.current.comment = (e.target as HTMLInputElement).value; }}
-            placeholder="一句话评价，比如「烂尾了别看」"
+            onInput={(e) => { draft.current.comment = (e.target as HTMLTextAreaElement).value; }}
+            placeholder="一句话评价，比如「烂尾了别看」（Shift+Enter 换行）"
             defaultValue={reading.comment ?? reading.drop_reason ?? ''}
             onBlur={(e) => {
               const val = e.target.value.trim() || null;
@@ -702,7 +704,6 @@ export function BookEditor({ bookId, onClose, onLinks, onChapters, onRename, onE
                 void saveStatus({ comment: val });
               }
             }}
-            style={{ width: '100%', marginTop: '.4rem' }}
           />
         </div>
 

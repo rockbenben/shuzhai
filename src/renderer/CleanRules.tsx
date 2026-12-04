@@ -88,26 +88,20 @@ export function CleanRules({ sampleBookId, onClose }: Props) {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" style={{ width: 'min(58rem, 100%)' }} onClick={(e) => e.stopPropagation()}>
-        <h2>正文净化</h2>
-        <p className="muted" style={{ margin: '0 0 0.8rem', fontSize: '0.85rem' }}>
-          净化是<strong>打开书的时候才套上去的</strong>——原始 txt 一个字节都不会改，随时可以关掉规则看原文。
-        </p>
-
-        {/*
-          * **规则表自己滚，别把预览挤到屏幕外面去。**
-          *
-          * 内置规则十条，一条三行（名字 + 说明 + 正则），整张表 1400px 高。
-          * 而这个弹窗的全部意义是 spec 要的那句「规则编辑时提供 diff 预览」——
-          * 实测 1280×720 下要往下滚 **808px** 才看得见预览，1920×1080 也要 448px。
-          * 也就是说**改规则和看效果永远不在同一屏**，和「调完要立刻看到结果的设置
-          * 摆在能看到结果的那个界面里」是同一条判据（纸色当初就是这么搬进阅读器的）。
-          */}
-        <section className="panel-section">
-        <div className="panel-section-head">
-          <h3>净化规则</h3>
+      <div className="modal tool-modal" style={{ width: 'min(58rem, 100%)' }} onClick={(e) => e.stopPropagation()}>
+        <div className="tool-head">
+          <h2>正文净化</h2>
+          <p className="muted tool-head-sub">
+            净化是<strong>打开书的时候才套上去的</strong>——原始 txt 一个字节都不会改，随时可以关掉规则看原文。
+          </p>
         </div>
-        <div style={{ maxHeight: '38vh', overflowY: 'auto' }}>
+
+        <div className="tool-body">
+          <section className="panel-section">
+            <div className="panel-section-head">
+              <h3>净化规则</h3>
+            </div>
+            <div style={{ maxHeight: '34vh', overflowY: 'auto' }}>
         <table>
           <thead>
             <tr>
@@ -254,16 +248,10 @@ export function CleanRules({ sampleBookId, onClose }: Props) {
         )}
           </>
         )}
-        </section>
+          </section>
+        </div>
 
-        {/* 真实书库上量出来的：预览里一有真的 diff 行，收尾那个键就掉到折叠线下面
-            109px。测试库那 8 本预览是空的，所以永远发现不了 */}
-        <div className="row modal-actions" style={{ justifyContent: 'flex-end' }}>
-          {/* ⚠️ **这个键只负责合上，改的每一项早就落库了**（`setting.set` / `clean.add`
-              是改的当下就发的）。所以写「关闭」不写「完成」——「完成」在暗示
-              「点了才算数」，用户拿 Esc 关掉时会怀疑自己的改动丢了。
-              同样是即时保存的面板，书库文件夹 / 章节怎么切 / 标签管理 / 重复的书
-              四处写的也都是「关闭」 */}
+        <div className="row modal-actions tool-foot" style={{ justifyContent: 'flex-end' }}>
           <button className="primary" onClick={onClose}>关闭</button>
         </div>
       </div>

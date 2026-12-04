@@ -229,6 +229,7 @@ export function searchFullText(db: DatabaseSync, query: string, limit = 200): Fu
   if (!isIndexed(db)) {
     throw new Error('还没有任何书建过正文索引。先按书名给一本书建索引，再搜正文。');
   }
+  if (limit === 0) return [];
 
   const titleOf = db.prepare(
     `select b.title as bookTitle, c.title as chapterTitle
@@ -240,8 +241,8 @@ export function searchFullText(db: DatabaseSync, query: string, limit = 200): Fu
   const trigram = [...q].length >= MIN_TRIGRAM;
   const rows = db.prepare(
     `select book_id as bookId, chapter_idx as chapterIdx, content from chapter_fts
-      where ${trigram ? 'chapter_fts match ?' : "content like ? escape '\\'"} limit ?`,
-  ).iterate(trigram ? ftsQuery(q) : likeArg(q), limit) as Iterable<{
+      where ${trigram ? 'chapter_fts match ?' : "content like ? escape '\\'"}`,
+  ).iterate(trigram ? ftsQuery(q) : likeArg(q)) as Iterable<{
     bookId: number;
     chapterIdx: number;
     content: string;
@@ -264,6 +265,7 @@ export function searchFullText(db: DatabaseSync, query: string, limit = 200): Fu
         snippet: makeSnippet(segment.text, match[0], 24, match.index),
         anchor: { offset: segment.offset + match.index, text: match[0] },
       });
+      if (hits.length === limit) return hits;
       break;
     }
   }

@@ -1124,9 +1124,24 @@ tbody tr:hover {
   font-size: 0.78rem;
 }
 .rate-comment,
+.editor-comment {
+  width: 100%;
+  min-height: 3.2rem;
+  max-height: 9rem;
+  resize: vertical;
+  field-sizing: content;
+  font-family: var(--say-font);
+  font-size: 0.92rem;
+  line-height: 1.6;
+}
+.rate-comment,
 .tag-picker-input {
   width: 100%;
   margin-bottom: 0.4rem;
+}
+.editor-comment {
+  margin-top: 0.4rem;
+  background: var(--panel);
 }
 /*
  * 一排可换行的 chip。**名字原来是 `.rate-tags`，中间改过一次叫 `.tag-picker`，
@@ -1186,11 +1201,39 @@ tbody tr:hover {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 8px;
-  max-height: 22rem;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--muted) 42%, transparent) transparent;
   padding: 0.2rem 0.55rem;
+}
+.modal.tool-modal {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  overflow: hidden;
+  padding: 0;
+  max-height: min(46rem, 90vh);
+}
+.tool-head {
+  padding: 0.9rem 1.25rem 0.7rem;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.tool-head h2 {
+  margin: 0;
+}
+.tool-head-sub {
+  margin: 0.35rem 0 0;
+  font-size: 0.85rem;
+}
+.tool-body {
+  overflow-y: auto;
+  padding: 0.8rem 1.25rem;
+  background: var(--bg);
+  scrollbar-width: thin;
+}
+.modal-actions.tool-foot {
+  position: static;
+  margin: 0;
+  padding: 0.7rem 1.25rem;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
 }
 .tag-mgr-row {
   padding: 0.32rem 0.2rem;
@@ -1838,6 +1881,10 @@ button.toc-more:hover {
     display: none;
   }
 
+  .modal.notes-drawer {
+    width: 100%;
+  }
+
   /* 轨不在两侧了，正文左右不用再让——**改这一个变量，滚动和翻页两个模式一起跟上** */
   .reader,
   .reader.immersive { --rail-clear: 1rem; }
@@ -2239,7 +2286,36 @@ button.toc-more:hover {
 /* 书内搜索：位置和别的右轨浮层共用 `.reader-pop`，这里只剩它自己的那点差别。
    原来是 `top: 3.2rem; right: 1rem`——右上角、还贴着窗口边而不是正文栏 */
 .find-panel {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
   max-height: min(60vh, 30rem);
+}
+.find-head {
+  flex: 0 0 auto;
+  padding: 0.6rem 0.75rem 0.5rem;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.find-head:last-child {
+  border-bottom: 0;
+}
+.find-input {
+  flex: 1;
+  min-width: 0;
+}
+.find-status {
+  font-size: 0.78rem;
+  margin: 0.4rem 0 0;
+}
+.find-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.45rem 0.55rem 0.5rem;
+  background: var(--bg);
+  scrollbar-width: thin;
 }
 .find-hit {
   display: block;
@@ -2254,6 +2330,28 @@ button.toc-more:hover {
 }
 .find-hit:hover {
   background: var(--bg);
+}
+.find-hit-card {
+  padding: 0.45rem 0.55rem;
+  margin-bottom: 0.3rem;
+  border-left: 2px solid var(--line);
+  border-radius: 0 5px 5px 0;
+  background: var(--panel);
+}
+.find-hit-card:last-child {
+  margin-bottom: 0;
+}
+.find-hit-card:hover {
+  border-left-color: var(--accent);
+  background: var(--panel);
+}
+.find-hit-chap {
+  font-size: 0.75rem;
+  margin-bottom: 0.15rem;
+}
+.find-hit-snippet {
+  line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 .reader-text h2 {
   font-size: 1.15em;
@@ -2359,55 +2457,137 @@ button.toc-more:hover {
 }
 
 /*
- * 弹窗顶部的标题区——**粘住**，是下面 `.modal-actions`（管底）的镜像。
+ * ── 笔记面板（书签与划线抽屉 / 我的笔记） ─────────────────────────
  *
- * 「我的笔记」面板按设计直接在 `.modal` 里铺 300 行、翻到底再铺一截，
- * 没有自己的内滚盒（AGENTS.md「HighlightsPanel」那条）。标题行 + 三档页签
- * + 搜索框不钉住的话，滚到第 300 条想换一档或改搜一个词，都得先滚回顶部。
- *
- * 负的 `top` 和 `margin-top` 抵掉 `.modal` 自己的 padding-top：静止时和改之前
- * 逐像素一致（内容仍从原来那条线开始），滚起来后这块底色盖住从下面滑过去的卡片。
+ * 阅读器里点开是靠右停靠的抽屉（`.notes-drawer`），书架上是居中宽弹窗（`.library-notes`）；
+ * 两者共用固定顶栏（`.notes-head`）、独立滚动正文（`.notes-body`）与固定底栏（`.notes-foot`），
+ * 底色统一使用实心 `--panel` / `--bg` token，让对比度测量与肉眼所见一致。
  */
-.notes-head {
-  position: sticky;
-  top: -1.1rem;
-  z-index: 2;
-  margin: -1.1rem 0 0.6rem;
-  padding: 1.1rem 0 0;
-  background: var(--bg);
+.modal-backdrop.notes-drawer-backdrop {
+  justify-content: flex-end;
+  align-items: stretch;
+  padding: 0;
+  background: rgb(0 0 0 / 24%);
 }
-.modal.library-notes { width: min(52rem, 100%); }
+.modal.notes-drawer {
+  width: min(31rem, 100%);
+  height: 100%;
+  max-height: 100%;
+  border-radius: 0;
+  border-right: 0;
+  border-top: 0;
+  border-bottom: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  overflow: hidden;
+  padding: 0;
+}
+.modal.library-notes {
+  width: min(56rem, 100%);
+  height: min(46rem, 100%);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  overflow: hidden;
+  padding: 0;
+}
+.notes-head {
+  position: static;
+  margin: 0;
+  padding: 0.85rem 1.25rem 0.65rem;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+.notes-body {
+  overflow-y: auto;
+  padding: 0.75rem 1.25rem;
+  background: var(--bg);
+  scrollbar-width: thin;
+}
+.modal-actions.notes-foot {
+  position: static;
+  margin: 0;
+  padding: 0.7rem 1.25rem;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
 .notes-title { align-items: baseline; flex-wrap: wrap; }
 .notes-count { margin-inline-start: auto; font-size: 0.8rem; }
-.notes-head .notes-query {
-  width: 100%;
-  min-width: 0;
-  min-height: 2.25rem;
-  margin: 0.45rem 0 0;
+.notes-search-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
 }
-.notes-organize {
+.notes-head .notes-query {
+  flex: 1;
+  min-width: 0;
+  min-height: 2.2rem;
+  margin: 0;
+}
+.notes-organize,
+.notes-book-bar,
+.notes-color-filter {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.35rem;
-  padding: 0.55rem 0;
+}
+.notes-organize-end {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
 }
 .notes-organize select {
   max-width: 12rem;
   font-size: 0.82rem;
 }
-.notes-group {
-  margin: 0.85rem 0 0.3rem;
-  padding-bottom: 0.35rem;
-  border-bottom: 1px solid var(--line);
-  font-size: 0.96rem;
+.notes-group-heading {
+  margin: 0.9rem 0 0.25rem;
+  font-size: 0.95rem;
 }
-.note-result {
+.notes-body > div:first-child > .notes-group-heading {
+  margin-top: 0.1rem;
+}
+.notes-group {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+  padding: 0.35rem 0.25rem;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  color: var(--fg);
+  font-weight: 600;
+  text-align: left;
+}
+.notes-group:hover {
+  background: var(--panel);
+}
+.notes-group-arrow {
+  font-size: 0.78rem;
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+.notes-group-count {
+  margin-inline-start: auto;
+  font-weight: 400;
+  font-size: 0.8rem;
+}
+.note-result,
+.note-item {
   display: flex;
   align-items: flex-start;
   gap: 0.65rem;
-  padding: 0.65rem 0.5rem;
+  padding: 0.8rem 0.4rem;
   border-bottom: 1px solid var(--line);
+}
+.note-result.compact {
+  padding: 0.45rem 0.4rem;
 }
 .note-result-content { flex: 1; min-width: 0; }
 .note-result .note-result-open {
@@ -2428,19 +2608,89 @@ button.toc-more:hover {
 .note-result-excerpt,
 .note-result-meta { display: block; }
 .note-result-text {
-  margin-bottom: 0.35rem;
+  margin-bottom: 0.45rem;
   font-family: var(--say-font);
   font-size: 1rem;
-  line-height: 1.55;
+  line-height: 1.7;
+  color: var(--fg);
+  white-space: pre-wrap;
+  text-wrap: pretty;
 }
-.note-result-excerpt { font-size: 0.85rem; line-height: 1.55; }
-.note-result-meta { margin-top: 0.3rem; font-size: 0.78rem; }
-.note-result-link { color: var(--accent); margin-inline-start: 0.75rem; }
+.note-quote {
+  display: block;
+  padding: 0.3rem 0.7rem;
+  border-left: 3px solid var(--quote-bar, var(--accent));
+  border-radius: 0 4px 4px 0;
+  background: var(--panel);
+  font-size: 0.86rem;
+  line-height: 1.6;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.note-result.compact .note-quote {
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.note-result-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.15rem 0.4rem;
+  margin-top: 0.4rem;
+  font-size: 0.78rem;
+}
+.note-result-link { color: var(--accent); margin-inline-start: 0.5rem; }
+.note-result-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.35rem;
+  align-items: center;
+}
 .note-result-tags {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0.3rem;
-  margin-top: 0.3rem;
+  margin-top: 0.35rem;
+}
+.note-tag-add {
+  border-style: dashed;
+  color: var(--muted);
+}
+.note-tag-adder {
+  margin-top: 0.35rem;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.note-editor-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-top: 0.35rem;
+  width: 100%;
+}
+.note-editor {
+  width: 100%;
+  min-height: 3.4rem;
+  max-height: 10rem;
+  resize: vertical;
+  field-sizing: content;
+  font-family: var(--say-font);
+  font-size: 0.94rem;
+  line-height: 1.6;
+  background: var(--panel);
+}
+.note-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.35rem;
 }
 
 /*
@@ -2874,11 +3124,15 @@ button.toc-more:hover {
 .review-head { font-size: .92rem; font-weight: 600; margin: 0 0 .3rem; }
 .review-say {
   width: 100%;
+  min-height: 3.4rem;
+  max-height: 10rem;
   resize: vertical;
-  font-family: var(--read-font, inherit);
-  /* 比正文小一号：它是便条不是正文，但要一眼看出是同一支笔写的 */
+  field-sizing: content;
+  font-family: var(--say-font);
+  /* 比正文小一号：它是便条不是正文，但要与书评/批注同一支笔 */
   font-size: max(.9rem, calc(var(--read-size, 1rem) * 0.8));
-  line-height: 1.6;
+  line-height: 1.65;
+  text-wrap: pretty;
 }
 .review-foot {
   display: flex;
@@ -2917,28 +3171,55 @@ button.toc-more:hover {
   position: absolute;
   z-index: 7;
   max-width: min(24rem, 60vw);
-  padding: .5rem .6rem;
+  padding: 0.6rem 0.75rem;
   display: flex;
   flex-direction: column;
-  gap: .4rem;
+  gap: 0.45rem;
   /* 左边一条竖线，指回它属于的那句话——**它是批注，不是又一个浮层** */
-  border-left: 3px solid var(--accent);
+  border-left: 3px solid var(--note-color, var(--accent));
   /* 纸和卡片的底色几乎一样，不托一下就糊在正文里 */
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18), 0 2px 8px rgba(0, 0, 0, 0.08);
 }
+.note-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-bottom: 0.3rem;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.78rem;
+}
+.note-pick-excerpt {
+  font-size: 0.8rem;
+  max-width: 22rem;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.note-pick-bar,
+.note-pick-colors {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.note-pick-label {
+  font-size: 0.8rem;
+}
 .note-say {
   margin: 0;
-  font-family: var(--read-font, inherit);
-  font-size: max(.86rem, calc(var(--read-size, 1rem) * 0.76));
-  line-height: 1.55;
+  font-family: var(--say-font);
+  font-size: max(0.9rem, calc(var(--read-size, 1rem) * 0.8));
+  line-height: 1.65;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 .note-keys {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: .4rem;
+  gap: 0.4rem;
 }
 
 

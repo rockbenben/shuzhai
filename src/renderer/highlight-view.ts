@@ -22,6 +22,14 @@ export const HL_COLORS: Record<HighlightColor, string> = {
   pink: 'rgba(220, 110, 160, .32)',
 };
 
+/** 实心色点 / 引文左侧色条（与 `HL_COLORS` 一一对应，仅此一份） */
+export const HL_DOT: Record<HighlightColor, string> = {
+  yellow: '#dcb428',
+  green: '#50b46e',
+  blue: '#5a96dc',
+  pink: '#dc6ea0',
+};
+
 /**
  * 按颜色名取底色。
  *
@@ -30,6 +38,9 @@ export const HL_COLORS: Record<HighlightColor, string> = {
  * 写库那一头（`addHighlight` / `setColor`）该校验的照旧校验。
  */
 export const 底色 = (c: string): string => HL_COLORS[c as HighlightColor] ?? HL_COLORS.yellow;
+
+/** 按颜色名取实心色，认不出的退回黄色（同 `底色`） */
+export const 实色 = (c: string): string => HL_DOT[c as HighlightColor] ?? HL_DOT.yellow;
 
 /**
  * 每种颜色**代表什么**——三个阅读界面和笔记面板共用这一份。

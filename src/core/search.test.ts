@@ -128,6 +128,19 @@ test('全库搜索片段和落点对应同一处可见命中', async () => {
   assert.deepEqual(searchFullText(db, 'Beacon.png'), [], '插图地址不是可定位的正文');
 });
 
+test('全库搜索的名额只计算正文命中', () => {
+  const insert = db.prepare('insert into chapter_fts(content, book_id, chapter_idx) values(?, 1, ?)');
+  for (let idx = 0; idx < 200; idx++) insert.run('<img src="https://beacon.example/cover.png">', idx);
+  insert.run('The lighthouse beacon lit the coast.', 200);
+  insert.run('Another beacon shone from the cliff.', 201);
+
+  for (const query of ['beacon', 'be']) {
+    assert.deepEqual(searchFullText(db, query).map((hit) => hit.chapterIdx), [200, 201]);
+    assert.deepEqual(searchFullText(db, query, 1).map((hit) => hit.chapterIdx), [200]);
+    assert.deepEqual(searchFullText(db, query, 0), []);
+  }
+});
+
 test('两个字的查询也必须搜得到（trigram 搜不了，得回落 LIKE）', async () => {
   await buildIndex(db, cache);
   // 这条是这个模块存在的理由：trigram 要求 ≥3 字，直接用它的话

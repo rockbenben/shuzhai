@@ -16,7 +16,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { COLORS } from '../core/highlight-data.ts';
-import { HL_COLORS, 划线样式 } from './highlight-view.ts';
+import { HL_COLORS, HL_DOT, 实色, 划线样式 } from './highlight-view.ts';
 
 /** 从那段 CSS 里挑出某个键的一条规则 */
 const 规则 = (css: string, key: string): string | null => {
@@ -57,4 +57,10 @@ test('划线样式：不许再有一个不带颜色的 note 键', () => {
    */
   const css = 划线样式();
   assert.equal(规则(css, 'note'), null, '又出现了一个不带颜色的 note 键');
+});
+
+test('实色映射：四色与 COLORS 对齐，认不出的颜色退回黄色', () => {
+  assert.deepEqual(Object.keys(HL_DOT).sort(), [...COLORS].sort());
+  assert.equal(实色('blue'), HL_DOT.blue);
+  assert.equal(实色('unknown'), HL_DOT.yellow);
 });

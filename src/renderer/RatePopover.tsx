@@ -207,13 +207,19 @@ export function RatePopover({ bookId, bookTitle, rating, comment, tags, onChange
 
       <StarRating value={stars} hover={hover} onHover={setHover} onChange={setStar} />
 
-      <input
+      <textarea
         className="rate-comment"
-        placeholder="一句话评价，比如「烂尾了别看」"
+        rows={2}
+        placeholder="一句话评价，比如「烂尾了别看」（Shift+Enter 换行）"
         value={text}
         onChange={(e) => setText(e.target.value)}
         onBlur={() => { if (text !== (comment ?? '')) void save({ comment: text || null }); }}
-        onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur(); }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            e.currentTarget.blur();
+          }
+        }}
       />
 
       {/* 打标签 / 摘标签和编辑弹窗里是**同一份**（`TagPicker.tsx`）。

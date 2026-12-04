@@ -127,9 +127,9 @@ step('划上了', 划.length === 1 && 划[0].color === 'blue', JSON.stringify(�
 await ev(`document.querySelector('.reader-text mark')?.click()`);
 step('点划线开出笔记卡', await until("!!document.querySelector('.note-pop')"));
 await ev(`[...document.querySelectorAll('.note-pop button')].find(b=>b.textContent.trim()==='写笔记')?.click()`);
-await until("!!document.querySelector('.note-pop input')");
-await ev(`(() => { const i=document.querySelector('.note-pop input'); if(!i) return 0;
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'走查写的笔记');
+await until("!!document.querySelector('.note-pop textarea')");
+await ev(`(() => { const i=document.querySelector('.note-pop textarea'); if(!i) return 0;
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(i,'走查写的笔记');
   i.dispatchEvent(new Event('input',{bubbles:true}));
   i.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})); return 1; })()`);
 await wait(900);
@@ -177,10 +177,30 @@ await rpc('convert.set', { bookId: 本.id, mode: 'off' });
 /* ── ⑥ 回书架，从「我的笔记」跨书找到它 ────────────────── */
 await ev(`[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='书架')?.click()`);
 await until("!!document.querySelector('.wall')");
+const 批量书签 = (await rpc('bookmark.add', { bookId: 本.id, chapterIdx: 0, note: '批量走查书签' })).r;
 await until(`[...document.querySelectorAll('.nav-tool')].some(b=>b.textContent.trim()==='我的笔记')`);
 await ev(`[...document.querySelectorAll('.nav-tool')].find(b=>b.textContent.trim()==='我的笔记')?.click()`);
 step('从书架开得出「我的笔记」', await until("!!document.querySelector('.modal')"));
-step('全库那一档里有它', await ev(`(document.querySelector('.modal')?.textContent||'').includes('走查写的笔记')`));
+step('全库那一档里有它', await until(`(document.querySelector('.modal')?.textContent||'').includes('走查写的笔记')`));
+
+const 笔记按钮 = (label) =>
+  `[...document.querySelectorAll('.library-notes button')].find(b => b.textContent.trim() === ${JSON.stringify(label)})`;
+for (const label of ['按颜色', '多选', '选这一屏']) await ev(`${笔记按钮(label)}?.click()`);
+step('两组展开时选中两条', await ev(`${笔记按钮('删掉 2 条')}?.disabled === false`));
+await ev(`${笔记按钮('全部折叠')}?.click()`);
+step('全部折叠后不能选中或删除笔记', await ev(
+  `${笔记按钮('选这一屏')}?.disabled === true && ${笔记按钮('删掉 0 条')}?.disabled === true`));
+await ev(`[...document.querySelectorAll('.notes-group')].find(b => b.textContent.includes('书签'))?.click()`);
+step('只展开书签组时，批量计数只算这一条', await ev(`${笔记按钮('删掉 1 条')}?.disabled === false`));
+await ev(`${笔记按钮('选这一屏')}?.click()`);
+await ev(`${笔记按钮('删掉 1 条')}?.click()`);
+await until(`!${笔记按钮('退出多选')}`);
+const 剩余书签 = (await rpc('bookmark.list', { bookId: 本.id })).r ?? [];
+const 剩余划线 = (await rpc('highlight.list', { bookId: 本.id })).r ?? [];
+step('批量删除只删除展开的书签，折叠的划线仍在',
+  !!批量书签 && 剩余书签.every((m) => m.id !== 批量书签.id) && 剩余划线.some((h) => h.id === 划[0].id));
+await ev(`${笔记按钮('按书')}?.click()`);
+await until(`(document.querySelector('.library-notes')?.textContent||'').includes('走查写的笔记')`);
 await ev(`[...document.querySelectorAll('.modal button')].find(x=>(x.textContent||'').includes('走查写的笔记'))?.click()`);
 step('点一条能跳回那本书', await until("!!document.querySelector('.reader-text')", 20000));
 

@@ -95,57 +95,67 @@ export function FindInBook({ 搜, onJump, onClose, 上限, 层Ref }: Props) {
 
   return (
     <div className="reader-pop find-panel" aria-label="书内搜索" ref={层Ref} onClick={(e) => e.stopPropagation()}>
-      <div className="row">
-        <input
-          ref={input}
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
-            if (e.key === 'Enter') void search();
-            if (e.key === 'Escape') { e.preventDefault(); onClose(); }
-          }}
-          placeholder="在这本书里找一段话"
-          style={{ flex: 1 }}
-        />
-        <button onClick={() => void search()} disabled={busy || !q.trim()}
-          title={busy ? undefined : '先打几个字'}>
-          {busy ? '搜索中…' : '搜索'}
-        </button>
-        {/* 裸一个 × 的话，读屏念出来是「×」——这个仓库有条通则：
-            **能点的图形要带名字**（`docs/lessons.md`「色块按钮要带名字」那一节） */}
-        {/* ⚠️ `aria-label` 不能省：`find.mjs` 靠「面板里那颗带 aria-label 的键」认出口
-            （改文案那次飘的是 title，这一轮飘的是它——**探针按界面属性匹配，属性就是接口**）。
-            可见文字是「收起」，和另外几层同一个词。 */}
-        <button className="quiet" onClick={onClose} aria-label="收起书内搜索" title="收起这一层">收起</button>
+      <div className="find-head">
+        <div className="row" style={{ gap: '.35rem' }}>
+          <input
+            ref={input}
+            className="search-box find-input"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
+              if (e.key === 'Enter') void search();
+              if (e.key === 'Escape') { e.preventDefault(); onClose(); }
+            }}
+            placeholder="在这本书里找一段话"
+          />
+          <button
+            className="primary mini"
+            onClick={() => void search()}
+            disabled={busy || !q.trim()}
+            title={busy ? undefined : '先打几个字'}
+          >
+            {busy ? '搜索中…' : '搜索'}
+          </button>
+          {/* 裸一个 × 的话，读屏念出来是「×」——这个仓库有条通则：
+              **能点的图形要带名字**（`docs/lessons.md`「色块按钮要带名字」那一节） */}
+          {/* ⚠️ `aria-label` 不能省：`find.mjs` 靠「面板里那颗带 aria-label 的键」认出口
+              （改文案那次飘的是 title，这一轮飘的是它——**探针按界面属性匹配，属性就是接口**）。
+              可见文字是「收起」，和另外几层同一个词。 */}
+          <button className="quiet mini" onClick={onClose} aria-label="收起书内搜索" title="收起这一层">收起</button>
+        </div>
+
+        {hits !== null && (
+          <p className="muted find-status">
+            {hits.length === 0
+              ? '没有找到'
+              : 上限 && hits.length >= 上限
+                ? `命中很多，只列了前 ${上限} 处——换个更长的词能少一些`
+                : `命中 ${hits.length} 处`}
+          </p>
+        )}
       </div>
 
-      {hits !== null && (
-        <p className="muted" style={{ fontSize: '0.8rem', margin: '0.4rem 0 0.2rem' }}>
-          {hits.length === 0
-            ? '没有找到'
-            : 上限 && hits.length >= 上限
-              ? `命中很多，只列了前 ${上限} 处——换个更长的词能少一些`
-              : `命中 ${hits.length} 处`}
-        </p>
+      {hits && hits.length > 0 && (
+        <div className="find-body">
+          {hits.map((h, i) => (
+            <button key={i} className="find-hit find-hit-card" onClick={() => { onJump(h, 结果的词); onClose(); }}>
+              <div className="muted find-hit-chap">{h.chapterTitle}</div>
+              <div className="find-hit-snippet">
+                {h.snippet.split(/(【[^】]*】)/).map((part, j) =>
+                  part.startsWith('【') ? (
+                    <mark key={j} style={{ background: 'transparent', color: 'var(--accent)', fontWeight: 600 }}>
+                      {part.slice(1, -1)}
+                    </mark>
+                  ) : (
+                    <span key={j}>{part}</span>
+                  ),
+                )}
+              </div>
+            </button>
+          ))}
+        </div>
       )}
-
-      {hits?.map((h, i) => (
-        <button key={i} className="find-hit" onClick={() => { onJump(h, 结果的词); onClose(); }}>
-          <div className="muted" style={{ fontSize: '0.75rem' }}>{h.chapterTitle}</div>
-          <div>
-            {h.snippet.split(/(【[^】]*】)/).map((part, j) =>
-              part.startsWith('【') ? (
-                <mark key={j} style={{ background: 'transparent', color: 'var(--accent)', fontWeight: 600 }}>
-                  {part.slice(1, -1)}
-                </mark>
-              ) : (
-                <span key={j}>{part}</span>
-              ),
-            )}
-          </div>
-        </button>
-      ))}
     </div>
   );
 }

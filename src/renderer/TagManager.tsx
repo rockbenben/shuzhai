@@ -89,129 +89,117 @@ export function TagManager({ onClose }: { onClose: (changed: boolean) => void })
 
   return (
     <div className="modal-backdrop" onClick={() => onClose(changed)}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h2>标签管理</h2>
-        {/* 一个标签都没有时不讲「改名即合并」——那是有标签之后才用得上的规矩。
-            空状态该说的是**下一步去哪儿**，不是这里的操作语义 */}
-        {merging && (
-          <div className="card tag-mgr-merge">
-            <div style={{ fontSize: '0.9rem', marginBottom: '.4rem' }}>
-              <strong>「{merging.into.name}」已经有了。</strong>
-              <span className="muted">
-                　改成它就是把这两个标签并成一个：「{merging.from.name}」
-                {merging.from.count} 本 +「{merging.into.name}」{merging.into.count} 本，两边都打过的书只算一次。<strong>合并不能撤销。</strong>
-              </span>
-            </div>
-            <div className="row" style={{ gap: '.4rem' }}>
-              <button className="danger" onClick={() => void doRename(merging.from, merging.into.name)}>
-                确认合并
-              </button>
-              <button onClick={() => setMerging(null)}>取消</button>
-            </div>
-          </div>
-        )}
-        {tags.length > 0 && (
-          <p className="muted" style={{ margin: '0 0 0.8rem', fontSize: '0.85rem' }}>
-            共 {tags.length} 个标签。<strong>改成一个已经存在的名字就是合并</strong>——两个标签的书会并到一起，两边都打过的书只算一次。
-          </p>
-        )}
-
-        {/*
-          * **搜一下，不然合并这条路走不通。**
-          *
-          * 这个弹窗存在的唯一理由是把「玄幻 / 玄幻小说」这种手打出来的分裂并回去，
-          * 而 `listTags` 是**按书数降序**排的——两个变体的书数几乎不可能一样，
-          * 于是它们在列表里根本不挨着。实测 100 个标签时是 101 行平铺，
-          * 没有搜索、没有排序：要合并就得从头翻，翻到再往回找另一个。
-          * 排序本身没错（标签选择器那边「常用的在前」是对的），
-          * 缺的是**按名字把变体聚到一起**的办法。
-          */}
-        {tags.length > 8 && (
-          <input
-            className="search-box"
-            type="search"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="搜标签名。想合并就搜那个词，几个变体会一起出来"
-            style={{ width: '100%', marginBottom: '.65rem' }}
-          />
-        )}
-
-        {error && <p className="danger">{error}</p>}
-
-        <div className="tag-mgr-list">
-          {shown.map((t) => (
-            <div key={t.id} className="row tag-mgr-row">
-              {editing === t.id ? (
-                <input
-                  autoFocus
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onBlur={() => void rename(t)}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing) return;
-                    if (e.key === 'Enter') e.currentTarget.blur();
-                    // preventDefault 是给 App 那个「Esc 关掉最上面一层」看的：
-                    // 不挡的话按一次 Esc 既取消了改名、又把整个标签管理关掉
-                    if (e.key === 'Escape') { e.preventDefault(); setEditing(null); }
-                  }}
-                  style={{ flex: 1 }}
-                />
-              ) : (
-                <button
-                  className="tag-mgr-name"
-                  onClick={() => { setEditing(t.id); setDraft(t.name); }}
-                  title="点一下改名"
-                >
-                  {t.name}
-                </button>
-              )}
-              <span className="tag-mgr-bar" aria-hidden="true">
-                <i style={{ width: `${Math.max(4, Math.round((100 * t.count) / maxCount))}%` }} />
-              </span>
-              <span className="muted tag-mgr-count">
-                {t.count} 本
-              </span>
-              {/*
-                * **删除要问一次。** 一个打在几百本书上的标签，点一下就全摘了，
-                * 而这件事**没有撤销**（`book_tag` 的行没了就是没了，也没有日志）。
-                * 用两段式而不是 `window.confirm`：原生模态框和这个应用自己的
-                * 内联确认不是一套，而且会挡住自动化（本文件早写过这条）。
-                */}
-              {confirming === t.id ? (
-                <>
-                  <button
-                    className="danger"
-                    onClick={() => void remove(t)}
-                    title="这个标签会从所有书上摘掉，不能撤销"
-                  >
-                    确认删除（{t.count} 本书上摘掉）
-                  </button>
-                  <button onClick={() => setConfirming(null)}>取消</button>
-                </>
-              ) : (
-                <button
-                  className="danger"
-                  onClick={() => setConfirming(t.id)}
-                  title="删掉这个标签，以及它在所有书上的关联"
-                >
-                  删除
-                </button>
-              )}
-            </div>
-          ))}
-          {tags.length === 0 && (
-            <p className="muted" style={{ margin: 0 }}>
-              还没有任何标签。搜出一批书再「批量打标签」，或者用「按书名打标签」从书名里挖词。
+      <div className="modal tool-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="tool-head">
+          <h2>标签管理</h2>
+          {/* 一个标签都没有时不讲「改名即合并」——那是有标签之后才用得上的规矩。
+              空状态该说的是**下一步去哪儿**，不是这里的操作语义 */}
+          {tags.length > 0 && (
+            <p className="muted tool-head-sub">
+              共 {tags.length} 个标签。<strong>改成一个已经存在的名字就是合并</strong>——两个标签的书会并到一起，两边都打过的书只算一次。
             </p>
           )}
-          {tags.length > 0 && shown.length === 0 && (
-            <p className="muted" style={{ margin: 0 }}>没有名字里带「{q.trim()}」的标签。</p>
+
+          {tags.length > 8 && (
+            <input
+              className="search-box"
+              type="search"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="搜标签名。想合并就搜那个词，几个变体会一起出来"
+              style={{ width: '100%', marginTop: '.55rem' }}
+            />
           )}
         </div>
 
-        <div className="row modal-actions" style={{ marginTop: '.9rem', justifyContent: 'flex-end' }}>
-          <button onClick={() => onClose(changed)}>关闭</button>
+        <div className="tool-body">
+          {merging && (
+            <div className="card tag-mgr-merge">
+              <div style={{ fontSize: '0.9rem', marginBottom: '.4rem' }}>
+                <strong>「{merging.into.name}」已经有了。</strong>
+                <span className="muted">
+                  　改成它就是把这两个标签并成一个：「{merging.from.name}」{merging.from.count} 本 +「{merging.into.name}」{merging.into.count} 本，两边都打过的书只算一次。<strong>合并不能撤销。</strong>
+                </span>
+              </div>
+              <div className="row" style={{ gap: '.4rem' }}>
+                <button className="danger" onClick={() => void doRename(merging.from, merging.into.name)}>
+                  确认合并
+                </button>
+                <button onClick={() => setMerging(null)}>取消</button>
+              </div>
+            </div>
+          )}
+
+          {error && <p className="danger">{error}</p>}
+
+          <div className="tag-mgr-list">
+            {shown.map((t) => (
+              <div key={t.id} className="row tag-mgr-row">
+                {editing === t.id ? (
+                  <input
+                    autoFocus
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onBlur={() => void rename(t)}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing) return;
+                      if (e.key === 'Enter') e.currentTarget.blur();
+                      // preventDefault 是给 App 那个「Esc 关掉最上面一层」看的：
+                      // 不挡的话按一次 Esc 既取消了改名、又把整个标签管理关掉
+                      if (e.key === 'Escape') { e.preventDefault(); setEditing(null); }
+                    }}
+                    style={{ flex: 1 }}
+                  />
+                ) : (
+                  <button
+                    className="tag-mgr-name"
+                    onClick={() => { setEditing(t.id); setDraft(t.name); }}
+                    title="点一下改名"
+                  >
+                    {t.name}
+                  </button>
+                )}
+                <span className="tag-mgr-bar" aria-hidden="true">
+                  <i style={{ width: `${Math.max(4, Math.round((100 * t.count) / maxCount))}%` }} />
+                </span>
+                <span className="muted tag-mgr-count">
+                  {t.count} 本
+                </span>
+                {confirming === t.id ? (
+                  <>
+                    <button
+                      className="danger"
+                      onClick={() => void remove(t)}
+                      title="这个标签会从所有书上摘掉，不能撤销"
+                    >
+                      确认删除（{t.count} 本书上摘掉）
+                    </button>
+                    <button onClick={() => setConfirming(null)}>取消</button>
+                  </>
+                ) : (
+                  <button
+                    className="danger"
+                    onClick={() => setConfirming(t.id)}
+                    title="删掉这个标签，以及它在所有书上的关联"
+                  >
+                    删除
+                  </button>
+                )}
+              </div>
+            ))}
+            {tags.length === 0 && (
+              <p className="muted" style={{ margin: 0 }}>
+                还没有任何标签。搜出一批书再「批量打标签」，或者用「按书名打标签」从书名里挖词。
+              </p>
+            )}
+            {tags.length > 0 && shown.length === 0 && (
+              <p className="muted" style={{ margin: 0 }}>没有名字里带「{q.trim()}」的标签。</p>
+            )}
+          </div>
+        </div>
+
+        <div className="row modal-actions tool-foot" style={{ justifyContent: 'flex-end' }}>
+          <button className="primary" onClick={() => onClose(changed)}>关闭</button>
         </div>
       </div>
     </div>

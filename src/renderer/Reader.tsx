@@ -5,9 +5,9 @@ import { ReviewCard, useReview } from './ReviewCard.tsx';
 import { useAnchored, use浮层焦点 } from './anchor.ts';
 import { ReadSettingsPanel } from './ReadSettings.tsx';
 import { TtsLayer, useSleepTimer } from './TtsLayer.tsx';
-import { 底色, use色名 } from './highlight-view.ts';
-import { NoteCard } from './NoteCard.tsx';
-import { COLORS } from '../core/highlight-data.ts';
+import { 底色, 实色 } from './highlight-view.ts';
+import { HighlightPickCard, NoteCard } from './NoteCard.tsx';
+import type { HighlightColor } from '../core/highlight-data.ts';
 /* ⚠️ **引 core 那一份，别手抄。** 这儿原来是个只有两列的 `Bookmark`，
    而 `bookmark.list` 返回的是整行——`dup-decls.mjs` 当场报
    「同一个 rpc 两种返回类型」（查看器那半也要用它，两份必然分叉） */
@@ -224,8 +224,6 @@ function BodyImage({ src }: { src: string }) {
 }
 
 export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOpenBook, onEdit, onChapters, modalOpen = false, onExit }: Props) {
-  /** 每种颜色代表什么，用户自己定。见 `highlight-view.ts` 的 `use色名` */
-  const 色名 = use色名();
   /** 「试着重新对上」跑着没有 / 跑完说了什么。**结果要照实说三个数**，见那个按钮 */
   const [正在对, set正在对] = useState(false);
   const [对完, set对完] = useState<string | null>(null);
@@ -435,7 +433,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
       /** 这张卡该开在哪儿（相对 `.reader-main`）。判据同下面那个 `贴着` */
       at: { top: number; 锚顶: number; left: number } } | null
   >(null);
-  const [noteDraft, setNoteDraft] = useState<string | null>(null);
+  const [noteWriting, setNoteWriting] = useState(false);
   /**
    * 正在查看的那条带笔记的划线，**连同它该开在哪儿**。
    *
@@ -1241,22 +1239,25 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
   }, [bookId, idx]);
 
   /**
-   * 划线 + 一句笔记，一起存下来。**回车和「记下来」那个键走的是这一份**——
-   * 原来只有回车那条路，逻辑整个内联在 `onKeyDown` 里，加个键就得抄一遍。
+   * 存一条新划线（带或不带笔记）。
    */
-  const 记下来 = useCallback(async () => {
-    if (!pending || !noteDraft?.trim()) return;
+  const 存划线 = useCallback(async (color: HighlightColor, note?: string) => {
+    if (!pending) return;
     await rpc('highlight.add', {
-      bookId, chapterIdx: pending.chapterIdx,
-      charOffset: pending.offset, length: pending.length,
-      excerpt: pending.text, note: noteDraft,
+      bookId,
+      chapterIdx: pending.chapterIdx,
+      charOffset: pending.offset,
+      length: pending.length,
+      excerpt: pending.text,
+      color,
+      ...(note?.trim() ? { note: note.trim() } : {}),
     });
     readingActivity();
-    setNoteDraft(null);
+    setNoteWriting(false);
     setPending(null);
     window.getSelection()?.removeAllRanges();
     await reloadMarks(pending.chapterIdx);
-  }, [pending, noteDraft, bookId, reloadMarks, readingActivity]);
+  }, [pending, bookId, reloadMarks, readingActivity]);
 
   /**
    * 窗口里每一章都要把划线核对一遍（`highlight.resolve` 会说它漂没漂）。
@@ -1533,9 +1534,9 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
     /*
      * ⚠️ **正在写笔记的时候不收。** 那张卡里有个打了一半的输入框，
      * 滚一下就把它连同字一起收掉，是这个仓库最忌讳的那种「悄悄丢用户打的字」。
-     * 还没开始写（`noteDraft === null`）才跟着滚收掉。
+     * 还没开始写（`!noteWriting`）才跟着滚收掉。
      */
-    const 要收选区 = !!pending && noteDraft === null;
+    const 要收选区 = !!pending && !noteWriting;
     if (!要收笔记 && !要收选区) return;
     const box = bodyRef.current;
     if (!box) return;
@@ -1545,7 +1546,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
     };
     box.addEventListener('scroll', 收, { passive: true });
     return () => box.removeEventListener('scroll', 收);
-  }, [openMark, pending, noteDraft]);
+  }, [openMark, pending, noteWriting]);
   useEffect(() => setOpenMark(null), [idx]);
 
   const shown = useMemo(
@@ -1742,7 +1743,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
     if (which !== '朗读') setTtsOpen(false);
     // 划过的那一段和点开的那条笔记也是浮在正文上的东西，一并收掉
     setPending(null);
-    setNoteDraft(null);
+    setNoteWriting(false);
     setOpenMark(null);
     if (which === '目录') setTocOpen(true);
     if (which === '设置') setPanel(true);
@@ -2138,91 +2139,17 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
              和笔记卡同一层（`.reader-main`）：`.reader-body` 在翻页模式下带着
              `clip-path`，会连着裁掉所有后代。 */
           <div
-            className="note-pop card" role="dialog" aria-label="刚划的这一段"
+            className="note-pop note-pick card" role="dialog" aria-label="刚划的这一段"
             ref={贴住}
             data-anchor-top={pending.at.锚顶}
-            style={{
-              top: pending.at.top,
-              left: pending.at.left,
-              /* ⚠️ `.note-pop` 那条 CSS 是 `flex-direction: column`（笔记卡竖排），
-                 这张卡要横排，得显式写回来——不写的话四个色块会竖着叠成一列 */
-              flexDirection: 'row',
-              alignItems: 'center',
-              flexWrap: 'wrap',
-              gap: '.4rem',
-            }}
+            style={{ top: pending.at.top, left: pending.at.left }}
           >
-            <span className="muted" style={{ fontSize: '0.8rem', maxWidth: '18rem', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
-              「{pending.text}」
-            </span>
-            {/* **四个色块前面要有个动词。** 光四个圆点谁也看不出点下去会发生什么——
-                颜色是次要的选择，「划线」才是这一行在干的事 */}
-            <span style={{ fontSize: '0.82rem' }}>划线</span>
-            {/* **每个色块要说出它代表什么。** 原来四个 title 都是同一句
-                「用这个颜色划线」——那四个圆点对读屏就是四个一模一样的按钮，
-                而颜色恰恰是划线唯一的分类轴。名字用户自己定，见 `use色名` */}
-            {COLORS.map((c) => (
-              <button
-                key={c}
-                aria-label={'用「' + 色名[c] + '」划线'}
-                title={色名[c]}
-                onClick={() => void (async () => {
-                  await rpc('highlight.add', {
-                    bookId, chapterIdx: pending.chapterIdx,
-                    charOffset: pending.offset, length: pending.length,
-                    excerpt: pending.text, color: c,
-                  });
-                  readingActivity();
-                  setPending(null);
-                  window.getSelection()?.removeAllRanges();
-                  await reloadMarks(pending.chapterIdx);
-                })()}
-                style={{ background: 底色(c), width: '1.6rem', height: '1.6rem', padding: 0 }}
-              />
-            ))}
-            {noteDraft === null ? (
-              <button onClick={() => setNoteDraft('')}>划线并写笔记</button>
-            ) : (
-              <>
-                <input
-                  autoFocus
-                  value={noteDraft}
-                  onChange={(e) => setNoteDraft(e.target.value)}
-                  placeholder="记一句：为什么划这里"
-                  style={{ width: '14rem' }}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing) return;
-                    // Escape 清空笔记草稿，退出输入
-                    if (e.key === 'Escape') {
-                      e.preventDefault();
-                      setNoteDraft(null);
-                      return;
-                    }
-                    // 中文输入法选词的回车是确认候选词，不是提交
-                    if (e.key !== 'Enter') return;
-                    // 空笔记不存
-                    if (!noteDraft.trim()) return;
-                    void 记下来();
-                  }}
-                />
-                {/*
-                  * ⚠️ **这个键原来没有，只能靠回车。** 那时这一排上两个键都是「不要」
-                  * （不写笔记 / 取消），唯一能保存的动作没有任何可见的入口——
-                  * 而**查看器那边一直有**（`FileViewer.tsx` 的「记下来」）。
-                  * 两个阅读界面在同一件事上分叉，这个仓库抓到过三次。
-                  */}
-                <button className="primary" disabled={!noteDraft.trim()} onClick={() => void 记下来()}
-                  title="先写一句笔记">
-                  记下来
-                </button>
-                {/* **写的是它干什么，不是「算了」**：旁边那个「取消」是连划线一起不要，
-                    两个都叫「算了」式的词、作用范围却不同，挨在一起最容易点错 */}
-                <button onClick={() => setNoteDraft(null)}>不写笔记</button>
-              </>
-            )}
-            <button onClick={() => { setNoteDraft(null); setPending(null); window.getSelection()?.removeAllRanges(); }}>
-              取消
-            </button>
+            <HighlightPickCard
+              摘录={pending.text}
+              存划线={存划线}
+              取消={() => { setNoteWriting(false); setPending(null); window.getSelection()?.removeAllRanges(); }}
+              写笔记状态变化={setNoteWriting}
+            />
           </div>
         )}
 
@@ -2239,7 +2166,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
             className="note-pop card" role="dialog" aria-label="这条划线的笔记"
             ref={贴住}
             data-anchor-top={openMark.at.锚顶}
-            style={{ top: openMark.at.top, left: openMark.at.left }}
+            style={{ top: openMark.at.top, left: openMark.at.left, '--note-color': 实色(openMark.mark.color) } as CSSProperties}
           >
             {/* 卡片里面**两个阅读界面共用一份**（`NoteCard`）：看笔记、写笔记、
                 换颜色、删。往哪儿贴是这边自己的事（`贴住`），那部分不共用 */}

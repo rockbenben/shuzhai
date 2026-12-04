@@ -951,10 +951,10 @@ const cardOf2 = (id) => `document.querySelector('.book[data-book-id="${id}"]')`;
       if (b) b.click();
       return 1;
     })()`);
-    const 弹窗开了 = await until("[...document.querySelectorAll('.modal input')].some(x => /一句话/.test(x.placeholder || ''))");
+    const 弹窗开了 = await until("[...document.querySelectorAll('.modal :is(textarea,input)')].some(x => /一句话/.test(x.placeholder || ''))");
     const 话 = '编辑弹窗里按 Esc 之前写的';
     await ev(setInput(
-      "[...document.querySelectorAll('.modal input')].find(x => /一句话/.test(x.placeholder || ''))",
+      "[...document.querySelectorAll('.modal :is(textarea,input)')].find(x => /一句话/.test(x.placeholder || ''))",
       话,
     ));
     await wait(300);
@@ -1082,7 +1082,7 @@ const cardOf2 = (id) => `document.querySelector('.book[data-book-id="${id}"]')`;
       await ev("(() => { const x=[...document.querySelectorAll('.reader-tools button')].find(t=>t.textContent.includes('书签划线')); if(x) x.click(); return 1; })()");
       await until("!!document.querySelector('.modal')");
       await ev("(() => { const x=[...document.querySelectorAll('.modal button')].find(t=>/写笔记|改笔记/.test(t.textContent)); if(x) x.click(); return !!x; })()");
-      await until("!!document.querySelector('.modal input')");
+      await until("!!document.querySelector('.modal textarea')");
     };
     const 回书架 = async () => {
       await ev("(() => { const x=[...document.querySelectorAll('.reader-rail button')].find(t=>/书架/.test(t.textContent)); if(x) x.click(); return 1; })()");
@@ -1097,7 +1097,7 @@ const cardOf2 = (id) => `document.querySelector('.book[data-book-id="${id}"]')`;
     });
 
     await 开面板();
-    await ev(setInput("document.querySelector('.modal input')", '关掉之前写的笔记'));
+    await ev(setInput("document.querySelector('.modal textarea')", '关掉之前写的笔记'));
     await wait(300);
     await ev("(() => { const x=[...document.querySelectorAll('.modal button')].find(t=>t.textContent.trim()==='关闭'); if(x) x.click(); return !!x; })()");
     await wait(1400);
@@ -1107,11 +1107,11 @@ const cardOf2 = (id) => `document.querySelector('.book[data-book-id="${id}"]')`;
 
     await rpc('highlight.setNote', { id: ((await rpc('highlight.list', { bookId: b.id })).r || [])[0].id, note: null });
     await 开面板();
-    await ev(setInput("document.querySelector('.modal input')", '这句该被放弃'));
+    await ev(setInput("document.querySelector('.modal textarea')", '这句该被放弃'));
     await wait(300);
     await key('Escape', 'Escape', 27);
     await wait(600);
-    const 收了 = await ev("!document.querySelector('.modal input')");
+    const 收了 = await ev("!document.querySelector('.modal textarea')");
     await ev("(() => { const x=[...document.querySelectorAll('.modal button')].find(t=>t.textContent.trim()==='关闭'); if(x) x.click(); return 1; })()");
     await wait(1400);
     step('而 Esc 是「取消这次编辑」，写的那句要真的放弃',

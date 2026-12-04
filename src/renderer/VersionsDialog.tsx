@@ -198,20 +198,17 @@ export function VersionsDialog({ onClose }: { onClose: (changed: boolean) => voi
 
   return (
     <div className="modal-backdrop" onClick={() => onClose(changed)}>
-      <div className="modal" style={{ width: 'min(56rem, 100%)' }} onClick={(e) => e.stopPropagation()}>
-        <h2>重复的书</h2>
-        {/* 一组都没有时**不铺这段说明**：它讲的是怎么在几个版本之间做取舍，
-            而此刻屏幕上一个版本组都没有。「先点『定位』比对一下」尤其糟——
-            界面上根本没有「定位」这个按钮 */}
-        {groups.length > 0 && (
-          <p className="muted" style={{ margin: '0 0 0.8rem', fontSize: '0.85rem' }}>
-            同名同作者的多个文件算一组。<strong>选中要留的那一份，其余移入系统回收站</strong>
-            （不是真删，删错了能拖回来）。
-            <br />
-            标<span className="danger">「完全重复」</span>的删了等于没删；没标的是<strong>内容不一样的另一个版本</strong>（比如校对版 / 精校版），
-            <strong>删掉那份内容就真的没了</strong>——先点「定位」比对一下再决定。
-          </p>
-        )}
+      <div className="modal tool-modal" style={{ width: 'min(56rem, 100%)' }} onClick={(e) => e.stopPropagation()}>
+        <div className="tool-head">
+          <h2>重复的书</h2>
+          {groups.length > 0 && (
+            <p className="muted tool-head-sub">
+              同名同作者的多个文件算一组。<strong>选中要留的那一份，其余移入系统回收站</strong>（不是真删，删错了能拖回来）。<br />标<span className="danger">「完全重复」</span>的删了等于没删；没标的是<strong>内容不一样的另一个版本</strong>（比如校对版 / 精校版），<strong>删掉那份内容就真的没了</strong>——先点「定位」比对一下再决定。
+            </p>
+          )}
+        </div>
+
+        <div className="tool-body">
 
         {error && <p className="danger">{error}</p>}
         {msg && <p style={{ color: 'var(--accent)', fontSize: '0.85rem' }}>{msg}</p>}
@@ -447,9 +444,10 @@ export function VersionsDialog({ onClose }: { onClose: (changed: boolean) => voi
           </div>
         )}
 
-        <div className="row modal-actions" style={{ marginTop: '.6rem' }}>
-          <span style={{ flex: 1 }} />
-          <button onClick={() => onClose(changed)}>关闭</button>
+        </div>
+
+        <div className="row modal-actions tool-foot" style={{ justifyContent: 'flex-end' }}>
+          <button className="primary" onClick={() => onClose(changed)}>关闭</button>
         </div>
       </div>
     </div>
