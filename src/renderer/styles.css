@@ -169,7 +169,7 @@ button {
   cursor: pointer;
   transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
 }
-button:hover:not(:disabled) {
+button:hover:not(:disabled, :focus-visible) {
   border-color: var(--accent);
 }
 button:disabled {
@@ -269,12 +269,6 @@ textarea {
 textarea {
   padding: 0.45em 0.65em;
 }
-input:focus,
-select:focus,
-textarea:focus {
-  border-color: var(--accent);
-}
-
 /*
  * **不限宽。** 原来 `max-width: 64rem`——2560 的屏上书架只用左边三分之一，
  * 右边 60% 空着，而顶上的搜索/排序那一条是全宽的，两者根本不对齐。
@@ -306,11 +300,17 @@ textarea:focus {
  *
  * 浏览器默认那个是橙色（实测 rgb(229,151,0)）——功能上没问题，键盘走一圈
  * 每一站都看得见；但在这套量过的暖纸配色里，它是唯一一处外来色。
- * `outline-offset` 留 2px，免得贴着按钮边框糊成一条。
+ * 按钮等控件的焦点环留 2px 间距，深色底的按钮也能看清。
  */
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* 文本框和下拉框用一道贴边描边，鼠标点入时也能看见焦点。 */
+:where(input:not([type='checkbox'], [type='radio'], [type='range']), select, textarea):focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 table {
@@ -1512,7 +1512,7 @@ button.toc-more:hover {
   cursor: grab;
   opacity: 0;
   transform: scale(0.5);
-  transition: opacity 0.14s ease, transform 0.14s ease, box-shadow 0.12s ease;
+  transition: opacity 0.14s ease, transform 0.14s ease;
   /* track 现在有自己的高度了，滑块要自己往上提才能骑在线上
      （(3 - 11) / 2 = -4） */
   margin-top: -4px;
@@ -1534,10 +1534,6 @@ button.toc-more:hover {
 }
 
 .reader-foot .foot-range:active::-webkit-slider-thumb { cursor: grabbing; }
-.reader-foot .foot-range:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.reader-foot .foot-range:focus-visible::-webkit-slider-thumb {
-  box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px color-mix(in srgb, var(--accent) 45%, transparent);
-}
 
 /*
  * 两条工具轨**贴着正文栏摆，不是钉在窗口两边**。
@@ -1679,6 +1675,7 @@ button.toc-more:hover {
   border-color: var(--line);
   color: var(--fg);
 }
+.immersive-exit:focus-visible { outline-offset: -2px; }
 
 /* 这一轨的盒模型和四条状态归上面那份（`.reader-rail button, .reader-tools button`）——
    原来这里逐字节又抄了一遍，只有「开着」那条各写各的。别在这里加第三条。 */
@@ -3317,12 +3314,7 @@ button.toc-more:hover {
   align-items: center;
   justify-content: center;
 }
-.paper-dot[aria-pressed="true"] {
-  /* 选中的那一颗围一圈强调色，而**不是**换底色——底色是这张纸本身，换掉就看不见了 */
-  box-shadow: 0 0 0 2px var(--accent);
-}
-.paper-dot:hover { box-shadow: 0 0 0 2px var(--line); }
-.paper-dot[aria-pressed="true"]:hover { box-shadow: 0 0 0 2px var(--accent); }
+.paper-dot:hover:not(:focus-visible, [aria-pressed='true']) { box-shadow: 0 0 0 2px var(--line); }
 
 /*
  * 字体那一排。**每个芯片用它自己的字渲染**——下拉的 `<option>` 上写 `fontFamily`
@@ -3385,7 +3377,13 @@ button.toc-more:hover {
   border-radius: 50%;
   border: 1px solid var(--muted);
 }
-.hl-dot:hover { box-shadow: 0 0 0 2px var(--accent); }
+.hl-dot:hover:not(:focus-visible, [aria-pressed='true']) { box-shadow: 0 0 0 2px var(--accent); }
+/* 配色选中时向外贴边，键盘聚焦时把描边压在原有边线上。 */
+:is(.paper-dot, .hl-dot)[aria-pressed='true']:not(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+:is(.paper-dot, .hl-dot):focus-visible { outline-offset: -2px; }
 
 /*
  * ── PDF 的文字层 ──────────────────────────────────────

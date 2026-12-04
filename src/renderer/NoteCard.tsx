@@ -178,8 +178,6 @@ export function NoteCard({ 笔记, 颜色, 存笔记, 改颜色, 删掉, 关闭,
               style={{
                 background: 底色(c),
                 width: '1.3rem', height: '1.3rem',
-                outline: 颜色 === c ? '2px solid var(--accent)' : 'none',
-                outlineOffset: '1px',
               }}
               onClick={() => void 改颜色(c)}
             />

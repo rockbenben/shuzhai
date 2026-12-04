@@ -66,7 +66,6 @@
 }
 
 .nav .search-box:focus {
-  border-color: var(--accent);
   background-color: var(--panel);
 }
 
@@ -956,7 +955,7 @@
   border-radius: 5px;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
 }
-.book-tools button:hover:not(:disabled) {
+.book-tools button:hover:not(:disabled, :focus-visible) {
   border-color: var(--accent);
   color: var(--accent);
 }
@@ -1422,6 +1421,7 @@
   background: var(--panel);
   color: var(--fg);
 }
+.rv-edit:focus-visible { outline-offset: -2px; }
 
 .empty {
   color: var(--muted);

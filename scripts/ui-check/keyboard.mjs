@@ -61,6 +61,40 @@ if (batchReady) {
   const backAtTrigger = await ev("!document.querySelector('.batch-popover:popover-open') && document.activeElement.matches('.batch-trigger')");
   batchKeys = opened && reachedAction && backAtTrigger;
 }
+
+const searchFocus = [];
+for (const [name, selector] of [
+  ['书架搜索', '.nav .search-box'],
+  ['阅读统计', '.stats-search .search-box'],
+]) {
+  if (name === '阅读统计') await 开工具了(name);
+  const target = JSON.stringify(selector);
+  if (!(await until(`!!document.querySelector(${target})`))) {
+    searchFocus.push({ name, 问题: '找不到搜索框' });
+    continue;
+  }
+  const point = await ev(`(() => {
+    const r = document.querySelector(${target}).getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  })()`);
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 });
+  }
+  const result = await ev(`(() => {
+    const el = document.querySelector(${target});
+    const s = getComputedStyle(el);
+    return {
+      focused: document.activeElement === el,
+      width: parseFloat(s.outlineWidth),
+      offset: parseFloat(s.outlineOffset),
+    };
+  })()`);
+  if (!result.focused || result.width < 2 || result.offset + result.width > 0) {
+    searchFocus.push({ name, ...result });
+  }
+}
+await key('Escape', 'Escape', 27);
+
 /*
  * ── 第二段：弹窗开着时，Tab 跑不跑得出去 ──────────────
  *
@@ -545,4 +579,6 @@ console.log(`
 for (const x of 没名字) console.log('   ', JSON.stringify(x));
 
 console.log(`\n批量操作：${batchKeys ? '空格展开，Tab 进入操作，Esc 收起并归还焦点' : '展开、进入操作或归还焦点失败'}`);
-process.exit(!batchKeys || blind.length + leak.length + swap.length + tools.length + ax.length + 没名字.length + 没名字的弹窗.length ? 1 : 0);
+console.log(`\n搜索框焦点描边：${searchFocus.length ? '聚焦失败或描边超出边框' : '书架与阅读统计都只在边框位置描边'}`);
+for (const x of searchFocus) console.log('   ', JSON.stringify(x));
+process.exit(!batchKeys || blind.length + leak.length + swap.length + tools.length + ax.length + 没名字.length + 没名字的弹窗.length + searchFocus.length ? 1 : 0);
