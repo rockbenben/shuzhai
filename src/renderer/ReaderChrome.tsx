@@ -62,7 +62,7 @@ export function ResumeFromLookup({ disabled, onResume }: { disabled: boolean; on
   return (
     <button
       type="button"
-      className="foot-return"
+      className="foot-resume"
       disabled={disabled}
       onClick={onResume}
     >

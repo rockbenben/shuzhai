@@ -2408,7 +2408,8 @@ button.toc-more:hover {
   gap: 0.65rem;
 }
 .reader-foot > button,
-.reader-foot .foot-return {
+.reader-foot .foot-return,
+.reader-foot .foot-resume {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
@@ -2418,19 +2419,21 @@ button.toc-more:hover {
   font-size: 0.78rem;
   white-space: nowrap;
 }
-.reader-foot > button {
+.reader-foot > button,
+.reader-foot .foot-return {
   background: transparent;
   border-color: transparent;
   color: var(--muted);
 }
-.reader-foot > button:hover:not(:disabled),
-.reader-foot > button:focus-visible {
+:is(.reader-foot > button, .reader-foot .foot-return):is(:hover:not(:disabled), :focus-visible) {
   border-color: transparent;
   background: color-mix(in srgb, var(--fg) 7%, transparent);
   color: var(--fg);
 }
-.reader-foot .foot-return {
+.reader-foot :is(.foot-return, .foot-resume) {
   flex: none;
+}
+.reader-foot .foot-resume {
   background: var(--panel);
   border-color: var(--line);
   color: var(--fg);
