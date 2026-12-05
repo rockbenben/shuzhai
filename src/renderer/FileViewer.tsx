@@ -17,7 +17,7 @@ import { HighlightPickCard, NoteCard } from './NoteCard.tsx';
 import { useTts } from './useTts.ts';
 import { ImmersiveExit, ImmersiveToggle, NightToggle, ReaderPager, ResumeFromLookup, TocHead, TtsEnginesModal, 阅读键交给控件 } from './ReaderChrome.tsx';
 import {
-  画划线, 清划线, 命中, 闪一下, 找第几处, 画矩形, 命中矩形, 底色, 实色, RECT_CLASS,
+  画划线, 命中, 闪一下, 找第几处, 画矩形, 命中矩形, 底色, 实色, RECT_CLASS, use划线色板,
   type 画布,
 } from './highlight-view.ts';
 // PDF 划线的锚：页内偏移 ↔ Range（整段判据在那个文件顶上）
@@ -152,6 +152,7 @@ function 找滚的(stage: HTMLElement | null): HTMLElement | null {
 }
 
 export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBook, onEdit, modalOpen = false, onExit }: Props) {
+  const 色板 = use划线色板();
   const box = useRef<HTMLDivElement>(null);
   const readingBody = useRef<HTMLDivElement>(null);
   const [readyBook, setReadyBook] = useState<number>();
@@ -1643,22 +1644,30 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
    * 换一节就重取这一节的划线。**按节序号存**（`chapter_idx`）——
    * 和 txt 那边一样，「书签划线」那个面板才归得了组。
    */
+  const 划线请求 = useRef(0);
   const 重取划线 = useCallback(() => {
     /*
      * ⚠️ **PDF 要整本一起取，EPUB 只取这一节。**
      * 「连着往下滚」那一档屏幕上同时摆着好几页，各自都可能有划线；
      * 按页取的话滚过去那些就画不出来。整本的划线是几十条量级，一次取回来不贵。
      */
+    const request = ++划线请求.current;
     void rpc<Highlight[]>('highlight.list', {
       bookId,
       ...(viewer === 'epub' ? { chapterIdx: secRef.current } : {}),
     })
-      .then(set划线们)
-      .catch(() => set划线们([]));
+      .then((marks) => { if (request === 划线请求.current) set划线们(marks); })
+      .catch(() => { if (request === 划线请求.current) set划线们([]); });
   }, [bookId, viewer]);
+  const 划线已删 = (id: number, targetBookId: number) => {
+    if (targetBookId !== bookId) return;
+    set划线们((marks) => marks.filter((mark) => mark.id !== id));
+    set看笔记((current) => current?.h.id === id ? null : current);
+    重取划线();
+  };
   useEffect(() => { secRef.current = sec; 重取划线(); }, [sec, 重取划线]);
   /** 划线变了就重画一遍 */
-  useEffect(() => { 重画划线.current(); }, [划线们]);
+  useEffect(() => { 重画划线.current(); }, [划线们, 色板]);
 
   /*
    * **这一屏换了，朗读就跟着换到这一屏。**（判据和 `Reader.tsx` 那条是同一句话，
@@ -2182,14 +2191,14 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
      * 用户只会以为自己的笔记丢了。txt 那边一直有「划线漂了要说一声」，
      * 查看器这半没跟上。
      */
-    try { set漂了(画划线(c, 划线们Ref.current).length); } catch { /* 画不上不该连累读书 */ }
+    try { set漂了(画划线(c, 划线们Ref.current, 色板).length); } catch { /* 画不上不该连累读书 */ }
     /*
      * **框选那种另画一遍。** 它们没有 Range（扫描页上一个文本节点都没有），
      * 进不了 `CSS.highlights` 那套。也正因为如此，**它们永远不算「漂了」**：
      * 页码加坐标是硬的，不依赖文字层铺没铺。
      */
     if (viewer === 'pdf') {
-      try { 画矩形(box.current, 划线们Ref.current); } catch { /* 同上 */ }
+      try { 画矩形(box.current, 划线们Ref.current, 色板); } catch { /* 同上 */ }
     }
   };
 
@@ -2838,7 +2847,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
             className="note-pop card" role="dialog" aria-label="这条划线的笔记"
             ref={贴住}
             data-anchor-top={看笔记.at.锚顶}
-            style={{ top: 看笔记.at.top, left: 看笔记.at.left, '--note-color': 实色(看笔记.h.color) } as CSSProperties}
+            style={{ top: 看笔记.at.top, left: 看笔记.at.left, '--note-color': 实色(看笔记.h.color, 色板) } as CSSProperties}
           >
             {/* 卡片里面**和 txt 阅读器共用一份**（`NoteCard`）——
                 这两张卡原来各写各的，而且真的分叉了（那边没笔记的一点就删）。
@@ -2859,9 +2868,9 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
                 重取划线();
               }}
               删掉={async () => {
-                await rpc('highlight.remove', { id: 看笔记.h.id, confirmed: true });
-                set看笔记(null);
-                重取划线();
+                const id = 看笔记.h.id;
+                await rpc('highlight.remove', { id, confirmed: true });
+                划线已删(id, bookId);
               }}
               关闭={() => { set看笔记(null); set存图(null); }}
               /* **只有框选才摆这颗键**——文字划线没有「那一块」 */
@@ -2953,6 +2962,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
             */
           <HighlightsPanel
             bookId={bookId}
+            onHighlightRemoved={划线已删}
             跳到别的书={onOpenBook}
             chapters={toc.map((c) => ({ idx: c.index, title: c.label.trim() }))}
             兜底位置名={(i) => (viewer === 'pdf' ? `第 ${i} 页` : `第 ${i + 1} 节`)}

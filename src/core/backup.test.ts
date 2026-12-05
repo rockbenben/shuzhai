@@ -10,7 +10,7 @@ import { exportBackup, importBackup, linkManually, BACKUP_VERSION } from './back
 import { setStatus, addBookmark, listBookmarks } from './status.ts';
 import { tagBooks, saveShelf, listShelves, listBooks } from './library.ts';
 import { addManualBook } from './manual.ts';
-import { addHighlight, tagHighlights, tagsOfHighlights } from './highlight.ts';
+import { addHighlight, highlightPalette, listHighlights, saveHighlightPalette, tagHighlights, tagsOfHighlights } from './highlight.ts';
 import { setBookConvertMode, bookConvertMode } from './convert.ts';
 import { addLink, listLinks } from './links.ts';
 
@@ -241,6 +241,32 @@ test('划线和上面的笔记也要备份，恢复完还在原处', async () =>
  * 这一点正是它和 `rename_log` 的分界：后者带着 file_id 和绝对路径，
  * 换台机器就没意义，所以那个不带。
  */
+test('备份跨库恢复已停用的自定义色及其划线，也保留目标库的颜色', () => {
+  const custom = { id: 'custom-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', name: '旧项目', hex: '#6d3482' };
+  const local = { id: 'custom-bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', name: '本地待查', hex: '#038f81' };
+  const save = (target: DatabaseSync, colors: ReturnType<typeof highlightPalette>) =>
+    saveHighlightPalette(target, colors, JSON.stringify(highlightPalette(target)));
+  const bookId = addManualBook(db, '自定义色夹具').id;
+  const defaults = highlightPalette(db);
+  save(db, [...defaults, custom]);
+  addHighlight(db, { bookId, chapterIdx: 0, charOffset: 0, length: 4, excerpt: '一条划线', note: '原笔记', color: custom.id });
+  save(db, defaults);
+  const target = openDb(join(dir, 'palette.db'));
+  try {
+    save(target, [...highlightPalette(target), local]);
+    const backup = exportBackup(db);
+    const result = importBackup(target, backup);
+    assert.equal(result.restored.highlights, 1);
+    assert.equal(listHighlights(target)[0].color, custom.id);
+    assert.equal(listHighlights(target)[0].note, '原笔记');
+    assert.deepEqual(highlightPalette(target).find(({ id }) => id === custom.id), { ...custom, archived: true });
+    assert.deepEqual(highlightPalette(target).find(({ id }) => id === local.id), local);
+    assert.equal(importBackup(target, backup).restored.highlights, 0);
+  } finally {
+    target.close();
+  }
+});
+
 test('阅读会话也要备份，导两次不翻倍', async () => {
   const id = await seed();
   db.prepare("insert into reading_session(book_id, started_at, ended_at, from_percent, to_percent) values(?,?,?,?,?)")

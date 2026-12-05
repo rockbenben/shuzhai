@@ -2,10 +2,10 @@ import type { OriginalLocation } from '../core/open.ts';
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 /* ⚠️ **引 core 那一份，别手抄。** 这儿原来是个手抄的 `Row`，
    而它已经掉了 `cfi` 这一列——`dup-decls.mjs` 当场报「同一个 rpc 两种返回类型」 */
-import { COLORS, COLOR_NAMES, type Highlight, type HighlightColor } from '../core/highlight-data.ts';
+import { type Highlight, type HighlightColor, type HighlightSwatch } from '../core/highlight-data.ts';
 import type { Tag } from '../core/library.ts';
 import { rpc } from './rpc.ts';
-import { HL_DOT, 实色, use色名, 刷新色名 } from './highlight-view.ts';
+import { 实色, use划线色板, 保存划线色板 } from './highlight-view.ts';
 import { whenAgo, sqlTime } from '../core/format.ts';
 
 /** highlight.list 返回的行——**库里的列名，snake_case**，别按驼峰读 */
@@ -39,7 +39,7 @@ interface BookmarkRow {
 interface NoteRow {
   id: number; bookId: number; title: string; chapterIdx: number; charOffset: number;
   cfi: string | null;
-  excerpt: string | null; note: string; color: string | null; createdAt: string;
+  excerpt: string | null; note: string | null; color: string | null; createdAt: string;
   /**
    * 这条笔记记在哪儿：划线上，还是书签上。
    *
@@ -61,14 +61,6 @@ interface NoteRow {
   tags?: string[];
 }
 
-/*
- * ⚠️ **点的颜色引 core 的 `COLORS`，本地这张表只管「那个点画成什么样」。**
- * 这里原来是一份手写的 `Record<string, string>`——core 加一种颜色，
- * 这儿漏了就画成灰点，而且**不报错**。用 `COLORS` 遍历，漏了当场编译不过。
- *
- * 底色不复用 `HL_COLORS`：那几个是**半透明**的（压在正文上要透出字），
- * 而这里是实心小圆点，透明的看不清。同一件事两种用途，值本来就该不同。
- */
 /**
  * **框选那种要一眼看得出来。**
  *
@@ -108,6 +100,7 @@ interface Props {
    */
   onJump?: (chapterIdx: number, charOffset: number, 划线id?: number) => void;
   onClose: () => void;
+  onHighlightRemoved?: (id: number, bookId: number, chapterIdx: number) => void;
   /**
    * 点「全库笔记」里的一条：**打开那本书、落到那一处**。
    * 不给的话那一档还是只读的（判据同这个仓库那条：不给入口好过给一个点了不动的）。
@@ -125,9 +118,9 @@ interface Props {
 
 /**
  * 划线笔记的回看（spec §5.1「可在笔记面板中汇总查看」——一直没还的欠账）。
- * 「本书」按章节列全部划线，点跳转；「全库」只列带笔记的，按书分组浏览。
+ * 「本书」按章节列出划线；「全库」汇总所有划线和带笔记的书签。
  */
-export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到别的书, 兜底位置名 }: Props) {
+export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, onHighlightRemoved, 跳到别的书, 兜底位置名 }: Props) {
   /**
    * 从书架直接开的那一份：只有「全库笔记」这一档，没有「当前这本书」。
    * 判据用 `bookId === undefined` 而不是另加一个布尔 prop——
@@ -278,16 +271,12 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
   );
   // 这两处的笔记都印在同一行上（下面 r.note / m.note 那两个 div），
   // 用户看着它按的删，所以带 confirmed——闸挡的是看不见笔记的那些路
-  const remove = async (id: number) => {
-    await rpc('highlight.remove', { id, confirmed: true });
-    await reload();
+  const 删标记 = async (n: Pick<NoteRow, 'kind' | 'id' | 'bookId' | 'chapterIdx'>) => {
+    await rpc(n.kind === 'highlight' ? 'highlight.remove' : 'bookmark.remove', { id: n.id, confirmed: true });
+    if (n.kind === 'highlight') onHighlightRemoved?.(n.id, n.bookId, n.chapterIdx);
   };
-  /**
-   * 全库那一档里删一条。**两种笔记走两个 rpc**——
-   * 同一个 id 在两张表里都存在，发错表就是删了别人那条，而且不报错。
-   */
-  const 删掉 = async (kind: 'highlight' | 'bookmark', id: number) => {
-    await rpc(kind === 'highlight' ? 'highlight.remove' : 'bookmark.remove', { id, confirmed: true });
+  const remove = async (n: Parameters<typeof 删标记>[0]) => {
+    await 删标记(n);
     await reload();
   };
   /**
@@ -298,7 +287,7 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
    * 这个仓库已经被这件事咬过好几次。人手写得出来的笔记是几十条量级，
    * 多几次本地 IPC 不值得为它多一份实现。
    *
-   * ⚠️ **两种笔记发两个 rpc**（同 `删掉`）：两张表的 `id` 会重号。
+   * ⚠️ **两种笔记发两个 rpc**：两张表的 `id` 会重号。
    */
   const 批量改色 = async (color: HighlightColor) => {
     const 中 = 能改色的;
@@ -356,8 +345,7 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
     const 中 = 会改的;
     set忙(`删… 0/${中.length}`);
     for (let i = 0; i < 中.length; i++) {
-      await rpc(中[i].kind === 'highlight' ? 'highlight.remove' : 'bookmark.remove',
-        { id: 中[i].id, confirmed: true });
+      await 删标记(中[i]);
       set忙(`删… ${i + 1}/${中.length}`);
     }
     set忙(null);
@@ -398,7 +386,7 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
   const 分组名 = (n: NoteRow): string =>
     排序 === '按书' ? '《' + n.title + '》'
       : 排序 === '按颜色'
-        ? (n.kind === 'bookmark' ? '书签' : (色名[n.color as HighlightColor] ?? '未知颜色'))
+        ? (n.kind === 'bookmark' ? '书签' : (色名.get(n.color ?? '') ?? '未知颜色'))
         : 排序 === '按标签'
           /*
            * ⚠️ **一条可以有好几个标签，而归组得选一个。**
@@ -418,8 +406,15 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
    * 颜色能标能筛，但不写明用途的话，隔一个月回来自己也不记得蓝色当初是什么意思。
    * GoodNotes 和 MarginNote 都把它交给用户自己定，这里照做。
    */
-  const 色名 = use色名();
-  const [改用途, set改用途] = useState(false);
+  const 色板 = use划线色板();
+  const 取色 = 色板.filter(({ archived }) => !archived);
+  const 色名 = new Map(色板.map(({ id, name }) => [id, name]));
+  const [颜色草稿, set颜色草稿] = useState<HighlightSwatch[] | null>(null);
+  const [编辑前色板, set编辑前色板] = useState('');
+  const [存色中, set存色中] = useState(false);
+  const [色板错误, set色板错误] = useState('');
+  const 改色板草稿 = (id: string, patch: Partial<HighlightSwatch>) =>
+    set颜色草稿((current) => current?.map((swatch) => swatch.id === id ? { ...swatch, ...patch } : swatch) ?? null);
   const [导出中, set导出中] = useState(false);
   /**
    * 全库那一档怎么排。
@@ -430,6 +425,8 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
    * 库里 `created_at` 一直有，只是没人读它（书签那一档显示了，划线和全库都没有）。
    */
   const [排序, set排序] = useState<归组>('按书');
+  // 色名可以重复，按颜色归组时用稳定的 ID。
+  const 分组键 = (n: NoteRow) => 排序 === '按颜色' ? (n.kind === 'bookmark' ? 'bookmark' : n.color ?? '') : 分组名(n);
 
   /**
    * 选中了哪几条（批量模式）。**键是 `kind:id`**：
@@ -483,7 +480,6 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
   const scroller = useRef<HTMLDivElement>(null);
   /** 导出完把落盘路径摆出来——「导好了」和「导到哪儿了」是两件事 */
   const [导出到, set导出到] = useState<string | null>(null);
-  const [用途草稿, set用途草稿] = useState<Record<string, string>>({});
 
   /** 只看某一种颜色。null＝都看 */
   const [只看, set只看] = useState<HighlightColor | null>(null);
@@ -529,19 +525,19 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
        * 「按时间排就不能再按书名插表头」那条，一模一样的坑）。
        * 同一组内保持原来的按书次序：`Array.prototype.sort` 是稳定的。
        */
-      if (排序 === '按颜色' || 排序 === '按标签') return 分组名(a).localeCompare(分组名(b), 'zh');
+      if (排序 === '按颜色' || 排序 === '按标签') return 分组名(a).localeCompare(分组名(b), 'zh') || 分组键(a).localeCompare(分组键(b));
       return 0;
     });
 
   const 组计数 = new Map<string, number>();
   if (tab === 'all' && 排序 !== '最近') {
     for (const n of 显示的全库) {
-      const 组 = 分组名(n);
+      const 组 = 分组键(n);
       组计数.set(组, (组计数.get(组) ?? 0) + 1);
     }
   }
   const 已铺的 = 显示的全库.slice(0, 铺).map((n) => {
-    const 组名 = 分组名(n);
+    const 组名 = 分组键(n);
     return { n, 组名, 已折: 排序 !== '最近' && 折叠组.has(组名) };
   });
   // 筛选、分页或折叠后仍记住勾选，批量操作只处理当前展示的行。
@@ -552,18 +548,19 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
 
   const 颜色筛选条 = (tab === 'book' || tab === 'all') ? (() => {
     const 这一堆: Array<{ color: string | null }> = tab === 'book' ? rows : all;
-    const 数 = (c: string) => 这一堆.filter((r) => r.color === c).length;
-    const 用过的 = COLORS.filter((c) => 数(c) > 0);
+    const counts = new Map<string, number>();
+    for (const { color } of 这一堆) if (color) counts.set(color, (counts.get(color) ?? 0) + 1);
+    const 用过的 = 色板.filter(({ id }) => counts.has(id));
     if (用过的.length < 2) return null;
     return (
       <div className="notes-color-filter">
         <span className="muted" style={{ fontSize: '0.78rem' }}>只看</span>
         <button className="chip" aria-pressed={只看 === null} onClick={() => set只看(null)}>全部</button>
-        {用过的.map((c) => (
+        {用过的.map(({ id: c, name, hex }) => (
           <button
             key={c}
             className="chip"
-            aria-label={'只看「' + 色名[c] + '」的（' + 数(c) + ' 条）'}
+            aria-label={'只看「' + name + '」的（' + counts.get(c) + ' 条）'}
             aria-pressed={只看 === c}
             onClick={() => set只看(只看 === c ? null : c)}
             style={{ display: 'inline-flex', alignItems: 'center', gap: '.3rem' }}
@@ -571,28 +568,30 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
             <span
               aria-hidden
               style={{
-                background: HL_DOT[c], width: '.7rem', height: '.7rem',
+                background: hex, width: '.7rem', height: '.7rem',
                 borderRadius: '50%', display: 'inline-block', flex: '0 0 auto',
               }}
             />
-            {色名[c]}
-            <span className="muted">{数(c)}</span>
+            {name}
+            <span className="muted">{counts.get(c)}</span>
           </button>
         ))}
       </div>
     );
   })() : null;
 
-  const 颜色用途键 = (
+  const 颜色设置键 = (
     <button
       className="mini"
-      aria-expanded={改用途}
+      aria-expanded={颜色草稿 !== null}
+      disabled={存色中}
       onClick={() => {
-        if (!改用途) set用途草稿({ ...色名 });
-        set改用途(!改用途);
+        set色板错误('');
+        set编辑前色板(JSON.stringify(色板));
+        set颜色草稿(颜色草稿 ? null : 取色);
       }}
     >
-      颜色用途…
+      管理颜色…
     </button>
   );
 
@@ -690,7 +689,7 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
                 </button>
               )}
               <div className="notes-organize-end">
-                {颜色用途键}
+                {颜色设置键}
                 <button
                   className="chip"
                   aria-pressed={批量}
@@ -707,7 +706,7 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
           {(tab === 'book' || (全库模式 && all.length === 0)) && (
             <div className="notes-book-bar">
               {颜色筛选条}
-              <span style={{ marginLeft: 'auto' }}>{颜色用途键}</span>
+              <span style={{ marginLeft: 'auto' }}>{颜色设置键}</span>
             </div>
           )}
         </div>
@@ -715,54 +714,43 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
         {/* 独立滚动的正文区 */}
         <div className="notes-body" ref={scroller}>
 
-        {/*
-          * **给颜色写上用途。** 到这一步之前，颜色只是四种好看的底色：
-          * 标得出来、筛得出来，但代表什么只在用户自己脑子里，隔一个月就忘了。
-          * GoodNotes 的荧光笔预设、MarginNote 的「色彩标签」都是同一件事
-          * （`docs/reference/` 那两份资料里各占一节）。
-          *
-          * ⚠️ **放在筛选那一排的外面、而且不设门槛。** 筛选那排要「用过两种以上」
-          * 才出现，可「想清楚颜色代表什么」恰恰是**划线之前**的事——
-          * 门槛设在那儿，就永远等到用完两种颜色才提示，那时候名字早该有了。
-          */}
-          {改用途 && (
-            <div className="card" style={{ marginBottom: '.65rem', display: 'grid', gap: '.45rem' }}>
-              <p className="muted" style={{ fontSize: '0.78rem', margin: 0 }}>
-                写上它代表什么——比如黄＝好句、蓝＝待查、绿＝人物关系。写完之后划线时那排色块、上面的筛选、导出的笔记都用这个名字。留空就还叫原来的。
-              </p>
-              {COLORS.map((c) => (
-                <label key={c} className="row" style={{ gap: '.4rem', alignItems: 'center' }}>
-                  <span
-                    aria-hidden
-                    style={{
-                      background: HL_DOT[c], width: '.9rem', height: '.9rem',
-                      borderRadius: '50%', display: 'inline-block', flex: '0 0 auto',
-                    }}
-                  />
-                  <input
-                    value={用途草稿[c] ?? ''}
-                    maxLength={12}
-                    placeholder={COLOR_NAMES[c]}
-                    aria-label={COLOR_NAMES[c] + '色代表什么'}
-                    onChange={(e) => set用途草稿({ ...用途草稿, [c]: e.target.value })}
-                    style={{ flex: 1, minWidth: 0 }}
-                  />
-                </label>
+          {颜色草稿 && (
+            <form className="card notes-palette" aria-label="管理划线颜色" onSubmit={(e) => {
+              e.preventDefault();
+              if (存色中) return;
+              set存色中(true);
+              set色板错误('');
+              void 保存划线色板(颜色草稿, 编辑前色板).then(() => set颜色草稿(null)).catch((error: Error) => {
+                set色板错误(error.message);
+              }).finally(() => set存色中(false));
+            }}>
+              <p className="muted">删除颜色后，已有划线仍保留原色。</p>
+              {颜色草稿.map((swatch, i) => (
+                <div key={swatch.id} className="notes-palette-row">
+                  <input type="color" aria-label={`第 ${i + 1} 种颜色的色值`} value={swatch.hex}
+                    disabled={存色中} onChange={(e) => 改色板草稿(swatch.id, { hex: e.target.value })} />
+                  <input aria-label={`第 ${i + 1} 种颜色的名称`} value={swatch.name}
+                    required maxLength={12} placeholder="颜色名称" disabled={存色中}
+                    onChange={(e) => 改色板草稿(swatch.id, { name: e.target.value })} />
+                  <button type="button" className="mini" aria-label={`删除颜色 ${swatch.name || i + 1}`} disabled={存色中}
+                    onClick={() => set颜色草稿((current) => current?.filter(({ id }) => id !== swatch.id) ?? null)}>
+                    删除
+                  </button>
+                </div>
               ))}
-              <div className="row" style={{ gap: '.4rem' }}>
-                <button
-                  className="primary"
-                  onClick={() => void (async () => {
-                    await rpc('highlight.setColorNames', 用途草稿);
-                    await 刷新色名();
-                    set改用途(false);
-                  })()}
-                >
-                  保存
+              {色板错误 && <p className="danger" role="alert">{色板错误}</p>}
+              <div className="row notes-palette-actions">
+                <button type="button" disabled={存色中}
+                  onClick={() => set颜色草稿((current) => [
+                    ...(current ?? []), { id: 'custom-' + crypto.randomUUID(), name: '', hex: '#9b72cf' },
+                  ])}>
+                  添加颜色
                 </button>
-                <button onClick={() => set改用途(false)}>取消</button>
+                <span style={{ flex: 1 }} />
+                <button type="button" disabled={存色中} onClick={() => set颜色草稿(null)}>取消</button>
+                <button type="submit" className="primary" disabled={存色中}>{存色中 ? '保存中…' : '保存'}</button>
               </div>
-            </div>
+            </form>
           )}
 
           {tab === 'all' && 批量 && (
@@ -788,7 +776,7 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
               {忙 && <span className="muted" style={{ fontSize: '0.78rem' }}>{忙}</span>}
               <button
                 className="mini"
-                disabled={能改色的.length === 0 || !!忙}
+                disabled={取色.length === 0 || 能改色的.length === 0 || !!忙}
                 onClick={() => set批量调色((v) => !v)}
               >
                 改颜色（{能改色的.length}）
@@ -827,14 +815,14 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
           {tab === 'all' && 批量 && 批量调色 && (
             <div className="row" style={{ gap: '.35rem', marginBottom: '.5rem', alignItems: 'center' }}>
               <span className="muted" style={{ fontSize: '0.78rem' }}>改成</span>
-              {COLORS.map((c) => (
+              {取色.map(({ id: c, name, hex }) => (
                 <button
                   key={c}
                   className="chip"
-                  aria-label={'都改成' + 色名[c]}
+                  aria-label={'都改成' + name}
                   onClick={() => void 批量改色(c)}
                 >
-                  {色名[c]}
+                  {name}
                 </button>
               ))}
             </div>
@@ -851,21 +839,21 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
                 <div style={{ flexShrink: 0, marginTop: '.25rem' }}>
                   <button
                     className="hl-dot"
-                    aria-label={'这条是' + (色名[r.color as HighlightColor] ?? '未知') + '，点一下换颜色'}
+                    aria-label={'这条是' + (色名.get(r.color) ?? '未知') + '，点一下换颜色'}
                     aria-expanded={调色 === r.id}
-                    style={{ background: 实色(r.color), width: '1rem', height: '1rem' }}
+                    style={{ background: 实色(r.color, 色板), width: '1rem', height: '1rem' }}
                     onClick={() => set调色(调色 === r.id ? null : r.id)}
                   />
                   {调色 === r.id && (
-                    <div className="row" style={{ gap: '.35rem', marginTop: '.3rem' }}>
-                      {COLORS.map((c) => (
+                    <div className="row notes-palette-actions" style={{ gap: '.35rem', marginTop: '.3rem' }}>
+                      {取色.map(({ id: c, name, hex }) => (
                         <button
                           key={c}
                           className="hl-dot"
-                          aria-label={'换成' + 色名[c] + '色'}
+                          aria-label={'换成' + name + '色'}
                           aria-pressed={r.color === c}
-                          title={色名[c]}
-                          style={{ background: HL_DOT[c], width: '1.1rem', height: '1.1rem' }}
+                          title={name}
+                          style={{ background: hex, width: '1.1rem', height: '1.1rem' }}
                           onClick={() => void 改颜色(r.id, c)}
                         />
                       ))}
@@ -878,13 +866,13 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
                   ) : r.note ? (
                     <div className="note-result-text">{r.note}</div>
                   ) : null}
-                  <div className="note-quote" style={{ '--quote-bar': 实色(r.color) } as CSSProperties}>
+                  <div className="note-quote" style={{ '--quote-bar': 实色(r.color, 色板) } as CSSProperties}>
                     {r.rect && 框选记号}
                     {r.excerpt}
                   </div>
                   <div className="note-result-meta muted">
                     <span>{titleOf(r.chapter_idx)}</span>
-                    <span> · {色名[r.color as HighlightColor] ?? r.color}</span>
+                    <span> · {色名.get(r.color) ?? r.color}</span>
                   </div>
                 </div>
                 <div className="note-result-actions">
@@ -901,7 +889,7 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
                   >
                     {r.note ? '改笔记' : '写笔记'}
                   </button>
-                  <button className="mini" onClick={() => void remove(r.id)}>删</button>
+                  <button className="mini" onClick={() => void remove({ kind: 'highlight', id: r.id, bookId: r.book_id, chapterIdx: r.chapter_idx })}>删</button>
                 </div>
               </div>
             ))
@@ -969,7 +957,7 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
           <p className="muted">
             {词 || 只看 || 只看标签
               ? '没有符合的笔记。'
-              : '还没有写过笔记。在正文里划一段、或者加个书签，再给它写一句。'}
+              : '还没有划线或笔记。在正文里划一段，或给书签写一句笔记。'}
             {(词 || 只看 || 只看标签) && (
               <button className="mini" style={{ marginLeft: '.4rem' }} onClick={() => { set找(''); set只看(null); set只看标签(''); }}>清除筛选</button>
             )}
@@ -977,6 +965,7 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
         ) : (
           已铺的.map(({ n, 组名, 已折 }, i) => {
             const 换组 = 排序 !== '最近' && 已铺的[i - 1]?.组名 !== 组名;
+            const 有笔记 = !!n.note?.trim();
             const 可选标签 = n.kind === 'highlight'
               ? 全部标签.filter((t) => !(n.tags ?? []).includes(t.name)).slice(0, 8)
               : [];
@@ -995,7 +984,7 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
                       })}
                     >
                       <span className="notes-group-arrow" aria-hidden>{已折 ? '▸' : '▾'}</span>
-                      <span>{组名}</span>
+                      <span>{分组名(n)}</span>
                       <span className="muted notes-group-count">{组计数.get(组名)} 条</span>
                     </button>
                   </h3>
@@ -1025,7 +1014,7 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
                           disabled={!跳到别的书 || 批量}
                           title={[
                             跳到别的书 ? `打开《${n.title}》中这条笔记所在的位置` : '',
-                            n.color ? `划的是${色名[n.color as HighlightColor] ?? n.color}` : '',
+                            n.color ? `划的是${色名.get(n.color ?? '') ?? n.color}` : '',
                           ].filter(Boolean).join('　') || undefined}
                           onClick={() => {
                             跳到别的书?.(n.bookId, {
@@ -1036,12 +1025,12 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
                             onClose();
                           }}
                         >
-                          {!(editing?.类 === (n.kind === 'bookmark' ? '书签' : '划线') && editing.id === n.id) && (
+                          {有笔记 && !(editing?.类 === (n.kind === 'bookmark' ? '书签' : '划线') && editing.id === n.id) && (
                             <span className="note-result-text">{n.note}</span>
                           )}
                           <span
                             className="note-result-excerpt note-quote"
-                            style={{ '--quote-bar': n.kind === 'bookmark' ? 'var(--accent)' : 实色(n.color ?? 'yellow') } as CSSProperties}
+                            style={{ '--quote-bar': n.kind === 'bookmark' ? 'var(--accent)' : 实色(n.color ?? 'yellow', 色板) } as CSSProperties}
                           >
                             {n.kind === 'bookmark' && <span aria-hidden style={{ marginRight: '.3rem' }}>🔖</span>}
                             {n.rect && 框选记号}
@@ -1049,7 +1038,7 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
                           </span>
                           <span className="note-result-meta muted">
                             {排序 !== '按书' && <span>《{n.title}》</span>}
-                            <span>{排序 !== '按书' ? '· ' : ''}{n.kind === 'bookmark' ? '书签' : (色名[n.color as HighlightColor] ?? n.color ?? '')}</span>
+                            <span>{排序 !== '按书' ? '· ' : ''}{n.kind === 'bookmark' ? '书签' : (色名.get(n.color ?? '') ?? n.color ?? '')}</span>
                             {whenAgo(n.createdAt) && (
                               <span title={whenAgo(n.createdAt)!.title}>· {whenAgo(n.createdAt)!.text}</span>
                             )}
@@ -1142,13 +1131,14 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, 跳到
                           onClick={() => {
                             const 类 = n.kind === 'bookmark' ? ('书签' as const) : ('划线' as const);
                             setEditing({ 类, id: n.id });
-                            setDraft(n.note);
-                            pending.current = { 谁: { 类, id: n.id }, draft: n.note, base: n.note };
+                            const 原笔记 = n.note ?? '';
+                            setDraft(原笔记);
+                            pending.current = { 谁: { 类, id: n.id }, draft: 原笔记, base: 原笔记 };
                           }}
                         >
-                          改笔记
+                          {有笔记 ? '改笔记' : '写笔记'}
                         </button>
-                        <button className="mini" onClick={() => void 删掉(n.kind, n.id)}>删</button>
+                        <button className="mini" onClick={() => void remove(n)}>删</button>
                       </div>
                     </div>
                     {editing?.类 === (n.kind === 'bookmark' ? '书签' : '划线') && editing.id === n.id && (

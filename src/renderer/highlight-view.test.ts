@@ -15,8 +15,8 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { COLORS } from '../core/highlight-data.ts';
-import { HL_COLORS, HL_DOT, 实色, 划线样式 } from './highlight-view.ts';
+import { COLORS, DEFAULT_HIGHLIGHT_PALETTE } from '../core/highlight-data.ts';
+import { 底色, 实色, 划线样式 } from './highlight-view.ts';
 
 /** 从那段 CSS 里挑出某个键的一条规则 */
 const 规则 = (css: string, key: string): string | null => {
@@ -28,13 +28,14 @@ test('划线样式：自检——四种颜色都在，而且真的读到了内�
   const css = 划线样式();
   // 一个什么都没找到的断言和没有断言是一回事，先证明这段 CSS 真有东西
   assert.ok(css.length > 100, '样式表太短，八成是没生成：' + css);
-  assert.equal(COLORS.length, Object.keys(HL_COLORS).length, 'core 的 COLORS 和这里的 HL_COLORS 对不上');
   for (const c of COLORS) assert.ok(规则(css, c), c + ' 这一档没有规则');
 });
 
 test('划线样式：带笔记的底色**和不带笔记的一模一样**，只多一条下划线', () => {
-  const css = 划线样式();
-  for (const c of COLORS) {
+  const custom = { id: 'custom-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', name: '待查', hex: '#8643ab', archived: true };
+  const palette = [...DEFAULT_HIGHLIGHT_PALETTE, custom];
+  const css = 划线样式(palette);
+  for (const { id: c } of palette) {
     const 素 = 规则(css, c);
     const 有笔记 = 规则(css, c + '-note');
     assert.ok(有笔记, c + ' 没有「带笔记」那一条规则');
@@ -42,12 +43,13 @@ test('划线样式：带笔记的底色**和不带笔记的一模一样**，只�
     const 底 = /background:([^;]*)/.exec(素!)?.[1];
     const 底2 = /background:([^;]*)/.exec(有笔记!)?.[1];
     assert.equal(底2, 底, c + ' 写了笔记之后底色变了——那正是这条测试要拦的 bug');
-    assert.equal(底2, HL_COLORS[c], c + ' 的底色不是 HL_COLORS 里那个');
+    assert.equal(底2, 底色(c, palette), c + ' 的底色与 TXT 不一致');
 
     // 下划线是「这条有笔记」唯一的记号，没有它就和普通划线分不开了
     assert.match(有笔记!, /text-decoration:\s*underline/, c + ' 带笔记的少了下划线');
     assert.doesNotMatch(素!, /text-decoration:\s*underline/, c + ' 不带笔记的不该有下划线');
   }
+  assert.equal(规则(css, custom.id), 'background:rgba(134, 67, 171, .32)');
 });
 
 test('划线样式：不许再有一个不带颜色的 note 键', () => {
@@ -60,7 +62,6 @@ test('划线样式：不许再有一个不带颜色的 note 键', () => {
 });
 
 test('实色映射：四色与 COLORS 对齐，认不出的颜色退回黄色', () => {
-  assert.deepEqual(Object.keys(HL_DOT).sort(), [...COLORS].sort());
-  assert.equal(实色('blue'), HL_DOT.blue);
-  assert.equal(实色('unknown'), HL_DOT.yellow);
+  assert.equal(实色('blue'), '#5a96dc');
+  assert.equal(实色('unknown'), '#dcb428');
 });

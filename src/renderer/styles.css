@@ -2509,6 +2509,25 @@ button.toc-more:hover {
   background: var(--bg);
   scrollbar-width: thin;
 }
+.notes-palette {
+  display: grid;
+  gap: 0.5rem;
+  margin-bottom: 0.65rem;
+}
+.notes-palette p { margin: 0; }
+.notes-palette-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0.5rem;
+  align-items: center;
+}
+.notes-palette-row input[type="color"] {
+  width: 2.5rem;
+  height: 2rem;
+  padding: 0.2rem;
+  cursor: pointer;
+}
+.notes-palette-actions { flex-wrap: wrap; }
 .modal-actions.notes-foot {
   position: static;
   margin: 0;
@@ -3205,6 +3224,10 @@ button.toc-more:hover {
   align-items: center;
   flex-wrap: wrap;
   gap: 0.4rem;
+}
+.note-pop {
+  max-height: min(26rem, 65vh);
+  overflow-y: auto;
 }
 .note-pick-label {
   font-size: 0.8rem;

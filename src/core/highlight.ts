@@ -8,7 +8,11 @@
 // 不是就说明漂了，界面照实标出来而不是把高亮画到别的句子上。
 
 import type { DatabaseSync } from 'node:sqlite';
-import { COLORS, COLOR_NAMES, COLOR_NAMES_KEY, 解析矩形, type Highlight, type HighlightColor } from './highlight-data.ts';
+import { getSetting, setSetting } from './db.ts';
+import {
+  COLORS, COLOR_NAMES, COLOR_NAMES_KEY, DEFAULT_HIGHLIGHT_PALETTE, HIGHLIGHT_PALETTE_KEY,
+  highlightSwatch, 解析矩形, type Highlight, type HighlightColor, type HighlightSwatch,
+} from './highlight-data.ts';
 export { COLORS, COLOR_NAMES, COLOR_NAMES_KEY, 解析矩形 } from './highlight-data.ts';
 export type { Highlight, HighlightColor } from './highlight-data.ts';
 // 标签名的规矩只此一份（长度上限、去重、拆逗号）——不在这里再写一遍
@@ -21,7 +25,7 @@ import { splitTagNames, tagIdFor } from './library.ts';
  * 认不出的键丢掉，空字符串退回默认名——一个没有名字的颜色在界面上就是个
  * 没法称呼的圆点，对读屏更是四个一模一样的「按钮」。
  */
-export function colorNames(db: DatabaseSync): Record<HighlightColor, string> {
+function legacyColorNames(db: DatabaseSync): typeof COLOR_NAMES {
   const out = { ...COLOR_NAMES };
   const row = db.prepare('select value from app_setting where key = ?').get(COLOR_NAMES_KEY) as
     | { value: string }
@@ -41,6 +45,70 @@ export function colorNames(db: DatabaseSync): Record<HighlightColor, string> {
   return out;
 }
 
+export function colorNames(db: DatabaseSync): typeof COLOR_NAMES {
+  const out = { ...COLOR_NAMES };
+  for (const swatch of highlightPalette(db)) {
+    if (Object.hasOwn(out, swatch.id)) out[swatch.id as keyof typeof out] = swatch.name;
+  }
+  return out;
+}
+
+function parsePalette(raw: unknown): HighlightSwatch[] {
+  if (typeof raw !== 'string') return [];
+  try {
+    const values: unknown = JSON.parse(raw);
+    if (!Array.isArray(values)) return [];
+    const parsed = new Map<string, HighlightSwatch>();
+    for (const value of values) {
+      const swatch = highlightSwatch(value);
+      if (swatch) parsed.set(swatch.id, swatch);
+    }
+    return [...parsed.values()];
+  } catch {
+    return [];
+  }
+}
+
+export function highlightPalette(db: DatabaseSync): HighlightSwatch[] {
+  const saved = parsePalette(getSetting(db, HIGHLIGHT_PALETTE_KEY));
+  const names = legacyColorNames(db);
+  return [
+    ...DEFAULT_HIGHLIGHT_PALETTE.filter((swatch) => !saved.some((s) => s.id === swatch.id))
+      .map((swatch) => ({ ...swatch, name: names[swatch.id as keyof typeof names] })),
+    ...saved,
+  ];
+}
+
+/** 收起停用的颜色，已有划线继续引用它原来的色值和名称。 */
+export function saveHighlightPalette(db: DatabaseSync, edits: unknown, expected: unknown): HighlightSwatch[] {
+  const previous = highlightPalette(db);
+  if (expected !== JSON.stringify(previous)) throw new Error('颜色已在别处修改，请重新打开颜色设置。');
+  if (!Array.isArray(edits)) throw new Error('颜色列表格式错误。');
+  const next = new Map<string, HighlightSwatch>();
+  for (const value of edits) {
+    const swatch = highlightSwatch(value);
+    if (!swatch || next.has(swatch.id)) throw new Error('每种颜色都需要有效的名称、色值和唯一编号。');
+    next.set(swatch.id, swatch);
+  }
+  for (const swatch of previous) {
+    if (!next.has(swatch.id)) next.set(swatch.id, { ...swatch, archived: true });
+  }
+  const saved = [...next.values()];
+  setSetting(db, HIGHLIGHT_PALETTE_KEY, JSON.stringify(saved));
+  return saved;
+}
+
+/** 保留本库的其它颜色，供已有划线继续引用。 */
+export function restoreHighlightPalette(db: DatabaseSync, raw: unknown): void {
+  const incoming = parsePalette(raw);
+  if (incoming.length === 0) return;
+  const next = new Map(incoming.map((swatch) => [swatch.id, swatch]));
+  for (const swatch of highlightPalette(db)) {
+    if (!next.has(swatch.id)) next.set(swatch.id, swatch);
+  }
+  setSetting(db, HIGHLIGHT_PALETTE_KEY, JSON.stringify([...next.values()]));
+}
+
 /**
  * 改颜色的用途。传进来的是**整份**，没提到的颜色退回默认名。
  *
@@ -55,6 +123,13 @@ export function setColorNames(db: DatabaseSync, names: Record<string, unknown>):
     if (typeof v !== 'string') continue;
     const t = v.trim().slice(0, 12);
     if (t && t !== COLOR_NAMES[c]) 存[c] = t;
+  }
+  const saved = parsePalette(getSetting(db, HIGHLIGHT_PALETTE_KEY));
+  if (saved.length > 0) {
+    setSetting(db, HIGHLIGHT_PALETTE_KEY, JSON.stringify(saved.map((swatch) => {
+      const id = swatch.id as keyof typeof COLOR_NAMES;
+      return Object.hasOwn(COLOR_NAMES, id) ? { ...swatch, name: 存[id] ?? COLOR_NAMES[id] } : swatch;
+    })));
   }
   if (Object.keys(存).length === 0) {
     db.prepare('delete from app_setting where key = ?').run(COLOR_NAMES_KEY);
@@ -105,7 +180,11 @@ export function addHighlight(
     throw new Error(`认不出来的框选范围：${h.rect}`);
   }
   if (h.charOffset < 0) throw new Error('偏移量不能是负数');
-  const color = h.color && COLORS.includes(h.color) ? h.color : 'yellow';
+  const palette = highlightPalette(db);
+  const preferred = palette.find((swatch) => swatch.id === h.color);
+  if (preferred?.archived) throw new Error('这个颜色已从色板删除。');
+  const color = preferred?.id ?? palette.find((swatch) => !swatch.archived)?.id;
+  if (!color) throw new Error('请先在书签划线面板添加颜色。');
 
   const id = Number(
     db
@@ -147,11 +226,6 @@ export function listHighlights(db: DatabaseSync, bookId?: number, chapterIdx?: n
 /**
  * 改一条划线上的笔记。**只有空白的当作没写**（`trim()` 认全角空格和换行）。
  *
- * 不这么做的话，一个手滑的空格会让这条划线变成「带笔记的」：
- * `notesOf` 只滤 `note != ''`，于是全库笔记列表里多出一条空的；
- * 而阅读器里点这条划线会**先摆出笔记**（那是有意的：带笔记的不能一点就删），
- * 摆出来却是空的，删按钮藏在那个空框里。
- *
  * 同 `status.ts` 里短评那条——都是用户打的字，判据要一致。
  */
 export function updateNote(db: DatabaseSync, id: number, note: string | null): void {
@@ -171,8 +245,8 @@ export function updateNote(db: DatabaseSync, id: number, note: string | null): v
  * 这是 `tag.delete` 那次事故的形状（判据在下面 `removeHighlight` 上面）。
  */
 export function setColor(db: DatabaseSync, id: number, color: string): void {
-  if (!COLORS.includes(color as HighlightColor)) {
-    throw new Error(`认不出这个颜色：${color}。只有 ${COLORS.join(' / ')}`);
+  if (!highlightPalette(db).some((swatch) => swatch.id === color && !swatch.archived)) {
+    throw new Error(`认不出这个颜色：${color}，或它已从色板删除。`);
   }
   const r = db.prepare('update highlight set color = ? where id = ?').run(color, id);
   if (Number(r.changes) === 0) throw new Error('没有这条划线（可能刚被删掉，或重新解析过）');
@@ -326,7 +400,6 @@ export function reanchor(
   return out;
 }
 
-/** 笔记面板：只列写了笔记的那些（spec §5.1 的「笔记面板中汇总查看」） */
 /**
  * **哪几章有笔记**，以及各有几条。给目录用。
  *
@@ -367,6 +440,7 @@ export function notedChapters(
   return out;
 }
 
+/** 笔记面板汇总所有划线和写了笔记的书签。 */
 export function notesOf(db: DatabaseSync, bookId?: number): unknown[] {
   /*
    * ⚠️ **书签上的笔记也是笔记。**
@@ -383,14 +457,11 @@ export function notesOf(db: DatabaseSync, bookId?: number): unknown[] {
    * ⚠️ **`id` 在两张表里会重号。** 界面拿它当 React key，
    * 划线 7 和书签 7 撞在一起就是一条静默消失——所以带上 `kind` 一起给出去。
    */
-  const 条件 = (别名: string) =>
-    `where ${别名}.note is not null and ${别名}.note != ''`
-    + (bookId === undefined ? '' : ` and ${别名}.book_id = ?`);
   const sql = `select h.id, h.book_id as bookId, b.title, h.chapter_idx as chapterIdx,
                       h.char_offset as charOffset, h.excerpt, h.note, h.color,
                       h.created_at as createdAt, h.rect, h.cfi, 'highlight' as kind
                  from highlight h join book b on b.id = h.book_id
-                ${条件('h')}
+                ${bookId === undefined ? '' : 'where h.book_id = ?'}
                 union all
                select k.id, k.book_id, b.title, k.chapter_idx,
                       k.char_offset, k.excerpt, k.note, null,
@@ -398,7 +469,7 @@ export function notesOf(db: DatabaseSync, bookId?: number): unknown[] {
                       -- ⚠️ 列数必须对齐：union all 按位置对，少一列就整个错位
                       k.created_at, null, null, 'bookmark'
                  from bookmark k join book b on b.id = k.book_id
-                ${条件('k')}
+                where k.note != '' ${bookId === undefined ? '' : 'and k.book_id = ?'}
                 order by bookId, chapterIdx, charOffset`;
   // 两半各要一个参数——`union all` 的占位符是按整条语句从左到右数的
   const rows = (bookId === undefined ? db.prepare(sql).all() : db.prepare(sql).all(bookId, bookId)) as

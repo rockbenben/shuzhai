@@ -101,8 +101,8 @@ import {
 import {
   addHighlight, listHighlights, updateNote, removeHighlight, resolveForChapter, notesOf,
   setColor as setHighlightColor,
-  colorNames, setColorNames, notedChapters, reanchor,
-  type HighlightColor, tagHighlights, untagHighlights } from '../core/highlight.ts';
+  colorNames, setColorNames, highlightPalette, saveHighlightPalette, notedChapters, reanchor,
+  tagHighlights, untagHighlights } from '../core/highlight.ts';
 import { exportEpub, exportTxt, exportNotes, exportAllNotes, exportCsv, exportJson, exportFilename, writeExportFile, pngFromDataUrl } from '../core/export.ts';
 import { convertText, bookConvertMode, setBookConvertMode, asMode } from '../core/convert.ts';
 import { readOutline, writeOutline, type OutlineItem } from '../core/outline.ts';
@@ -1582,7 +1582,7 @@ export function createRpc(
         length: num(params, 'length'),
         excerpt: String(excerpt ?? ''),
         note: note === undefined ? undefined : String(note),
-        color: color === undefined ? undefined : (String(color) as HighlightColor),
+        color: color === undefined ? undefined : String(color),
         // EPUB 的锚点。txt 那条路不传它，走 `charOffset` + `length`
         cfi: cfi === undefined ? undefined : String(cfi),
         // **PDF 的矩形摘录**（扫描页 / 插图那种）。归一化坐标，校验在 `addHighlight` 里
@@ -1698,11 +1698,7 @@ export function createRpc(
     },
 
     /**
-     * 只读：每种颜色现在代表什么。三个阅读界面和笔记面板都从这儿取，
-     * 别再各自硬编码一份（原来抄了三份，判据写在 `highlight.ts` 的 `COLOR_NAMES` 上）
-     */
-    /**
-     * **给笔记打标签**（迁移 23）。颜色只有四个，用途一多就不够分。
+     * **给笔记打标签**（迁移 23）。
      * 标签词表和书的那套**共用 `tag` 表**，改名 / 合并 / 删除走同一个标签管理器。
      */
     'highlight.tag': (params) => {
@@ -1731,6 +1727,12 @@ export function createRpc(
       return colorNames(db);
     },
 
+    'highlight.palette': () => highlightPalette(db),
+    'highlight.savePalette': (params) => {
+      const { colors, expected } = asRecord(params);
+      return saveHighlightPalette(db, colors, expected);
+    },
+
     /**
      * 只读：这本书哪几章有笔记、各几条（划线 + 书签）。目录靠它标记号。
      * 回来的是**只含有笔记那几章**的一张表，不是全章节——判据在 `notedChapters` 上
@@ -1742,7 +1744,7 @@ export function createRpc(
       return removeHighlight(db, num(params, 'id'), { confirmed: confirmed === true });
     },
 
-    /** 只读。笔记面板：只列写了笔记的那些 */
+    /** 只读。笔记面板：划线及带笔记的书签 */
     'highlight.notes': (params) => {
       const { bookId } = asRecord(params);
       return notesOf(db, bookId === undefined ? undefined : Number(bookId));

@@ -29,7 +29,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { bookKey } from './versions.ts';
 import { normalizeTagNames, tagIdFor } from './library.ts';
-import { COLORS, 解析矩形, tagsOfHighlights } from './highlight.ts';
+import { highlightPalette, restoreHighlightPalette, 解析矩形, tagsOfHighlights } from './highlight.ts';
+import { HIGHLIGHT_PALETTE_KEY } from './highlight-data.ts';
 import { READING_STATUS_IDS, asFinite, asText, asWhen } from './status.ts';
 import { sqlTime } from './format.ts';
 import { readOutline, writeOutline } from './outline.ts';
@@ -235,6 +236,7 @@ const BACKUP_SETTINGS = [
   'tts.userEngines',
   'theme.imported',
   'highlight.colorNames',
+  HIGHLIGHT_PALETTE_KEY,
 ];
 
 function tableExists(db: DatabaseSync, name: string): boolean {
@@ -541,6 +543,7 @@ function sanitizeReading(r: BackupReading, count: (n: number) => void): BackupRe
 function sanitizeMark(
   m: { chapterIdx?: unknown; charOffset?: unknown; length?: unknown; excerpt?: unknown; note?: unknown; color?: unknown; createdAt?: unknown; cfi?: unknown; rect?: unknown },
   count: (n: number) => void,
+  colors?: ReadonlySet<string>,
 ) {
   let n = 0;
   const num = (v: unknown, lo: number, hi = Number.MAX_SAFE_INTEGER) => {
@@ -557,10 +560,9 @@ function sanitizeMark(
   if (createdAt === null && m.createdAt != null) n++;
   /*
    * **每个字段的下限跟前门一致**：`addHighlight` 要求 `length > 0`、
-   * `charOffset >= 0`，颜色不在 `COLORS` 里就退回 `yellow`。
-   * 后门认另一套的话，恢复出来的划线是前门永远造不出的形状。
+   * `charOffset >= 0`。恢复时也认已从取色列表删除的颜色，供已有划线使用。
    */
-  const color = typeof m.color === 'string' && (COLORS as readonly string[]).includes(m.color)
+  const color = typeof m.color === 'string' && colors?.has(m.color)
     ? m.color
     : (m.color != null && n++, 'yellow');
   const out = {
@@ -591,6 +593,7 @@ function restoreUserData(
   bookId: number,
   bb: BackupBook,
   report: RestoreReport,
+  colors: ReadonlySet<string>,
 ): void {
   // 建标签取 id 只有 `library.ts` 的 `tagIdFor` 那一份，别在这儿再写两句 SQL
   const idOf = tagIdFor(db);
@@ -664,7 +667,7 @@ function restoreUserData(
    * （划一句、又划整段）。**导两次不该翻倍**，和书签同一条规矩。
    */
   for (const rawH of bb.highlights ?? []) {
-    const h = sanitizeMark(rawH, (n) => { report.fixed += n; });
+    const h = sanitizeMark(rawH, (n) => { report.fixed += n; }, colors);
     /*
      * ⚠️ **有 `cfi` 的按 `cfi` 认重复。**
      * EPUB 的划线 `char_offset` 恒为 0、`length` 是选中的字数——
@@ -810,6 +813,8 @@ export function importBackup(db: DatabaseSync, backup: BackupFile): RestoreRepor
 
   db.exec('begin');
   try {
+    restoreHighlightPalette(db, backup.settings?.[HIGHLIGHT_PALETTE_KEY]);
+    const colors = new Set(highlightPalette(db).map((swatch) => swatch.id));
     const categoriesBefore = (db.prepare('select count(*) n from category').get() as {n:number}).n;
     /*
      * 智能书架（规则）必须在逐书循环**之前**就位：逐书恢复手动成员时要按名
@@ -955,7 +960,7 @@ export function importBackup(db: DatabaseSync, backup: BackupFile): RestoreRepor
         db.prepare('insert or ignore into shelf_member(shelf_id, book_id) values(?, ?)').run(s.id, bookId);
       }
 
-      restoreUserData(db, bookId, bb, report);
+      restoreUserData(db, bookId, bb, report, colors);
 
       /*
        * **在线地址**（用户自己粘的官网 / 详情页，外加他写的提取正则）。
@@ -1049,6 +1054,7 @@ export function importBackup(db: DatabaseSync, backup: BackupFile): RestoreRepor
     }
 
     for (const [k, v] of Object.entries(backup.settings ?? {})) {
+      if (k === HIGHLIGHT_PALETTE_KEY) continue;
       db.prepare(
         'insert into app_setting(key, value) values(?,?) on conflict(key) do update set value = excluded.value',
       ).run(k, v);
@@ -1081,7 +1087,7 @@ export function linkManually(db: DatabaseSync, backupBook: BackupBook, bookId: n
   };
   db.exec('begin');
   try {
-    restoreUserData(db, bookId, backupBook, report);
+    restoreUserData(db, bookId, backupBook, report, new Set(highlightPalette(db).map((swatch) => swatch.id)));
     db.exec('commit');
   } catch (error) {
     db.exec('rollback');

@@ -17,6 +17,8 @@ import {
   setColorNames,
   COLOR_NAMES,
   COLOR_NAMES_KEY,
+  highlightPalette,
+  saveHighlightPalette,
   notedChapters,
   reanchor,
   解析矩形,
@@ -121,15 +123,16 @@ test('笔记增删改', () => {
   assert.equal(listHighlights(db, bookId).length, 0);
 });
 
-test('笔记面板只列写了笔记的', () => {
-  highlightOf('风雪满衣');
+test('笔记面板保留只有摘录的划线和带批注的划线', () => {
+  const { id } = highlightOf('风雪满衣');
   highlightOf('客栈里', '这里有个伏笔');
-  highlightOf('相视一笑', '');
+  tagHighlights(db, [id], ['待查']);
 
-  const notes = notesOf(db, bookId) as Array<{ note: string; title: string }>;
-  assert.equal(notes.length, 1, '没写笔记的划线不该混进笔记面板');
-  assert.equal(notes[0].note, '这里有个伏笔');
-  assert.equal(notes[0].title, '测试书', '要带上书名，跨书汇总时才认得出');
+  const notes = notesOf(db) as Array<{ excerpt: string; note: string | null; title: string; tags: string[] }>;
+  assert.deepEqual(notes.map(({ excerpt, note, title, tags }) => ({ excerpt, note, title, tags })), [
+    { excerpt: '风雪满衣', note: null, title: '测试书', tags: ['待查'] },
+    { excerpt: '客栈里', note: '这里有个伏笔', title: '测试书', tags: [] },
+  ]);
 });
 
 test('按章过滤', () => {
@@ -159,23 +162,20 @@ test('删书会连带删掉划线', () => {
 /*
  * **只有空白的笔记＝没写。** 同 `status.ts` 里短评那条——都是用户打的字。
  *
- * 不挡的话，一个手滑的空格会让这条划线变成「带笔记的」：
- * `notesOf` 只滤 `note != ''`，全库笔记列表里于是多出一条空的；
- * 而阅读器里点带笔记的划线会**先摆出笔记**（有意的：带笔记的不能一点就删），
- * 摆出来却是空的。
+ * 阅读器用笔记内容判断要不要给划线加下划线，不能把空白当成批注。
  */
 test('只有空白的笔记当作没写，真笔记前后的空格要去掉', () => {
   const id = addHighlight(db, {
     bookId, chapterIdx: 0, charOffset: 0, length: 4, excerpt: '一段正文',
   }).id;
 
-  updateNote(db, id, '   ');
-  assert.equal(noteOf(id), null, '空格不该变成一条笔记');
-  assert.equal(notesOf(db).length, 0, '全库笔记列表里也不该有它');
-
   updateNote(db, id, '  这段写得好  ');
   assert.equal(noteOf(id), '这段写得好', '前后空格要去掉');
   assert.equal(notesOf(db).length, 1);
+
+  updateNote(db, id, '   ');
+  assert.equal(noteOf(id), null, '空格不该变成一条笔记');
+  assert.equal(notesOf(db).length, 1, '清空批注后仍能找到划线');
 
   // 新建的时候也一样
   const blank = addHighlight(db, {
@@ -287,6 +287,30 @@ test('改颜色：id 不存在要报错，不是静默成功', () => {
  * 而用户改过的那份要**存得住、读得回、还得挡得住脏数据**。
  */
 
+test('可新增和修改任意色值，删除后已有划线继续认原来的颜色', () => {
+  setColorNames(db, { blue: '待查' });
+  const legacy = highlightPalette(db);
+  assert.equal(legacy.find(({ id }) => id === 'blue')?.name, '待查');
+  const custom = { id: 'custom-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', name: '注释', hex: '#8952EE' };
+  let palette = saveHighlightPalette(db, [...legacy, custom], JSON.stringify(legacy));
+  const h = highlightOf('风雪满衣', '有笔记');
+  setColor(db, h.id, custom.id);
+  const created = addHighlight(db, { bookId, chapterIdx: 1, charOffset: 0, length: 2, excerpt: '另一段', color: custom.id });
+  assert.equal(listHighlights(db).find(({ id }) => id === created.id)?.color, custom.id);
+  assert.equal(palette.find(({ id }) => id === custom.id)?.hex, '#8952ee');
+  assert.throws(() => saveHighlightPalette(db, [], JSON.stringify(legacy)), /已在别处修改/);
+  assert.throws(() => saveHighlightPalette(db, [{ ...custom, hex: 'red);}' }], JSON.stringify(palette)), /有效/);
+  palette = saveHighlightPalette(db, [{ ...custom, name: '想法', hex: '#005577' }], JSON.stringify(palette));
+  assert.equal(palette.filter(({ archived }) => !archived).length, 1);
+  palette = saveHighlightPalette(db, [], JSON.stringify(palette));
+  assert.equal(palette.every(({ archived }) => archived), true);
+  assert.deepEqual(highlightPalette(db).find(({ id }) => id === custom.id),
+    { ...custom, name: '想法', hex: '#005577', archived: true });
+  assert.ok(listHighlights(db).every(({ color }) => color === custom.id));
+  assert.throws(() => setColor(db, h.id, custom.id), /已从色板删除/);
+  assert.throws(() => addHighlight(db, { bookId, chapterIdx: 1, charOffset: 0, length: 2, excerpt: '测试' }), /先.*添加颜色/);
+});
+
 test('颜色用途：没设过就是默认名，设过之后盖在上面', () => {
   assert.deepEqual({ ...colorNames(db) }, { ...COLOR_NAMES });
 
@@ -388,10 +412,10 @@ test('哪几章有笔记：别的书的笔记不能算进来', () => {
 
 /** 只取「哪条笔记 → 什么内容」，好对比 */
 const 笔记们 = (bookId?: number) =>
-  (notesOf(db, bookId) as Array<{ kind: string; note: string; excerpt: string | null }>)
+  (notesOf(db, bookId) as Array<{ kind: string; note: string | null }>)
     .map((n) => n.kind + ':' + n.note);
 
-test('全库笔记：划线和书签上的笔记都要列出来', () => {
+test('全库笔记：列出所有划线和有批注的书签', () => {
   const h = addHighlight(db, {
     bookId, chapterIdx: 1, charOffset: 0, length: 2, excerpt: '风雪', color: 'blue',
   }).id;
@@ -402,10 +426,9 @@ test('全库笔记：划线和书签上的笔记都要列出来', () => {
   // 没写笔记的书签**不算笔记**：它只是个位置，列出来是噪音
   db.prepare('insert into bookmark(book_id, chapter_idx, char_offset, excerpt) values(?,3,0,?)')
     .run(bookId, '光是个书签');
-  // 没写笔记的划线同理
   addHighlight(db, { bookId, chapterIdx: 4, charOffset: 0, length: 2, excerpt: '没笔记', color: 'yellow' });
 
-  assert.deepEqual(笔记们(bookId), ['highlight:这句是题眼', 'bookmark:回头查这个典故']);
+  assert.deepEqual(笔记们(bookId), ['highlight:这句是题眼', 'bookmark:回头查这个典故', 'highlight:null']);
 });
 
 test('全库笔记：不传 bookId 是全库，传了只给那一本——两半都要挡住', () => {

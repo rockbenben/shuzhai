@@ -1,90 +1,50 @@
 import { useEffect, useState } from 'react';
-import { COLOR_NAMES, 解析矩形, type Highlight, type HighlightColor } from '../core/highlight-data.ts';
+import {
+  DEFAULT_HIGHLIGHT_PALETTE, highlightSwatch, 解析矩形, type Highlight, type HighlightSwatch,
+} from '../core/highlight-data.ts';
 import { rpc } from './rpc.ts';
-/**
- * 划线**看起来什么样**：四种颜色，以及 EPUB 那边怎么把它们画上去。
- *
- * ⚠️ **颜色只此一份。** txt 那边用 `<mark>` 的背景色、EPUB 那边用
- * `::highlight()` 的背景色——同一套颜色两个地方，抄两份必然分叉
- * （这个仓库栽过三次）。
- */
-/*
- * ⚠️ **键的类型是 core 的 `HighlightColor`，不是 `string`。**
- * 「哪几种颜色」的正本在 `core/highlight.ts` 的 `COLORS`（`addHighlight` 和
- * `setColor` 都拿它校验），这里管的是**每种长什么样**。
- * 写成 `Record<string, string>` 的话，core 那边加一种颜色，这里漏了也不报错——
- * 用户划出来的是一条**没有颜色**的划线。绑上类型，漏了当场编译不过。
- */
-export const HL_COLORS: Record<HighlightColor, string> = {
-  yellow: 'rgba(220, 180, 40, .35)',
-  green: 'rgba(80, 180, 110, .32)',
-  blue: 'rgba(90, 150, 220, .32)',
-  pink: 'rgba(220, 110, 160, .32)',
-};
 
-/** 实心色点 / 引文左侧色条（与 `HL_COLORS` 一一对应，仅此一份） */
-export const HL_DOT: Record<HighlightColor, string> = {
-  yellow: '#dcb428',
-  green: '#50b46e',
-  blue: '#5a96dc',
-  pink: '#dc6ea0',
-};
+const 查色 = (id: string, palette: readonly HighlightSwatch[]) =>
+  palette.find((swatch) => swatch.id === id) ?? palette.find((swatch) => swatch.id === 'yellow')
+  ?? DEFAULT_HIGHLIGHT_PALETTE[0];
 
-/**
- * 按颜色名取底色。
- *
- * ⚠️ **库里那一列是 `string`**，什么都可能进来（老数据、外部工具经 rpc 写的）。
- * 所以取色这一步要能兜底——而**兜底只在「显示」这一头**：
- * 写库那一头（`addHighlight` / `setColor`）该校验的照旧校验。
- */
-export const 底色 = (c: string): string => HL_COLORS[c as HighlightColor] ?? HL_COLORS.yellow;
+export const 实色 = (id: string, palette = DEFAULT_HIGHLIGHT_PALETTE): string => 查色(id, palette).hex;
 
-/** 按颜色名取实心色，认不出的退回黄色（同 `底色`） */
-export const 实色 = (c: string): string => HL_DOT[c as HighlightColor] ?? HL_DOT.yellow;
-
-/**
- * 每种颜色**代表什么**——三个阅读界面和笔记面板共用这一份。
- *
- * 名字的正本在 `core/highlight.ts`（默认名 + 用户改的那份存哪儿），
- * 这里只管「渲染进程怎么拿到它」。原来三处各硬编码了一份中文名，
- * 其中 `Reader` 那份连名字都没有——四个圆点的 title 都是同一句
- * 「用这个颜色划线」，等于四个没法称呼的按钮。
- *
- * ⚠️ **缓存是模块级的，改完必须 `刷新色名()`。** 一次会话里这份东西几乎不变，
- * 每个组件各发一次 rpc 是白费；但改完不广播的话，笔记面板改了名字、
- * 旁边阅读界面那排色块还是旧的——同一个名字当场分叉给用户看。
- */
-let 色名缓存: Record<HighlightColor, string> | null = null;
-const 色名订阅 = new Set<() => void>();
-
-export async function 刷新色名(): Promise<Record<HighlightColor, string>> {
-  色名缓存 = await rpc<Record<HighlightColor, string>>('highlight.colorNames');
-  for (const f of 色名订阅) f();
-  return 色名缓存;
+function 半透明({ id, hex }: HighlightSwatch): string {
+  const rgb = [1, 3, 5].map((start) => Number.parseInt(hex.slice(start, start + 2), 16));
+  return 'rgba(' + rgb.join(', ') + (id === 'yellow' ? ', .35)' : ', .32)');
 }
 
-export function use色名(): Record<HighlightColor, string> {
-  const [名, set名] = useState<Record<HighlightColor, string>>(色名缓存 ?? COLOR_NAMES);
+export const 底色 = (id: string, palette = DEFAULT_HIGHLIGHT_PALETTE): string => 半透明(查色(id, palette));
+
+let 色板缓存 = DEFAULT_HIGHLIGHT_PALETTE;
+let 请求序号 = 0;
+const 色板订阅 = new Set<(palette: readonly HighlightSwatch[]) => void>();
+
+function 发布色板(palette: HighlightSwatch[]) {
+  色板缓存 = palette;
+  for (const update of 色板订阅) update(palette);
+}
+
+export async function 保存划线色板(colors: HighlightSwatch[], expected: string) {
+  const palette = await rpc<HighlightSwatch[]>('highlight.savePalette', { colors, expected });
+  ++请求序号;
+  发布色板(palette);
+}
+
+export function use划线色板() {
+  const [palette, setPalette] = useState(色板缓存);
   useEffect(() => {
-    const 醒 = () => set名(色名缓存 ?? COLOR_NAMES);
-    色名订阅.add(醒);
-    /*
-     * ⚠️ **每次挂载都取一遍，别只在缓存空着时取。**
-     *
-     * 只在 `=== null` 时取的话，这份缓存**只有从界面上改名字才会失效**
-     * （`刷新色名()` 只有规则编辑器那一处调）。而 `highlight.setColorNames`
-     * 在 rpc 白名单里，AGENTS.md 明写着「整理」这类事可以走 `POST /api/rpc`——
-     * 于是外部工具把蓝改成「待查」之后，跑着的界面上每一处**还写着「蓝」**，
-     * 色块、按颜色归组的组头、这一行的悬停全都不更新，直到重启，而且一句错都不报。
-     *
-     * 调用点都是顶层组件（笔记面板、两个阅读界面、笔记卡），不是每行一个，
-     * 所以「每次挂载一次 rpc」拢共也就几次，读的还是一行设置。
-     * 订阅照旧留着——它管的是**另一件事**：一处改完，其它已经挂着的立刻跟上。
-     */
-    void 刷新色名();
-    return () => { 色名订阅.delete(醒); };
+    色板订阅.add(setPalette);
+    setPalette(色板缓存);
+    const seq = ++请求序号;
+    // 每次打开都读一次，外部接口和恢复备份也可能修改色板。
+    void rpc<HighlightSwatch[]>('highlight.palette').then((current) => {
+      if (seq === 请求序号) 发布色板(current);
+    }).catch(() => { /* 读取失败时保留最近一次取到的色板 */ });
+    return () => { 色板订阅.delete(setPalette); };
   }, []);
-  return 名;
+  return palette;
 }
 
 /**
@@ -147,42 +107,23 @@ export interface 画布 {
 /** 画高亮用的名字。**一个 `Highlight` 装一种样子**，所以按「颜色 + 有没有笔记」分组 */
 const 名 = (key: string) => 'shuzhai-' + key;
 
-/**
- * 一条划线画成什么样，由**两件事**决定：哪种颜色、带不带笔记。
- * 所以键是 `蓝` 和 `蓝-note` 两个，不是「颜色」和「note」两套。
- *
- * ⚠️ **这里曾经是 `h.note ? 'note' : h.color`**——带笔记的一律画成黄的，
- * 用户挑的颜色当场丢掉。txt 那边从来不是这样（`background: 底色(color)` 加一条
- * `borderBottom`，颜色照留），**是这一份抄歪了**。
- * 「颜色代表什么」做完之后这个 bug 更贵：用户把蓝定成「待查」、
- * 在上面写了笔记，结果它显示成黄的——**恰恰是最要紧的那几条丢了分类**。
- *
- * ⚠️ **清屏的循环也从这儿取键。** 原来那两处各手写着
- * `['yellow','green','blue','pink','note']`——`COLORS` 加一种颜色，
- * 这两行漏了就是「删掉的划线还留在屏幕上」，而且不报错。
- */
-const 画的键 = Object.keys(HL_COLORS).flatMap((c) => [c, c + '-note']);
-
-/**
- * 注进 iframe 的那段 CSS。**单独抽出来是为了能测**——
- * 「带笔记的还是不是原来那个颜色」这条判据，靠肉眼看 iframe 是看不住的。
- */
-export function 划线样式(): string {
-  return [
-    ...Object.entries(HL_COLORS).flatMap(([k, v]) => [
-      '::highlight(' + 名(k) + '){background:' + v + '}',
-      /*
-       * 带笔记的：**底色一模一样**，多一条下划线。
-       * 和 txt 那边 `borderBottom: 2px solid var(--accent)` 同一个意思——
-       * 粗细对齐到 2px；颜色用 currentColor 而不是 `--accent`，
-       * 因为那个变量到不了 iframe（纸色都得显式送进去，见 `FileViewer`）。
-       */
-      '::highlight(' + 名(k + '-note') + '){background:' + v
+/** 带笔记的划线沿用原色，再加下划线。 */
+export function 划线样式(palette = DEFAULT_HIGHLIGHT_PALETTE): string {
+  const swatches = new Map(DEFAULT_HIGHLIGHT_PALETTE.map((swatch) => [swatch.id, swatch]));
+  for (const value of palette) {
+    // 这些值会写进样式表，选择器和色值只能用已校验的格式。
+    const swatch = highlightSwatch(value);
+    if (swatch) swatches.set(swatch.id, swatch);
+  }
+  return [...swatches.values()].flatMap((swatch) => {
+    const { id } = swatch;
+    const background = 半透明(swatch);
+    return [
+      '::highlight(' + 名(id) + '){background:' + background + '}',
+      '::highlight(' + 名(id + '-note') + '){background:' + background
         + ';text-decoration:underline;text-decoration-thickness:2px}',
-    ]),
-    // 「刚跳过来的就是这一条」——比划线本身重，而且只亮一下下（见 `闪一下`）
-    '::highlight(' + 名('flash') + '){background:rgba(200,120,40,.55)}',
-  ].join('');
+    ];
+  }).join('') + '::highlight(' + 名('flash') + '){background:rgba(200,120,40,.55)}';
 }
 
 /**
@@ -191,25 +132,21 @@ export function 划线样式(): string {
  * @returns 哪几条**还原不出来**（书换过一版、CFI 解析不了）——由界面照实说一句，
  *          判据抄 txt 那边「划线漂了要说一声」那条：**不猜也不删**。
  */
-export function 画划线(c: 画布, 全部: Highlight[]): number[] {
+export function 画划线(c: 画布, 全部: Highlight[], palette = DEFAULT_HIGHLIGHT_PALETTE): number[] {
   const d = c.document;
   const win = d.defaultView as (Window & typeof globalThis) | null;
   if (!win?.CSS?.highlights) return [];
 
-  // 这一节自己的 style 只注入一次
-  if (!d.getElementById('shuzhai-hl-style')) {
-    const st = d.createElement('style');
-    st.id = 'shuzhai-hl-style';
-    /*
-     * ⚠️ **`::highlight()` 里能用的属性有限**：背景、前景、下划线可以，
-     * 圆角、盒阴影一律无效。所以就是一块底色——和 txt 那边的 `<mark>` 一个样。
-     * 颜色写死不走 `--read-*`：这些是**划线的颜色**（用户挑的那四种），
-     * 不是纸色，换纸不该换划线。
-     */
-    st.textContent = 划线样式();
-    d.head.appendChild(st);
+  let style = d.getElementById('shuzhai-hl-style');
+  if (!style) {
+    style = d.createElement('style');
+    style.id = 'shuzhai-hl-style';
+    d.head.appendChild(style);
   }
+  const css = 划线样式(palette);
+  if (style.textContent !== css) style.textContent = css;
 
+  const colorIds = new Set(palette.map(({ id }) => id));
   const 按色 = new Map<string, Range[]>();
   const 漂了: number[] = [];
   for (const h of 全部) {
@@ -220,14 +157,14 @@ export function 画划线(c: 画布, 全部: Highlight[]): number[] {
     if (!r) { if (归这屏管) 漂了.push(h.id); continue; }
     // 认不出的颜色退回黄的（库里那一列是 string，老数据和外部工具都可能写进来），
     // 但**带不带笔记这一位照留**——否则写过笔记的那条又变回「没笔记的样子」
-    const 色 = h.color && h.color in HL_COLORS ? h.color : 'yellow';
+    const 色 = colorIds.has(h.color) ? h.color : 'yellow';
     const k = 色 + (h.note ? '-note' : '');
     const 组 = 按色.get(k) ?? [];
     组.push(r);
     按色.set(k, 组);
   }
   // **先清干净再画**：不清的话删掉一条之后它还留在屏幕上
-  for (const k of 画的键) win.CSS.highlights.delete(名(k));
+  清划线(c);
   for (const [k, rs] of 按色) {
     const H = (win as unknown as { Highlight: new (...r: Range[]) => unknown }).Highlight;
     win.CSS.highlights.set(名(k), new H(...rs) as never);
@@ -236,10 +173,12 @@ export function 画划线(c: 画布, 全部: Highlight[]): number[] {
 }
 
 /** 离开这一节时清掉——不清的话下一节会顶着上一节的高亮 */
-export function 清划线(c: 画布): void {
+function 清划线(c: 画布): void {
   const win = c.document.defaultView as (Window & typeof globalThis) | null;
   if (!win?.CSS?.highlights) return;
-  for (const k of 画的键) win.CSS.highlights.delete(名(k));
+  win.CSS.highlights.forEach((_, key) => {
+    if (key.startsWith(名('')) && key !== 名('flash')) win.CSS.highlights.delete(key);
+  });
 }
 
 /**
@@ -391,7 +330,7 @@ export function 找第几处(根: ParentNode, 词: string, 第几: number): Rang
  * ⚠️ **先清干净再画**，同 `画划线`：不清的话删掉一条之后它还留在屏幕上。
  * 而且 pdf.js 是滑到哪铺到哪，同一页会重铺好几次。
  */
-export function 画矩形(舞台: HTMLElement | null, 全部: Highlight[]): void {
+export function 画矩形(舞台: HTMLElement | null, 全部: Highlight[], palette = DEFAULT_HIGHLIGHT_PALETTE): void {
   if (!舞台) return;
   for (const 壳 of Array.from(舞台.querySelectorAll<HTMLElement>('.pdf-page'))) {
     for (const 旧 of Array.from(壳.querySelectorAll('.' + RECT_CLASS))) 旧.remove();
@@ -414,7 +353,7 @@ export function 画矩形(舞台: HTMLElement | null, 全部: Highlight[]): void
         `top:${(r.y * 100).toFixed(4)}%`,
         `width:${(r.w * 100).toFixed(4)}%`,
         `height:${(r.h * 100).toFixed(4)}%`,
-        `background:${底色(h.color)}`,
+        `background:${底色(h.color, palette)}`,
         'border-radius:2px',
         h.note ? 'outline:2px solid currentColor;outline-offset:-2px' : '',
       ].filter(Boolean).join(';');

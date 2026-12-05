@@ -5,7 +5,7 @@ import { ReviewCard, useReview } from './ReviewCard.tsx';
 import { useAnchored, use浮层焦点 } from './anchor.ts';
 import { ReadSettingsPanel } from './ReadSettings.tsx';
 import { TtsLayer, useSleepTimer } from './TtsLayer.tsx';
-import { 底色, 实色 } from './highlight-view.ts';
+import { 底色, 实色, use划线色板 } from './highlight-view.ts';
 import { HighlightPickCard, NoteCard } from './NoteCard.tsx';
 import type { HighlightColor } from '../core/highlight-data.ts';
 /* ⚠️ **引 core 那一份，别手抄。** 这儿原来是个只有两列的 `Bookmark`，
@@ -224,6 +224,7 @@ function BodyImage({ src }: { src: string }) {
 }
 
 export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOpenBook, onEdit, onChapters, modalOpen = false, onExit }: Props) {
+  const 色板 = use划线色板();
   /** 「试着重新对上」跑着没有 / 跑完说了什么。**结果要照实说三个数**，见那个按钮 */
   const [正在对, set正在对] = useState(false);
   const [对完, set对完] = useState<string | null>(null);
@@ -341,6 +342,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
   /** 划线按章存。**无限下滑时屏幕上不止一章**，一个数组装不下——
    *  而滚过去的那几章上的划线不该凭空消失 */
   const [marks, setMarks] = useState<Record<number, Mark[]>>({});
+  const marksRequests = useRef(new Map<number, symbol>());
   /** 进这本书时要恢复到的章内位置。**只用一次**，之后自己翻章都从头看 */
   const restoreTo = useRef<number | null>(startOffset ?? null);
   /** 翻页模式下「上一页」翻出了章首：新章要落在**最后一页**。页数得量完才知道，
@@ -445,7 +447,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
    * `at` 是相对 `.reader-main` 的坐标，点的时候算一次。
    */
   const [openMark, setOpenMark] = useState<
-    { mark: Mark; at: { top: number; 锚顶: number; left: number } } | null
+    { mark: Mark; chapterIdx: number; at: { top: number; 锚顶: number; left: number } } | null
   >(null);
   const mainRef = useRef<HTMLDivElement>(null);
   /**
@@ -594,6 +596,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
       .then((c) => {
         if (!alive) return;
         setChapters([prepareChapter(c)]);
+        marksRequests.current.clear();
         setMarks({});
         setError(null);
         setNotice(null);
@@ -1118,6 +1121,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
         const target = newCount > 0 && cur >= r.from! - 1 ? r.from! : cur;
         set回跳起点(null);
         setChapters([]);
+        marksRequests.current.clear();
         setMarks({});
         setIdx(target);
         set刷新消息(newCount > 0 ? `已刷新：多了 ${newCount} 章` : '已刷新');
@@ -1232,16 +1236,29 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
     const 锚顶 = Number(el.dataset.anchorTop ?? 0);
     el.style.top = `${Math.max(8, 锚顶 - R.height - 6)}px`;
   }, []);
-  const 摆笔记 = useCallback((mark: Mark, el: HTMLElement) => {
+  const 摆笔记 = useCallback((mark: Mark, chapterIdx: number, el: HTMLElement) => {
     const at = 贴着(el.getBoundingClientRect());
-    if (at) setOpenMark({ mark, at });
+    if (at) setOpenMark({ mark, chapterIdx, at });
   }, [贴着]);
 
-  const reloadMarks = useCallback(async (n?: number) => {
-    const ci = n ?? idx;
-    const list = await rpc<Mark[]>('highlight.resolve', { bookId, chapterIdx: ci });
-    setMarks((m) => ({ ...m, [ci]: list }));
-  }, [bookId, idx]);
+  const reloadMarks = useCallback(async (ci: number) => {
+    const request = Symbol();
+    marksRequests.current.set(ci, request);
+    try {
+      const list = await rpc<Mark[]>('highlight.resolve', { bookId, chapterIdx: ci });
+      if (marksRequests.current.get(ci) === request) setMarks((m) => ({ ...m, [ci]: list }));
+    } finally {
+      if (marksRequests.current.get(ci) === request) marksRequests.current.delete(ci);
+    }
+  }, [bookId]);
+
+  const 划线已删 = (id: number, targetBookId: number, chapterIdx: number) => {
+    if (targetBookId !== bookId) return;
+    setMarks((m) => ({ ...m, [chapterIdx]: (m[chapterIdx] ?? []).filter((mark) => mark.id !== id) }));
+    setOpenMark((current) => current?.mark.id === id ? null : current);
+    // 另起一次读取，避免旧请求把已经删掉的划线画回来。
+    void reloadMarks(chapterIdx).catch(() => {});
+  };
 
   /**
    * 存一条新划线（带或不带笔记）。
@@ -1272,10 +1289,8 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
    */
   useEffect(() => {
     for (const c of chapters) {
-      if (marks[c.idx]) continue;
-      void rpc<Mark[]>('highlight.resolve', { bookId, chapterIdx: c.idx })
-        .then((list) => setMarks((m) => ({ ...m, [c.idx]: list })))
-        .catch(() => setMarks((m) => ({ ...m, [c.idx]: [] })));
+      if (marks[c.idx] || marksRequests.current.has(c.idx)) continue;
+      void reloadMarks(c.idx).catch(() => {});
     }
   }, [chapters, bookId]);
 
@@ -2008,7 +2023,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
           <button
             aria-current={开着的 === '书签划线'}
             onClick={() => 切换('书签划线')}
-            title="书签、划线和笔记（这本书的，以及全库带笔记的划线）"
+            title="回看本书的书签与划线，以及全库笔记"
           >
             {ICO.pen}<span>书签划线</span>
           </button>
@@ -2171,7 +2186,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
             className="note-pop card" role="dialog" aria-label="这条划线的笔记"
             ref={贴住}
             data-anchor-top={openMark.at.锚顶}
-            style={{ top: openMark.at.top, left: openMark.at.left, '--note-color': 实色(openMark.mark.color) } as CSSProperties}
+            style={{ top: openMark.at.top, left: openMark.at.left, '--note-color': 实色(openMark.mark.color, 色板) } as CSSProperties}
           >
             {/* 卡片里面**两个阅读界面共用一份**（`NoteCard`）：看笔记、写笔记、
                 换颜色、删。往哪儿贴是这边自己的事（`贴住`），那部分不共用 */}
@@ -2188,17 +2203,18 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
                  * 就成了「存 A 的字、写在 B 上」。
                  */
                 setOpenMark((m) => (m && m.mark.id === id ? { ...m, mark: { ...m.mark, note: note || null } } : m));
-                await reloadMarks();
+                await reloadMarks(openMark.chapterIdx);
               }}
               改颜色={async (c) => {
-                await rpc('highlight.setColor', { id: openMark.mark.id, color: c });
-                setOpenMark((m) => (m ? { ...m, mark: { ...m.mark, color: c } } : m));
-                await reloadMarks();
+                const id = openMark.mark.id;
+                await rpc('highlight.setColor', { id, color: c });
+                setOpenMark((m) => (m?.mark.id === id ? { ...m, mark: { ...m.mark, color: c } } : m));
+                await reloadMarks(openMark.chapterIdx);
               }}
               删掉={async () => {
-                await rpc('highlight.remove', { id: openMark.mark.id, confirmed: true });
-                setOpenMark(null);
-                await reloadMarks();
+                const id = openMark.mark.id;
+                await rpc('highlight.remove', { id, confirmed: true });
+                划线已删(id, bookId, openMark.chapterIdx);
               }}
               关闭={() => setOpenMark(null)}
             />
@@ -2359,9 +2375,9 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
                          * 顺带把两个阅读界面对齐了：`FileViewer` 那边一直是「都开卡」，
                          * 它那段注释还写着「判据和 txt 阅读器那张卡一样」——那句话当时是假的。
                          */
-                        onClick={(e) => 摆笔记(piece.mark!, e.currentTarget)}
+                        onClick={(e) => 摆笔记(piece.mark!, f.idx, e.currentTarget)}
                         style={{
-                          background: 底色(piece.mark.color),
+                          background: 底色(piece.mark.color, 色板),
                           color: 'inherit',
                           borderBottom: piece.mark.note ? '2px solid var(--accent)' : 'none',
                           cursor: 'pointer',
@@ -2528,6 +2544,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
       {showHl && (
         <HighlightsPanel
           bookId={bookId}
+          onHighlightRemoved={划线已删}
           跳到别的书={onOpenBook}
           chapters={toc}
           onClose={() => {

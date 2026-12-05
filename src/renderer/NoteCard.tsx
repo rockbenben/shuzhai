@@ -20,8 +20,8 @@
  * （`贴住` / `贴着`，一个量的是正文栏、一个还要处理 iframe），那部分不共用。
  */
 import { useEffect, useRef, useState } from 'react';
-import { COLORS, type HighlightColor } from '../core/highlight-data.ts';
-import { 实色, use色名 } from './highlight-view.ts';
+import { type HighlightColor } from '../core/highlight-data.ts';
+import { 实色, use划线色板 } from './highlight-view.ts';
 
 interface Props {
   /** 当前这条划线的笔记。null / 空串都算「还没写」 */
@@ -44,7 +44,10 @@ interface Props {
 }
 
 export function NoteCard({ 笔记, 颜色, 存笔记, 改颜色, 删掉, 关闭, 额外 }: Props) {
-  const 色名 = use色名();
+  const 色板 = use划线色板();
+  const 取色 = 色板.filter((swatch) => !swatch.archived);
+  const [删除中, set删除中] = useState(false);
+  const [删除错误, set删除错误] = useState('');
   const [写着, set写着] = useState(false);
   const [草稿, set草稿] = useState(笔记 ?? '');
 
@@ -123,7 +126,7 @@ export function NoteCard({ 笔记, 颜色, 存笔记, 改颜色, 删掉, 关闭,
     set写着(false);
   })();
 
-  const 当前色名 = 色名[颜色 as HighlightColor] ?? 色名.yellow;
+  const 当前色名 = 色板.find(({ id }) => id === 颜色)?.name ?? '未知颜色';
 
   return (
     <>
@@ -132,7 +135,7 @@ export function NoteCard({ 笔记, 颜色, 存笔记, 改颜色, 删掉, 关闭,
           <span
             aria-hidden
             style={{
-              background: 实色(颜色),
+              background: 实色(颜色, 色板),
               width: '.65rem',
               height: '.65rem',
               borderRadius: '50%',
@@ -146,15 +149,15 @@ export function NoteCard({ 笔记, 颜色, 存笔记, 改颜色, 删掉, 关闭,
             色块上写的是用户自己定的用途（黄＝好句、蓝＝待查），不是「黄绿蓝粉」 */}
         {!写着 && (
           <div className="row" style={{ gap: '.3rem', flexWrap: 'wrap', alignItems: 'center' }}>
-            {COLORS.map((c) => (
+            {取色.map(({ id: c, name, hex }) => (
               <button
                 key={c}
                 className="hl-dot"
-                aria-label={'换成「' + 色名[c] + '」'}
+                aria-label={'换成「' + name + '」'}
                 aria-pressed={颜色 === c}
-                title={色名[c]}
+                title={name}
                 style={{
-                  background: 实色(c),
+                  background: hex,
                   width: '1.25rem',
                   height: '1.25rem',
                 }}
@@ -233,11 +236,18 @@ export function NoteCard({ 笔记, 颜色, 存笔记, 改颜色, 删掉, 关闭,
           {/* 笔记就印在这个按钮上面那一行，用户看着它按的——所以这一路带 confirmed。
               闸挡的是**看不见笔记**的那些路（外部接口、批量） */}
           {额外}
-          <button className="danger mini" onClick={() => void 删掉()}>
-            {笔记?.trim() ? '删掉划线和笔记' : '删掉划线'}
+          <button className="danger mini" disabled={删除中} onClick={() => void (async () => {
+            set删除错误('');
+            set删除中(true);
+            try { await 删掉(); }
+            catch (e) { set删除错误((e as Error).message); }
+            finally { set删除中(false); }
+          })()}>
+            {删除中 ? '删除中…' : 笔记?.trim() ? '删掉划线和笔记' : '删掉划线'}
           </button>
         </div>
       )}
+      {删除错误 && <p className="danger" role="alert">{删除错误}</p>}
     </>
   );
 }
@@ -254,10 +264,13 @@ interface HighlightPickProps {
  * EPUB/PDF 查看器（`FileViewer`）共用这一份，不再两处各写一遍。
  */
 export function HighlightPickCard({ 摘录, 存划线, 取消, 写笔记状态变化 }: HighlightPickProps) {
-  const 色名 = use色名();
+  const 色板 = use划线色板();
+  const 取色 = 色板.filter((swatch) => !swatch.archived);
   const [写着, set写着] = useState(false);
   const [草稿, set草稿] = useState('');
-  const [选色, set选色] = useState<HighlightColor>('yellow');
+  const [偏好颜色, set选色] = useState<HighlightColor | null>(null);
+  const 选色 = 取色.find(({ id }) => id === 偏好颜色)?.id ?? 取色[0]?.id;
+
 
   const 通知 = useRef(写笔记状态变化);
   通知.current = 写笔记状态变化;
@@ -269,34 +282,32 @@ export function HighlightPickCard({ 摘录, 存划线, 取消, 写笔记状态�
       <div className="note-pick-excerpt muted">「{摘录}」</div>
       {!写着 ? (
         <div className="note-pick-bar">
-          {/* **四个色块前面要有个动词。** 光四个圆点谁也看不出点下去会发生什么——
-              颜色是次要的选择，「划线」才是这一行在干的事 */}
-          <span className="note-pick-label">划线</span>
-          {COLORS.map((c) => (
+          <span className="note-pick-label">{取色.length ? '划线' : '在「书签划线」里添加颜色后即可划线。'}</span>
+          {取色.map(({ id: c, name, hex }) => (
             <button
               key={c}
               className="hl-dot"
-              aria-label={'用「' + 色名[c] + '」划线'}
-              title={色名[c]}
-              style={{ background: 实色(c) }}
+              aria-label={'用「' + name + '」划线'}
+              title={name}
+              style={{ background: hex }}
               onClick={() => void 存划线(c)}
             />
           ))}
-          <button className="mini" onClick={() => set写着(true)}>划线并写笔记</button>
+          {取色.length > 0 && <button className="mini" onClick={() => set写着(true)}>划线并写笔记</button>}
           <button className="quiet" onClick={取消}>取消</button>
         </div>
       ) : (
         <>
           <div className="note-pick-colors">
             <span className="muted note-pick-label">颜色</span>
-            {COLORS.map((c) => (
+            {取色.map(({ id: c, name, hex }) => (
               <button
                 key={c}
                 className="hl-dot"
-                aria-label={'选「' + 色名[c] + '」'}
+                aria-label={'选「' + name + '」'}
                 aria-pressed={选色 === c}
-                title={色名[c]}
-                style={{ background: 实色(c), width: '1.25rem', height: '1.25rem' }}
+                title={name}
+                style={{ background: hex, width: '1.25rem', height: '1.25rem' }}
                 onClick={() => set选色(c)}
               />
             ))}
@@ -320,14 +331,14 @@ export function HighlightPickCard({ 摘录, 存划线, 取消, 写笔记状态�
               }
               if (e.key !== 'Enter' || e.shiftKey) return;
               e.preventDefault();
-              if (!草稿.trim()) return;
+              if (!选色 || !草稿.trim()) return;
               void 存划线(选色, 草稿);
             }}
           />
           <div className="note-keys">
             <button className="quiet" onClick={() => { set写着(false); set草稿(''); }}>不写笔记</button>
             <button className="quiet" onClick={取消}>取消</button>
-            <button className="primary" disabled={!草稿.trim()} onClick={() => void 存划线(选色, 草稿)} title="先写一句笔记">
+            <button className="primary" disabled={!选色 || !草稿.trim()} onClick={() => { if (选色) void 存划线(选色, 草稿); }} title="先写一句笔记">
               记下来
             </button>
           </div>

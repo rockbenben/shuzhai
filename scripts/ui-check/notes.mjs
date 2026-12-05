@@ -15,6 +15,7 @@
  * CDP 驱动阅读界面会写进铁律 3 的数据。
  */
 import { connect, guardTestLibrary, rpc } from './cdp.mjs';
+import { chapterBody } from '../../src/core/reader.ts';
 
 await guardTestLibrary();
 const { ev, wait, 拖选, send, reload, close } = await connect();
@@ -80,6 +81,7 @@ await rpc('convert.set', { bookId: 本.id, mode: 'off' });
  * 顺带它还会把「待查／好句」留给后面每一个脚本和任何打开这个档案的人。
  */
 const 原来的色名 = (await rpc('highlight.colorNames', {})).r ?? {};
+const 原来的色板设置 = (await rpc('setting.get', { key: 'highlight.palette' })).r;
 await rpc('highlight.setColorNames', { blue: '待查', yellow: '好句' });
 const 用途 = (await rpc('highlight.colorNames', {})).r ?? {};
 step('给颜色起了用途', 用途.blue === '待查' && 用途.yellow === '好句', JSON.stringify(用途));
@@ -178,6 +180,10 @@ await rpc('convert.set', { bookId: 本.id, mode: 'off' });
 await ev(`[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='书架')?.click()`);
 await until("!!document.querySelector('.wall')");
 const 批量书签 = (await rpc('bookmark.add', { bookId: 本.id, chapterIdx: 0, note: '批量走查书签' })).r;
+const 摘录 = '只有摘录的走查划线';
+const 纯划线 = (await rpc('highlight.add', {
+  bookId: 本.id, chapterIdx: 0, charOffset: 0, length: 摘录.length, excerpt: 摘录, color: 'blue',
+})).r;
 await until(`[...document.querySelectorAll('.nav-tool')].some(b=>b.textContent.trim()==='我的笔记')`);
 await ev(`[...document.querySelectorAll('.nav-tool')].find(b=>b.textContent.trim()==='我的笔记')?.click()`);
 step('从书架开得出「我的笔记」', await until("!!document.querySelector('.modal')"));
@@ -186,7 +192,7 @@ step('全库那一档里有它', await until(`(document.querySelector('.modal')?
 const 笔记按钮 = (label) =>
   `[...document.querySelectorAll('.library-notes button')].find(b => b.textContent.trim() === ${JSON.stringify(label)})`;
 for (const label of ['按颜色', '多选', '选这一屏']) await ev(`${笔记按钮(label)}?.click()`);
-step('两组展开时选中两条', await ev(`${笔记按钮('删掉 2 条')}?.disabled === false`));
+step('两组展开时选中三条', await ev(`${笔记按钮('删掉 3 条')}?.disabled === false`));
 await ev(`${笔记按钮('全部折叠')}?.click()`);
 step('全部折叠后不能选中或删除笔记', await ev(
   `${笔记按钮('选这一屏')}?.disabled === true && ${笔记按钮('删掉 0 条')}?.disabled === true`));
@@ -200,6 +206,48 @@ const 剩余划线 = (await rpc('highlight.list', { bookId: 本.id })).r ?? [];
 step('批量删除只删除展开的书签，折叠的划线仍在',
   !!批量书签 && 剩余书签.every((m) => m.id !== 批量书签.id) && 剩余划线.some((h) => h.id === 划[0].id));
 await ev(`${笔记按钮('按书')}?.click()`);
+const 搜笔记 = (value) => ev(`(() => {
+  const i = document.querySelector('.library-notes input[type="search"]');
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, ${JSON.stringify(value)});
+  i.dispatchEvent(new Event('input', { bubbles: true }));
+})()`);
+await 搜笔记(摘录);
+step('按摘录能搜到没有笔记的划线', await until(`(() => {
+  const rows = document.querySelectorAll('.library-notes .note-result');
+  return rows.length === 1 && rows[0].querySelector('.note-result-excerpt')?.textContent.trim() === ${JSON.stringify(摘录)};
+})()`));
+await ev(`${笔记按钮('写笔记')}?.click()`);
+step('能给只有摘录的划线打开空白编辑框',
+  await until("document.querySelector('.library-notes .note-editor')?.value === ''"));
+await ev(`(() => {
+  const i = document.querySelector('.library-notes .note-editor');
+  if (!i) return;
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(i, '回看时补写的笔记');
+  i.dispatchEvent(new Event('input', { bubbles: true }));
+})()`);
+await ev(`${笔记按钮('存')}?.click()`);
+step('补写后保留原划线并显示笔记', await until(
+  "(document.querySelector('.library-notes .note-result-text')?.textContent ?? '') === '回看时补写的笔记'"
+) && ((await rpc('highlight.list', { bookId: 本.id })).r ?? [])
+  .some((h) => h.id === 纯划线?.id && h.note === '回看时补写的笔记'));
+await 搜笔记('');
+const 自定义色名 = '走查紫';
+await ev(`${笔记按钮('管理颜色…')}?.click()`);
+await ev(`${笔记按钮('添加颜色')}?.click()`);
+await ev(`(() => {
+  const row = [...document.querySelectorAll('.notes-palette-row')].at(-1);
+  if (!row) return;
+  for (const [type, value] of [['text', '${自定义色名}'], ['color', '#8d42ce']]) {
+    const input = [...row.querySelectorAll('input')].find(i => i.type === type);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+})()`);
+await ev(`document.querySelector('.notes-palette button[type=submit]')?.click()`);
+const 色板已存 = await until("!document.querySelector('.notes-palette')");
+const 自定义色 = ((await rpc('highlight.palette', {})).r ?? []).find((swatch) => swatch.name === 自定义色名 && !swatch.archived);
+step('从笔记面板添加自定义名称和颜色', 色板已存 && 自定义色?.hex === '#8d42ce');
 await until(`(document.querySelector('.library-notes')?.textContent||'').includes('走查写的笔记')`);
 await ev(`[...document.querySelectorAll('.modal button')].find(x=>(x.textContent||'').includes('走查写的笔记'))?.click()`);
 step('点一条能跳回那本书', await until("!!document.querySelector('.reader-text')", 20000));
@@ -255,19 +303,21 @@ if (!pdf) {
     await until(`[...document.querySelectorAll('button')].some(b=>(b.getAttribute('aria-label')||'').startsWith('用「'))`, 6000);
     const 色2 = await ev(`JSON.stringify([...document.querySelectorAll('button')].map(b=>b.getAttribute('aria-label')).filter(x=>x&&x.startsWith('用「')))`);
     step('查看器的色块也写用途（和 txt 一致）', String(色2).includes('用「待查」划线'), String(色2));
+    step('PDF 选色能看到刚添加的颜色', String(色2).includes(`用「${自定义色名}」划线`));
 
-    await ev(`[...document.querySelectorAll('button')].find(b=>(b.getAttribute('aria-label')||'')==='用「待查」划线')?.click()`);
+    await ev(`[...document.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='用「${自定义色名}」划线')?.click()`);
     await wait(900);
     const 划2 = ((await rpc('highlight.list', { bookId: pdf.id })).r ?? []);
     step('PDF 上划上了', 划2.length === 1, JSON.stringify(划2.map((h) => [h.chapter_idx, h.color])));
+    const PDF自定义高亮 = `CSS.highlights.has(${JSON.stringify('shuzhai-' + 自定义色?.id)})`;
+    step('自定义颜色存入划线并上屏', 划2[0]?.color === 自定义色?.id && await until(PDF自定义高亮));
 
     /*
      * **点一条没写笔记的划线：该开卡，不该一点就删。**
      * 这一条正是两个界面当初分叉的地方，所以两边都要走一遍。
      */
-    await ev(`(() => {
+    const 点PDF划线 = () => ev(`(() => {
       const 层 = document.querySelector('.textLayer');
-      const t = 层 && 层.textContent || '';
       // 原生高亮不产生元素，只能拿坐标点：点在文字层第一个 span 的中间
       const sp = 层?.querySelector('span');
       if (!sp) return 0;
@@ -277,6 +327,7 @@ if (!pdf) {
       }
       return 1;
     })()`);
+    await 点PDF划线();
     const 开卡 = await until("!!document.querySelector('.note-pop')", 4000);
     step('点 PDF 上的划线开出笔记卡（不是一点就删）',
       开卡 && ((await rpc('highlight.list', { bookId: pdf.id })).r ?? []).length === 1);
@@ -296,6 +347,28 @@ if (!pdf) {
     } else {
       console.log('· 这本 PDF 没有 outline，目录记号那一步跳过');
     }
+
+    await ev(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='书签划线')?.click()`);
+    await until("!!document.querySelector('.notes-drawer')");
+    await ev(`[...document.querySelectorAll('.notes-drawer button')].find(b=>b.textContent.trim()==='管理颜色…')?.click()`);
+    const 删自定义色 = `document.querySelector('.notes-palette [aria-label="删除颜色 ${自定义色名}"]')`;
+    await until(`!!${删自定义色}`);
+    await ev(`${删自定义色}?.click()`);
+    await until(`!${删自定义色}`);
+    await ev(`document.querySelector('.notes-palette button[type=submit]')?.click()`);
+    await until("!document.querySelector('.notes-palette')");
+    await ev(`[...document.querySelectorAll('.notes-drawer button')].find(b=>b.textContent.trim()==='关闭')?.click()`);
+    await until("!document.querySelector('.notes-drawer') && !!document.querySelector('.textLayer span')");
+    await until(`!!document.querySelector('.note-pop') || ${PDF自定义高亮}`);
+    await 点PDF划线();
+    const 已停用 = ((await rpc('highlight.palette', {})).r ?? []).some((s) => s.id === 自定义色?.id && s.archived);
+    step('删除颜色后，已有划线仍显示原色，卡片里已不能再选它',
+      已停用 && await until(`${PDF自定义高亮} && document.querySelector('.note-pop')?.textContent.includes('${自定义色名}')
+        && !document.querySelector('.note-pop [aria-label="换成「${自定义色名}」"]')`),
+      await ev(`JSON.stringify({color: ${PDF自定义高亮}, note: document.querySelector('.note-pop')?.textContent, archived: ${已停用}})`));
+    await ev(`[...document.querySelectorAll('.note-pop button')].find(b=>b.textContent.trim()==='删掉划线')?.click()`);
+    step('从 PDF 卡片删除后高亮和笔记卡消失', await until(
+      `!${PDF自定义高亮} && !document.querySelector('.note-pop')`));
 
     /* ── ⑥c 框选：扫描页那条路 ───────────────────────
      *
@@ -347,6 +420,9 @@ if (!pdf) {
     }
     // 自己收拾干净：不退出的话后面那几步都在框选模式下跑
     await ev(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='退出框选')?.click()`);
+    await until(`[...document.querySelectorAll('.reader-tools button')].some(b=>b.textContent.trim()==='框选')`);
+
+
   }
 }
 
@@ -363,6 +439,73 @@ try {
   rmSync(出目录, { recursive: true, force: true });
 }
 
+/* ── ⑧ 无限下滑的章界：当前是第一章，点的是下方第二章的划线 ── */
+const 连读夹具 = 书们.find((b) => ['短篇集', '双格式的书'].includes(b.title) && b.chapter_count > 2 && b.id !== 本.id);
+if (连读夹具) {
+  const 原排版 = await ev("localStorage.getItem('novel.read-settings')");
+  const 第一章 = 'article[data-chapter="0"]';
+  const 划线标记 = 'article[data-chapter="1"] mark';
+  const 找到划线 = `document.querySelector(${JSON.stringify(划线标记)})`;
+  const 现章 = "document.querySelector('.foot-at')?.textContent";
+  const 点书架 = "[...document.querySelectorAll('.reader-rail button')].find(b=>b.textContent.trim()==='书架')?.click()";
+  let 样本;
+  try {
+    const chapter = (await rpc('chapter.read', { bookId: 连读夹具.id, idx: 1 })).r;
+    const excerpt = chapterBody(chapter).trimStart().slice(0, 7);
+    样本 = (await rpc('highlight.add', {
+      bookId: 连读夹具.id, chapterIdx: 1, charOffset: chapterBody(chapter).indexOf(excerpt),
+      length: excerpt.length, excerpt, color: 'pink',
+    })).r;
+    await ev(点书架);
+    await until("!!document.querySelector('.wall')");
+    await ev(`document.querySelector('.book[data-book-id="${连读夹具.id}"] .book-art')?.click()`);
+    await until("!!document.querySelector('.reader-text')");
+    const 左轨 = (label) => `[...document.querySelectorAll('.reader-rail button')].find(b=>b.textContent.trim()===${JSON.stringify(label)})`;
+    await ev(`${左轨('设置')}?.click()`);
+    const 连读 = "[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='无限下滑')";
+    await until(`!!${连读}`);
+    await ev(`${连读}?.click()`);
+    await ev(`${左轨('目录')}?.click()`);
+    await until("!!document.querySelector('.toc-item')");
+    await ev("document.querySelector('.toc-item')?.click()");
+    await until(`!!document.querySelector(${JSON.stringify(第一章 + ' p[data-offset]')})`);
+    for (let i = 0; i < 18 && !await ev(`!!${找到划线}`); i++) {
+      await ev(`(() => {
+        const body = document.querySelector('.reader-body');
+        const first = document.querySelector(${JSON.stringify(第一章)});
+        body.scrollTop += first.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom + 310;
+      })()`);
+      await wait(200);
+    }
+    const 位置 = await ev(`(() => {
+      const mark = ${找到划线}, body = document.querySelector('.reader-body');
+      if (!mark) return null;
+      body.scrollTop += mark.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom + 40;
+      const r = mark.getBoundingClientRect();
+      return { x: r.left + 6, y: r.top + r.height / 2, height: innerHeight };
+    })()`);
+    const 章界 = 位置 && 位置.y > 0 && 位置.y < 位置.height && (await ev(现章))?.includes('第 1 /');
+    step('连续阅读的第一章底部能看见第二章划线', !!章界);
+    if (章界) {
+      const { x, y } = 位置;
+      for (const type of ['mousePressed', 'mouseReleased']) {
+        await send('Input.dispatchMouseEvent', { type, button: 'left', clickCount: 1, x, y });
+      }
+      await until("!!document.querySelector('.note-pop button.danger')");
+      await ev("document.querySelector('.note-pop button.danger')?.click()");
+      const 画面已删 = await until(`!${找到划线} && !document.querySelector('.note-pop')`);
+      const rows = (await rpc('highlight.list', { bookId: 连读夹具.id })).r ?? [];
+      step('当前章之外的 TXT 划线删除后立即消失', 画面已删 && rows.every((h) => h.id !== 样本?.id));
+    }
+  } finally {
+    if (样本) await rpc('highlight.remove', { id: 样本.id, confirmed: true });
+    await ev(点书架);
+    await ev(原排版 === null
+      ? "localStorage.removeItem('novel.read-settings')"
+      : `localStorage.setItem('novel.read-settings', ${JSON.stringify(原排版)})`);
+  }
+}
+
 /* ── 自检：这条走查真的会红吗 ─────────────────────────── */
 /*
  * 一条永远绿的走查等于没有走查（本仓库反复记着这条）。
@@ -377,6 +520,7 @@ console.log('✔ 自检通过：这条走查报得出失败');
 
 await 清空();
 // 色名还回去，理由在上面 ① 那段
+await rpc('setting.set', { key: 'highlight.palette', value: 原来的色板设置 ?? '' });
 await rpc('highlight.setColorNames', 原来的色名);
 close();
 console.log(fail.length ? `\n✗ 断在：${fail.join('、')}` : '\n✔ 做笔记这条路全程走通');

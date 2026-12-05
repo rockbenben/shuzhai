@@ -10,7 +10,8 @@ import { open, unlink } from 'node:fs/promises';
 import { readChapter, type FileCache } from './reader.ts';
 import { makeZip } from './zip.ts';
 import { formatOf, 位置名 } from './book-format.ts';
-import { colorNames, COLOR_NAMES, type HighlightColor } from './highlight.ts';
+import { highlightPalette } from './highlight.ts';
+import { DEFAULT_HIGHLIGHT_PALETTE } from './highlight-data.ts';
 import { hasNotesSql } from './library.ts';
 import { sanitizeFilename } from './rename.ts';
 import {
@@ -292,7 +293,7 @@ function csvValue(col: string, v: unknown): unknown {
  * txt 有章节表就用真章名，其余格式只有序号——**没有的东西不编**。
  */
 export function exportNotes(db: DatabaseSync, bookId: number): string {
-  const 色名 = colorNames(db);
+  const 色名 = new Map(highlightPalette(db).map(({ id, name }) => [id, name]));
   const 书 = db
     .prepare('select title, author from book where id = ?')
     .get(bookId) as { title?: string; author?: string | null } | undefined;
@@ -371,8 +372,9 @@ export function exportNotes(db: DatabaseSync, bookId: number): string {
        * 这层分类整个丢掉，四种颜色出来长得一模一样。
        * 只写用户**改过名字**的那几种：全叫「黄」「绿」的话，标出来是噪音不是信息。
        */
-      if (色名[h.color as HighlightColor] !== COLOR_NAMES[h.color as HighlightColor]) {
-        行.push(`> —— ${色名[h.color as HighlightColor]}`);
+      const 名 = 色名.get(h.color);
+      if (名 && 名 !== DEFAULT_HIGHLIGHT_PALETTE.find(({ id }) => id === h.color)?.name) {
+        行.push(`> —— ${名}`);
       }
       if (h.note?.trim()) 行.push('', h.note.trim());
       行.push('');

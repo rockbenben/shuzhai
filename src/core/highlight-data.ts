@@ -1,6 +1,7 @@
 // 划线的共享形状、颜色和矩形校验；持久化仍由 highlight.ts 负责。
 export const COLORS = ['yellow', 'green', 'blue', 'pink'] as const;
-export type HighlightColor = (typeof COLORS)[number];
+export type HighlightColor = string;
+type PresetColor = (typeof COLORS)[number];
 
 /**
  * 颜色**默认**叫什么。
@@ -14,12 +15,39 @@ export type HighlightColor = (typeof COLORS)[number];
  * 那套分类等于只写给自己看——隔一个月回来，自己也不记得蓝色当初是什么意思。
  * 改过的名字存在 `app_setting` 的 `highlight.colorNames`，见 `highlight.ts` 的 `colorNames`。
  */
-export const COLOR_NAMES: Record<HighlightColor, string> = {
+export const COLOR_NAMES: Record<PresetColor, string> = {
   yellow: '黄', green: '绿', blue: '蓝', pink: '粉',
 };
 
 /** 用户改过的颜色用途存在这个键下 */
 export const COLOR_NAMES_KEY = 'highlight.colorNames';
+
+export const HIGHLIGHT_PALETTE_KEY = 'highlight.palette';
+
+export interface HighlightSwatch {
+  id: HighlightColor;
+  name: string;
+  hex: string;
+  archived?: boolean;
+}
+
+const presetHex: Record<PresetColor, string> = {
+  yellow: '#dcb428', green: '#50b46e', blue: '#5a96dc', pink: '#dc6ea0',
+};
+
+export const DEFAULT_HIGHLIGHT_PALETTE: readonly HighlightSwatch[] = COLORS.map((id) => ({
+  id, name: COLOR_NAMES[id], hex: presetHex[id],
+}));
+
+export function highlightSwatch(value: unknown): HighlightSwatch | null {
+  if (!value || typeof value !== 'object') return null;
+  const { id, name, hex, archived } = value as Record<string, unknown>;
+  if (typeof id !== 'string' ||
+      (!Object.hasOwn(COLOR_NAMES, id) && !/^custom-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) ||
+      typeof name !== 'string' || !name.trim() ||
+      typeof hex !== 'string' || !/^#[0-9a-f]{6}$/i.test(hex)) return null;
+  return { id, name: name.trim().slice(0, 12), hex: hex.toLowerCase(), ...(archived === true && { archived: true }) };
+}
 
 export interface Highlight {
   id: number;
