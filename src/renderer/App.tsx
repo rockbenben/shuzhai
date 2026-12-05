@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FileViewer } from './FileViewer.tsx';
 import { loadShowRating } from './settings.ts';
 import type { Root } from './LibraryDirs.tsx';
@@ -21,7 +21,7 @@ import { ReadingStatistics } from './ReadingStatistics.tsx';
 import { Cover } from './Cover.tsx';
 import { ICO } from './icons.tsx';
 import { 续读进度, 续读提示, 选续读, type ResumeRow } from './resume.ts';
-import { LibraryDirs } from './LibraryDirs.tsx';
+import { LibraryDirs, SMALL_FILE_SCAN_HINT } from './LibraryDirs.tsx';
 import { RatePopover } from './RatePopover.tsx';
 import { ReviewShelf } from './ReviewShelf.tsx';
 import { ReviewTable } from './ReviewTable.tsx';
@@ -42,7 +42,7 @@ import { formatOf, extOf, BOOK_EXT, TEXT_EXT } from '../core/book-format.ts';
 import { wan, relTime, sqlTime, whenAgo, activeFilterWords, displayChapters } from '../core/format.ts';
 // 类型是 import type，会被完全擦除——不会像值导入那样把扫描器拖进渲染包。
 // 手抄一份 interface 的代价是加一个字段要改三处，而漏抄不报错
-import type { ScanReport } from '../core/scan.ts';
+import type { ScanProgress, ScanReport } from '../core/scan.ts';
 import type { UpdateHint } from '../core/links.ts';
 import type { AutoBackupStatus } from '../core/autobackup.ts';
 import {
@@ -269,14 +269,14 @@ const SHELVES: Array<{
    */
   { id: 'rated', name: '我的书评', filter: { rated: true }, sort: 'rated', view: 'table', secondary: true },
   /*
-   * **「记过笔记」这一档，是让笔记在书架上存在。**
+   * 「有书签或划线」从书架找做过标记的书。
    *
    * 划线和书签原来在书架上完全看不见——认真读过、划了几十条的书，
    * 和从没打开过的书长得一模一样。**记完就找不着了**，
    * 而这个应用刚刚才把「回看」「搜索」「导出」都做齐。
    * 判据走 `hasNotesSql`（有划线**或**有书签），和卡片上那个数是同一份。
    */
-  { id: 'noted', name: '记过笔记', filter: { hasNotes: true }, secondary: true },
+  { id: 'noted', name: '有书签或划线', filter: { hasNotes: true }, secondary: true },
   /*
    * **「待更新」**：连载中的书，按「本地副本到手最久」排（`stale`）——
    * 最该去看有没有新章的排第一。档内按钮「检查网上更新」逐本问主链接
@@ -408,7 +408,7 @@ export function App() {
   const loadMoreRef = useRef<(() => void) | null>(null);
 
   const [busy, setBusy] = useState<string | null>(null);
-  const [progress, setProgress] = useState<{ file: string; done: number } | null>(null);
+  const [progress, setProgress] = useState<ScanProgress | null>(null);
   /*
    * ⚠️ **三条通知都带着「它是几时几分出的」（`born`）。**
    *
@@ -751,6 +751,15 @@ export function App() {
      * 是句怪话——他刚做完，不是「还没有」。
      */
     if (shelf === 'unreviewed') return <>读过的书都写过一句了。</>;
+    if (shelf === 'all' && counts.total === 0) {
+      return (
+        <>
+          还没有收录到书。可以从「书库文件夹」添加其他文件夹。
+          <br />
+          {SMALL_FILE_SCAN_HINT}
+        </>
+      );
+    }
     return <>这里还没有书。</>;
   };
 
@@ -1047,7 +1056,7 @@ export function App() {
   // 扫描进度。大库第一次扫要好几分钟，只显示「正在扫描」的话
   // 分不清是在干活还是卡死了
   useEffect(
-    () => window.novel.onScanProgress((p) => setProgress({ file: p.file, done: p.done })),
+    () => window.novel.onScanProgress((p) => setProgress(p)),
     [],
   );
 
@@ -1055,7 +1064,6 @@ export function App() {
     () =>
       window.novel.onScanDone(({ report: r }) => {
         setReport({ ...(r as ScanReport), failures: [] });
-        setProgress(null);
         void refresh();
         // **定期扫描和文件监听也走这条路。** 不体检的话，这里会拿一份新报告
         // 配上一轮留下的旧名单，列出几本早就修好的书
@@ -1075,7 +1083,6 @@ export function App() {
       setError((e as Error).message);
     } finally {
       setBusy(null);
-      setProgress(null);
     }
   };
 
@@ -1147,6 +1154,17 @@ export function App() {
   const [viewing, setViewing] = useState<
     { id: number; title: string; viewer: 'pdf' | 'epub'; path: string; location?: OriginalLocation } | null
   >(null);
+  const shelfScroll = useRef<HTMLDivElement>(null);
+  const shelfReturn = useRef<{ id: string; top: number; filter: Filter; view: ViewKind } | null>(null);
+  useLayoutEffect(() => {
+    if (reading || viewing) return;
+    const saved = shelfReturn.current;
+    shelfReturn.current = null;
+    const scroll = shelfScroll.current;
+    if (!saved || !scroll || sort !== 'title' || saved.filter !== filter || saved.view !== view) return;
+    const anchor = scroll.querySelector<HTMLElement>(`[data-book-id="${saved.id}"]`);
+    if (anchor) scroll.scrollTop += anchor.getBoundingClientRect().top - scroll.getBoundingClientRect().top - saved.top;
+  }, [reading, viewing, sort, filter, view]);
   useEffect(() => {
     void (async () => {
       const n = Number(await rpc<string>('setting.get', { key: 'migrate.clearedWant' }).catch(() => ''));
@@ -1288,8 +1306,37 @@ export function App() {
     void loadCounts();
   };
 
+  const 记下书架位置 = (bookId: number) => {
+    const scroll = shelfScroll.current;
+    if (!scroll || !scroll.scrollTop || sort !== 'title') return;
+    const bounds = scroll.getBoundingClientRect();
+    const 可见 = (el: HTMLElement) => {
+      const { top, bottom } = el.getBoundingClientRect();
+      return top < bounds.bottom && bottom > bounds.top;
+    };
+    const opened = scroll.querySelector<HTMLElement>(`[data-book-id="${bookId}"]`);
+    const anchor = opened && 可见(opened) ? opened : [...scroll.querySelectorAll<HTMLElement>('[data-book-id]')].find(可见);
+    if (anchor) shelfReturn.current = {
+      id: anchor.dataset.bookId!, top: anchor.getBoundingClientRect().top - bounds.top, filter, view,
+    };
+  };
+
+  const 回书架 = (leave: () => void) => {
+    if (!shelfReturn.current) {
+      leave();
+      void refresh();
+      return;
+    }
+    // 按书名返回时先更新列表，已移出筛选结果的书不会被当成锚点。
+    void refresh().catch((e: Error) => {
+      shelfReturn.current = null;
+      setError(e.message);
+    }).finally(leave);
+  };
+
   const open = (b: Book, location?: OriginalLocation) => {
     const plan = planOpen(b, location?.chapterIdx, location?.kind === 'note' ? location.charOffset : undefined);
+    if (plan.kind === 'view' || plan.kind === 'reader') 记下书架位置(b.id);
     switch (plan.kind) {
       case 'error':
         setError(plan.message);
@@ -1390,7 +1437,7 @@ export function App() {
         onOpenBook={打开别的书}
         // 就地盖编辑弹窗，不退出查看器（PDF/EPUB 页码存在 app_setting，关了弹窗还在原处）
         onEdit={() => setEditing(viewing.id)}
-        onExit={() => { setViewing(null); void refresh(); }}
+        onExit={() => 回书架(() => setViewing(null))}
         modalOpen={bookModalOpen}
       />
       {bookModals}
@@ -1412,10 +1459,7 @@ export function App() {
         // 就地盖编辑弹窗，不退出阅读器（位置边读边存，关了弹窗还在这本书里）
         onEdit={() => setEditing(reading.id)}
         onChapters={(title) => setRuleFor({ id: reading.id, title })}
-        onExit={() => {
-          setReading(null);
-          void refresh();
-        }}
+        onExit={() => 回书架(() => setReading(null))}
         modalOpen={bookModalOpen}
       />
       {bookModals}
@@ -2133,7 +2177,7 @@ export function App() {
           * （`.main` 是 flex 列、overflow:hidden）。
           * 无限滚动哨兵的 observer root 也是这一层（见 attachSentinel）。
           */}
-        <div className="main-scroll">
+        <div className="main-scroll" ref={shelfScroll}>
         {/*
           * **有书时说明一次**：没备份过，或自动备份已开启。
           *
@@ -2249,6 +2293,7 @@ export function App() {
                 {' '}· 跳过 {Object.entries(report.skipped).map(([k, n]) => `${SKIP_LABEL[k] ?? k} ${n}`).join('、')}
               </span>
             )}
+            {!!report.skipped.tooSmall && <div className="muted">{SMALL_FILE_SCAN_HINT}</div>}
             {/*
               * **有目录读不到时，要说清这次「什么都没标」以及为什么。**
               *

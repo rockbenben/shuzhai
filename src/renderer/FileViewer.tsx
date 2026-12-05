@@ -158,9 +158,14 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
   const [查阅中, set查阅中] = useState(!!location);
   const 查阅 = useRef(查阅中);
   const 查阅位置 = useRef<string | null>(null);
-  const { activity: readingActivity, watchScroll } = useReadingActivity(bookId, !查阅中 && readyBook === bookId, readingBody);
+  const 正在读 = !查阅中 && readyBook === bookId;
+  const { activity: readingActivity, watchScroll } = useReadingActivity(bookId, 正在读, readingBody);
+  // 等正文就绪才把这本书列入「继续阅读」。
+  useEffect(() => {
+    if (正在读) void rpc('reading.markOpened', { bookId }).catch(() => {});
+  }, [bookId, 正在读]);
   const epubHandTurn = useRef(0);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<{ message: string; missing?: boolean } | null>(null);
   const [busy, setBusy] = useState(true);
   /** busy 拖过 6 秒——只用来把「用系统程序打开」提前摆出来，不影响打开流程 */
   const [慢了, set慢了] = useState(false);
@@ -491,15 +496,6 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
 
     void (async () => {
       try {
-        /*
-         * ⚠️ **告诉库一声「这本被打开过」。**
-         * PDF / EPUB 的进度存在 `app_setting` 里、不在 `reading_state`，
-         * 而书架上的「多久前」、默认排序「读过的排最前」、侧栏「在读」
-         * 全从那张表取数——不说这一句，一本读了一百页的 PDF
-         * 在书架上和从没打开过的书一模一样。
-         * `markOpened` 只写 `last_read_at` 和状态提升，进度一个字都不碰。
-         */
-        if (!查阅.current) void rpc('reading.markOpened', { bookId }).catch(() => {});
         const 初次查阅 = 查阅.current && 查阅位置.current === null;
         const 存的 = 查阅.current && location
           ? 查阅位置.current ?? String(location.chapterIdx)
@@ -948,7 +944,11 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
            * 什么都不画**（容器是空的、控制台一条错都没有，实测踩到过）。
            * 直接给 ArrayBuffer 就没有猜的余地。EPUB 通常只有几兆，整本读进来没问题。
            */
-          const buf = await (await fetch(url)).arrayBuffer();
+          const response = await fetch(url);
+          if (!response.ok) {
+            throw Object.assign(new Error(`读取文件失败（${response.status}）`), { status: response.status });
+          }
+          const buf = await response.arrayBuffer();
           if (死了) return;
           /*
            * ⚠️ **`openAs: 'binary'` 不能省。** 不给的话 epub.js 会去
@@ -1265,7 +1265,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
              */
             if (!再来 && !死了) {
               setBusy(false);
-              setErr('这本 EPUB 在应用里没能打开。可以先用系统的阅读器看，或者退出应用再进来试一次。');
+              setErr({ message: '这本 EPUB 在应用里没能打开。可以先用系统的阅读器看，或者退出应用再进来试一次。' });
               return;
             }
           }
@@ -1552,6 +1552,13 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
       } catch (e) {
         if (!死了) {
           setBusy(false);
+          if ((e as { status?: number } | null)?.status === 404) {
+            setErr({
+              message: '文件不在原来的位置了。请确认文件仍在书库文件夹里，再回书架点「扫描书库」。',
+              missing: true,
+            });
+            return;
+          }
           /*
            * ⚠️ **先分清楚是这本书坏了，还是应用自己的资源没加载出来。**
            *
@@ -1567,14 +1574,14 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
            */
           const 话 = (e as Error).message ?? '';
           const 是分块没了 = /dynamically imported module|Importing a module script failed/i.test(话);
-          setErr(
-            是分块没了
+          setErr({
+            message: 是分块没了
               ? `应用自己的资源没加载出来（${话}）。`
                 + '不是这本书的问题——查看器是用到才加载的，而它要的那个文件已经不在了。'
                 + '重启一下应用就好（常见于：应用运行中重新构建过，或者安装包被更新 / 损坏）。'
               : `打不开这个文件：${话}。`
                 + '它可能已经损坏，或者用了这个查看器不认的格式——可以先用系统的阅读器打开看看。',
-          );
+          });
         }
       }
     })();
@@ -2386,7 +2393,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
   const 存目录 = useCallback(async (items: Array<{ page: number; title: string }>) => {
     try {
       set自建目录(await rpc<Array<{ page: number; title: string }>>('outline.set', { bookId, items }));
-    } catch (e) { setErr((e as Error).message); }
+    } catch (e) { setErr({ message: (e as Error).message }); }
   }, [bookId]);
 
   /**
@@ -2522,7 +2529,6 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
   const 从这里继续读 = () => {
     查阅.current = false;
     set查阅中(false);
-    void rpc('reading.markOpened', { bookId }).catch(() => {});
     存位置(查阅位置.current ?? String(当前位置));
   };
 
@@ -2975,14 +2981,16 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
         <div className="reader-body viewer-body" ref={readingBody}>
           {err && (
             <p className="danger">
-              {err}
-              <button
-                className="mini"
-                style={{ marginLeft: '.5rem' }}
-                onClick={() => void rpc('ui.openFile', { path }).catch(() => {})}
-              >
-                用系统程序打开
-              </button>
+              {err.message}
+              {!err.missing && (
+                <button
+                  className="mini"
+                  style={{ marginLeft: '.5rem' }}
+                  onClick={() => void rpc('ui.openFile', { path }).catch(() => {})}
+                >
+                  用系统程序打开
+                </button>
+              )}
             </p>
           )}
           {/*

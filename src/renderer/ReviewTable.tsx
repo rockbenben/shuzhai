@@ -116,7 +116,7 @@ export function ReviewTable({ books, sort, onSort, onOpen, editing, onEdit, onCh
             // 手填章数盖过自动识别，判据和封面卡同一份（format.ts 的 displayChapters）
             const 章数 = displayChapters(b.chapter_count_override, b.chapter_count);
             return (
-              <tr key={b.id}>
+              <tr key={b.id} data-book-id={b.id}>
                 {/* 书名那一格＝打开这本书。浮层挂在这一格上（它 position: relative），
                     挂 <tr> 上定位在各浏览器里不稳 */}
                 <td className="col-title">

@@ -1,10 +1,6 @@
 // 渲染进程调主进程的唯一通道。preload 只暴露了 novel.rpc，方法表在 src/main/rpc.ts。
 
-export interface ScanProgress {
-  file: string;
-  done: number;
-  root: string;
-}
+import type { ScanProgress } from '../core/scan.ts';
 
 export interface ScanDone {
   reason: string;
@@ -22,7 +18,7 @@ declare global {
       applyLiveSettings: () => Promise<unknown>;
       /** 返回取消订阅的函数 */
       onScanDone: (cb: (d: ScanDone) => void) => () => void;
-      onScanProgress: (cb: (p: ScanProgress) => void) => () => void;
+      onScanProgress: (cb: (p: ScanProgress | null) => void) => () => void;
       /** 建全文索引的进度。一本 12046 章的书要 68 秒，不报进度只能干等 */
       onIndexProgress: (cb: (p: { done: number; total: number }) => void) => () => void;
     };

@@ -19,6 +19,7 @@ import { openDb } from '../core/db.ts';
 import { FileCache } from '../core/reader.ts';
 import { createRpc } from './rpc.ts';
 import { CONFIRM_THRESHOLD } from '../core/rename.ts';
+import type { ScanProgress } from '../core/scan.ts';
 
 let dir: string;
 let db: DatabaseSync;
@@ -84,6 +85,53 @@ test('并发导出占用不同文件名，已有产物完整保留', async () =>
   ]) as Array<{path:string}>;
   assert.equal(new Set(results.map(r => r.path)).size, 2);
   for (const result of results) assert.ok(Array.isArray(JSON.parse(readFileSync(result.path, 'utf8'))));
+});
+
+test('添加书库文件夹和手动重扫都会结束进度通知', async (t) => {
+  const books = join(dir, 'scan-progress');
+  mkdirSync(books);
+  writeFileSync(join(books, '示例书.txt'), '第一章\n' + '庭院里有一棵树。\n'.repeat(500));
+  const local = openDb(':memory:');
+  t.after(() => local.close());
+  const events: Array<ScanProgress | null> = [];
+  const methods = createRpc(local, fileCache, dir, (progress) => events.push(progress));
+  const { report } = await methods['root.add']({ path: books }) as { report: { added: number } };
+  assert.equal(report.added, 1);
+  assert.equal(events.at(0)?.done, 0);
+  assert.equal(events.at(-1), null);
+  events.length = 0;
+  const result = await methods['library.scan']({}) as { unchanged: number };
+  assert.equal(result.unchanged, 1);
+  assert.equal(events.at(0)?.done, 0);
+  assert.equal(events.at(-1), null);
+});
+
+test('章首书签忽略开头空白，正文改动和非章首错位仍可识别', async (t) => {
+  const books = join(dir, 'bookmark-anchor');
+  mkdirSync(books);
+  const path = join(books, '示例书.txt');
+  const paragraph = '远处传来风声。\r\n'.repeat(180);
+  const source = '第一章 庭树\r\n\r\n　　庭院里有一棵树。\r\n' + paragraph
+    + '\r\n第二章 风声\r\n' + paragraph + '\r\n第三章 夜雨\r\n' + paragraph;
+  writeFileSync(path, source);
+  const local = openDb(':memory:');
+  const cache = new FileCache();
+  t.after(async () => { await cache.releaseAll(); local.close(); });
+  const methods = createRpc(local, cache, dir);
+  await methods['root.add']({ path: books });
+  const bookId = Number(local.prepare('select id from book').get()!.id);
+  const chapter = await methods['chapter.read']({ bookId, idx: 0 }) as { title: string };
+  assert.equal(chapter.title, '第一章 庭树');
+  const excerpt = '庭院里有一棵树。';
+  await methods['bookmark.add']({ bookId, chapterIdx: 0, charOffset: 0, excerpt });
+  await methods['bookmark.add']({ bookId, chapterIdx: 0, charOffset: 1, excerpt });
+  const resolve = async () => await methods['bookmark.resolve']({ bookId }) as Array<{ char_offset: number; intact: boolean }>;
+  const marks = await resolve();
+  assert.equal(marks.find((m) => m.char_offset === 0)?.intact, true);
+  assert.equal(marks.find((m) => m.char_offset === 1)?.intact, false);
+  await cache.release(path);
+  writeFileSync(path, source.replace('树', '花'));
+  assert.equal((await resolve()).find((m) => m.char_offset === 0)?.intact, false);
 });
 
 before(() => {

@@ -22,6 +22,7 @@ import { FileCache } from '../core/reader.ts';
 import { LibraryWatcher } from '../core/watcher.ts';
 import { maybeBackup, ensureDefaultBackupConfig, DEFAULT_BACKUP_FOLDER, recordBackupError } from '../core/autobackup.ts';
 import { createRpc } from './rpc.ts';
+import type { ScanProgress } from '../core/scan.ts';
 import { CoverFetcher } from './cover-fetcher.ts';
 import { checkForUpdates } from './update.ts';
 import { migrateUserData } from './migrate-userdata.ts';
@@ -368,9 +369,9 @@ app.whenReady().then(async () => {
          * 这个文件 import electron 所以测不了）。这里只管「发不发得出去」。
          */
         const gate = makeProgressGate();
-        return (p: { file: string; done: number; root: string }) => {
+        return (p: ScanProgress | null) => {
           if (win.isDestroyed()) return; // 窗口可能已经关了（退出时的最后一次扫描）
-          if (gate(p.done, Date.now())) win.webContents.send('scan-progress', p);
+          if (p === null || gate(p.done, Date.now())) win.webContents.send('scan-progress', p);
         };
       })(),
       // 删除一律走系统回收站，不是真删——删错了还能拖回来。

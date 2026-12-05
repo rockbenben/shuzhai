@@ -906,13 +906,14 @@ const cardOf2 = (id) => `document.querySelector('.book[data-book-id="${id}"]')`;
      * **第一张**——于是话存进了另一本同名的书，而这里查的是自己挑的那本。
      * 症状是「那句话没存住」，看起来像组件卸载时没兜住，实际上代码是对的。
      */
-    await ev(`(() => {
+    const 打开评价 = `(() => {
       const card = document.querySelector('.book[data-book-id="${target.id}"]');
       if (!card) return 0;
       const b = [...card.querySelectorAll('.book-tools button')].find(x => x.textContent.trim() === '评价');
       if (b) b.click();
       return 1;
-    })()`);
+    })()`;
+    await ev(打开评价);
     // ⚠️ 浮层没开出来也要说出来。不然框里根本没打上字，报出来的却是
     // 「库里是 null」——和「组件卸载时没兜住」逐字相同，而那是另一个 bug
     const 浮层开了 = await until("!!document.querySelector('.rate-pop')");
@@ -920,11 +921,15 @@ const cardOf2 = (id) => `document.querySelector('.book[data-book-id="${id}"]')`;
     await ev(setInput("document.querySelector('.rate-pop .rate-comment')", 话));
     await wait(300);
     await key('Escape', 'Escape', 27);
-    await wait(1600);
+    const 书架更新 = await until(`document.querySelector('.book[data-book-id="${target.id}"] .book-note')?.textContent === ${JSON.stringify(话)}`);
+    const 收起了 = await ev("!document.querySelector('.rate-pop')");
     const after = ((await rpc('book.list', { page: { limit: 200 } })).r || []).find((b) => b.id === target.id);
+    await ev(打开评价);
+    const 重开显示新文 = await until(`document.querySelector('.rate-pop .rate-comment')?.value === ${JSON.stringify(话)}`);
+    await key('Escape', 'Escape', 27);
     step('打了一半按 Esc，那句话要存住',
-      浮层开了 === true && (await ev("!document.querySelector('.rate-pop')")) === true && after?.comment === 话,
-      `浮层开了=${浮层开了} / 库里是 ${JSON.stringify(after?.comment)}`);
+      浮层开了 && 收起了 && 书架更新 && 重开显示新文 && after?.comment === 话,
+      `收起=${收起了} / 书架更新=${书架更新} / 重开显示新文=${重开显示新文} / 库里是 ${JSON.stringify(after?.comment)}`);
     await rpc('reading.setStatus', { bookId: target.id, comment: null, rating: null });
   }
 }

@@ -66,7 +66,7 @@ export function ReviewShelf({ books, byRatedTime, onOpen, editing, onEdit, onCha
         return (
           <Fragment key={b.id}>
             {换栏 && <h2 className="rv-era">{栏}</h2>}
-            <article className="rv">
+            <article className="rv" data-book-id={b.id}>
               <div className="rv-mark">
                 {/* 没打分只写了一句话的也在这一档里（`ratedSql`：有星级**或**有短评）。
                     那种就是没有印——空着比画一个「未评分」的灰印诚实 */}

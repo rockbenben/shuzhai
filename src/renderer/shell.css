@@ -1465,20 +1465,7 @@
   position: fixed;
   right: 1.6rem;
   bottom: 1rem;
-  /*
-   * ⚠️ **要压过弹窗遮罩（`.modal-backdrop` 是 10），不是躲在它底下。**
-   *
-   * 第一版写的是 4——「压过状态条（3），但在弹窗遮罩底下」，听起来很守规矩，
-   * 实际上是**把通知藏起来**：弹窗开着的时候报错渲染在遮罩后面，等于没发生。
-   * 而通知恰恰是「刚才那个动作的结果」，最需要被看见的时刻就是这种时候。
-   *
-   * 排查过一遍现有路径：App 那几条 `setError` 里，走弹窗的那条
-   * （「我的笔记」点一条书打不开）**在跳转前先 `setDialog(null)` 关掉了弹窗**，
-   * 所以今天还撞不上。**但这是巧合不是设计**——层序本身是错的，
-   * 下一个在弹窗里触发 App 级报错的人就会踩到，而症状是「点了没反应」。
-   *
-   * 20：在遮罩（10）之上、评价浮层（`.rate-pop` 30）之下。
-   */
+  /* 在弹窗遮罩（10）之上，让错误仍可见。书架通知在弹窗打开时暂时隐藏。 */
   z-index: 20;
   display: flex;
   flex-direction: column;
@@ -1504,6 +1491,10 @@
   bottom: 7rem;
 }
 .toasts:empty {
+  display: none;
+}
+
+.app:has(.modal-backdrop) .toasts .toast:not(.toast-danger) {
   display: none;
 }
 

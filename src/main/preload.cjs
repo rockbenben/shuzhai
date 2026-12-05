@@ -31,8 +31,7 @@ contextBridge.exposeInMainWorld('novel', {
   applyLiveSettings: () => ipcRenderer.invoke('applyLiveSettings'),
 
   /**
-   * 扫描进度（`scan-progress`），扫描**过程中**一路发过来的，不是扫完那一下——
-   * 扫完是下面的 `onScanDone`。这条必须限流，8000 个文件就是 8000 条 IPC，
+   * 扫描进度（`scan-progress`），结束时用 null 收起进度。进度更新必须限流，
    * 判据在 `src/core/pacing.ts`。
    *
    * 下面这三个转发器**一个频道一个**，写死在这儿，不把 `ipcRenderer` 交出去——
@@ -44,7 +43,7 @@ contextBridge.exposeInMainWorld('novel', {
     return () => ipcRenderer.off('scan-progress', handler);
   },
 
-  /** 扫描跑完，带回一份报告（`scan-done`）。它一到就把进度条换成报告 */
+  /** 后台扫描完成时送一份报告（`scan-done`） */
   onScanDone: (cb) => {
     const handler = (_e, data) => cb(data);
     ipcRenderer.on('scan-done', handler);

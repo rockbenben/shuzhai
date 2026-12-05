@@ -336,7 +336,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
   const [page, setPage] = useState(0);
   const [pages, setPages] = useState(1);
   const 纯净锚点 = useRef<{ chapter: ReaderChapter; offset: number; page: number | null }>(null);
-  const [回跳起点, set回跳起点] = useState<{ bookId: number; idx: number; offset: number } | null>(null);
+  const [回跳起点, set回跳起点] = useState<{ bookId: number; idx: number; offset: number; target: string } | null>(null);
   useEffect(() => { set回跳起点(null); }, [bookId]);
   /** 划线按章存。**无限下滑时屏幕上不止一章**，一个数组装不下——
    *  而滚过去的那几章上的划线不该凭空消失 */
@@ -1054,7 +1054,12 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
     }
     // 跳转会在目标段上方留白，再跳时仍应记住这一段。
     const offset = 分页 ? pageCharacterOffset(article, page) : scrollCharacterOffset(box, article, SCROLL_TARGET_INSET_PX);
-    if (from !== to || offset !== targetOffset) set回跳起点({ bookId, idx: from, offset });
+    if (from === to && offset === targetOffset) return;
+    const title = chapters.find((c) => c.idx === from)?.title.trim() || `第 ${from + 1} 章`;
+    const line = article.querySelector<HTMLElement>(`[data-offset="${offset}"]`)?.textContent?.trim();
+    const snippet = line && line.length > 32 ? `${line.slice(0, 32)}…` : line;
+    const target = snippet ? `返回「${title}」\n${snippet}` : `返回「${title}」`;
+    set回跳起点({ bookId, idx: from, offset, target });
   };
 
   const 从这里继续读 = () => {
@@ -1074,7 +1079,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
     void 存进度(chapterIdx, offset)?.catch((e: Error) => setNotice(e.message));
   };
 
-  const 回到刚才 = () => {
+  const 返回跳转前 = () => {
     if (回跳起点?.bookId !== bookId) return;
     set回跳起点(null);
     set落点计划(null);
@@ -1346,7 +1351,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
       await rpc('bookmark.add', {
         bookId,
         chapterIdx: idx,
-        excerpt: chapter?.text.slice(chapter.title.length).trim().slice(0, 40),
+        excerpt: chapter?.idx === idx ? bodyOf(chapter.text, chapter.title).trim().slice(0, 40) : undefined,
       });
       readingActivity();
     }
@@ -2477,9 +2482,10 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
             <button
               type="button"
               className="foot-return"
-              onClick={回到刚才}
+              onClick={返回跳转前}
+              title={回跳起点.target}
             >
-              回到刚才的位置
+              返回跳转前的位置
             </button>
           )}
           <span className="foot-at">第 {footIdx + 1} / {chapter?.total ?? '…'} 章</span>

@@ -22,6 +22,9 @@ interface Props {
   onClose: () => void;
 }
 
+// 快速重开时可以接着编辑仍在写入的那一句。
+const commentWrites = new Map<number, { text: string; done: Promise<boolean> }>();
+
 /**
  * 单本评价（个人评价体系，见 specs/2026-08-14-personal-reviews-design.md）。
  *
@@ -44,31 +47,10 @@ export function RatePopover({ bookId, bookTitle, rating, comment, tags, onChange
    * 非受控输入框在这种情况下，DOM 里的值和 React 的认知会脱节——实测
    * 「先点星、再打字、失焦」存进去的是**空串**。受控之后这条路是死的。
    */
-  const [text, setText] = useState(comment ?? '');
+  const [draft, setDraft] = useState<string | null>(null);
+  const text = draft ?? commentWrites.get(bookId)?.text ?? comment ?? '';
   const [error, setError] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
-
-  /*
-   * **收摊之前把没存的那句话存了。**
-   *
-   * 短评本来只在 `onBlur` 里存。而关掉这个浮层有三条路，**其中一条不经过失焦**：
-   * 按 Esc（App 那张「关掉最上面一层」的表直接 `setRating(null)`，
-   * 光标还在输入框里，React 卸载组件时不会补一个 blur）。
-   * 也就是「打了一半按 Esc」= 那句话没了——而短评重扫恢复不了。
-   *
-   * 点外面和点关闭按钮那两条是安全的（mousedown 会先把焦点挪走、blur 先跑），
-   * 但**安全得很偶然**：它靠的是浏览器的事件顺序，而不是这段代码说了算。
-   * 卸载时兜一次，三条路就都稳了。
-   *
-   * ref 存草稿是必要的：cleanup 里读到的必须是**最后一次**输入，
-   * 而不是这个 effect 建立时那一刻的闭包值。
-   */
-  const pending = useRef({ text, comment });
-  pending.current = { text, comment };
-  useEffect(() => () => {
-    const { text: t, comment: c } = pending.current;
-    if (t !== (c ?? '')) void rpc('reading.setStatus', { bookId, comment: t || null });
-  }, [bookId]);
 
   /*
    * **开出来就得看得见。** 浮层是 `top: 100%` 挂在卡片下面的，卡片靠近视口下沿时
@@ -176,12 +158,31 @@ export function RatePopover({ bookId, bookTitle, rating, comment, tags, onChange
           ...patch,
           ...(patch.status !== undefined ? { reading_status: patch.status as string } : {}),
         });
+        return true;
       } catch (e) {
         setError((e as Error).message);
+        return false;
       }
     },
     [bookId, onChanged],
   );
+
+  const saveComment = () => {
+    const previous = commentWrites.get(bookId);
+    if (draft === null || draft === (previous?.text ?? comment ?? '')) return;
+    const write = () => save({ comment: draft || null });
+    const current = { text: draft, done: previous ? previous.done.then(write) : write() };
+    commentWrites.set(bookId, current);
+    void current.done.then((saved) => {
+      if (commentWrites.get(bookId) !== current) return;
+      commentWrites.delete(bookId);
+      if (saved) setDraft((value) => value === draft ? null : value);
+    });
+  };
+  // Esc 可能直接卸载浮层。失焦和卸载共用写入与书架更新。
+  const saveOnClose = useRef(saveComment);
+  saveOnClose.current = saveComment;
+  useEffect(() => () => saveOnClose.current(), [bookId]);
 
   /** 清零的判断在 StarRating 里做，这里只管存。1星、2星都是弃坑 */
   const setStar = (next: number | null) => {
@@ -202,7 +203,7 @@ export function RatePopover({ bookId, bookTitle, rating, comment, tags, onChange
           不去加一颗假的「记下来」（那是骗人，它本来就是即时保存） */}
       <h3 className="rate-title" title={bookTitle}>记一句《{bookTitle}》</h3>
       <p className="muted" style={{ margin: '.1rem 0 .35rem', fontSize: '.74rem' }}>
-        点星、打完字就记下了，不用按保存。1–2 星会把它标成弃坑。
+        点星即保存。短评在按回车、移出输入框或收起浮层时保存。1–2 星会把书标成弃坑。
       </p>
 
       <StarRating value={stars} hover={hover} onHover={setHover} onChange={setStar} />
@@ -212,8 +213,8 @@ export function RatePopover({ bookId, bookTitle, rating, comment, tags, onChange
         rows={2}
         placeholder="一句话评价，比如「烂尾了别看」（Shift+Enter 换行）"
         value={text}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={() => { if (text !== (comment ?? '')) void save({ comment: text || null }); }}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={saveComment}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();

@@ -93,6 +93,8 @@ export type SkipReason =
    */
   | 'notBook';
 
+export type ScanProgress = { file: string; done: number; root: string };
+
 export interface ScanReport {
   added: number;
   updated: number;

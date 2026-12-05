@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ScanReport } from '../core/scan.ts';
 import { rpc } from './rpc.ts';
 
+export const SMALL_FILE_SCAN_HINT = '想收录较小的文件，可以在「设置 → 书库」调低「最小的书」，然后点「扫描书库」。';
+
 export interface Root {
   id: number;
   path: string;
@@ -75,20 +77,22 @@ export function LibraryDirs({ onClose }: { onClose: (changed: boolean) => void }
     try {
       const path = await rpc<string | null>('ui.pickFolder');
       if (!path) return;
+      setMsg(null);
       const { report } = await rpc<{ report: ScanReport }>('root.add', { path });
       setChanged(true);
       // **只刷 roots**。整个 reload() 会连屏蔽规则一起重取，而 setPatterns 换了
       // 数组身份又会触发那个 debounce 的 ignore.preview——白跑一趟全库 glob 匹配
       setRoots(await rpc<Root[]>('root.list'));
       const skipped = Object.values(report.skipped).reduce((a, b) => a + (b ?? 0), 0);
-      setMsg(
-        report.added > 0
-          ? `收进来 ${report.added} 本`
-          : skipped > 0
-            // 「扫完还是空的」必须有解释，否则用户只能怀疑是程序坏了
-            ? `没收到书：跳过了 ${skipped} 个文件（太小、被屏蔽、读不了，或者格式不收）`
-            : '这个文件夹里没有找到书',
-      );
+      const existing = report.unchanged + report.updated + report.moved;
+      const result = report.added > 0 ? `收进来 ${report.added} 本。`
+        : existing > 0 ? `这个文件夹已有 ${existing} 个文件在书库里。本次没有新增书籍。`
+          : '这个文件夹里没有收录到书。';
+      const tooSmall = report.skipped.tooSmall ?? 0;
+      const otherSkipped = skipped - tooSmall;
+      const smallFileHint = tooSmall ? `跳过了 ${tooSmall} 个小于收录下限的文件。${SMALL_FILE_SCAN_HINT}` : '';
+      const otherHint = otherSkipped ? `另有 ${otherSkipped} 个文件因大小、屏蔽规则、访问权限或格式被跳过。` : '';
+      setMsg(result + smallFileHint + otherHint);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -319,7 +323,7 @@ export function LibraryDirs({ onClose }: { onClose: (changed: boolean) => void }
         </section>
 
         {error && <p className="danger">{error}</p>}
-        {msg && <p style={{ color: 'var(--accent)', fontSize: '0.85rem' }}>{msg}</p>}
+        {msg && <p role="status" style={{ color: 'var(--accent)', fontSize: '0.85rem' }}>{msg}</p>}
 
         <div className="row modal-actions" style={{ marginTop: '.9rem', justifyContent: 'flex-end' }}>
           <button onClick={() => onClose(changed)}>关闭</button>

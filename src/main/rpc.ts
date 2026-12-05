@@ -67,6 +67,7 @@ import {
   mergeReport,
   parseAndStore,
   fingerprint,
+  type ScanProgress,
   type ScanReport,
   type RefreshFileResult,
   parseMinBytes,
@@ -368,11 +369,17 @@ function 只干一次<T>(key: string, fn: () => Promise<T>): Promise<T> {
 async function runScan(
   db: DatabaseSync,
   rootId: number | undefined,
-  onScanProgress?: (p: { file: string; done: number; root: string }) => void,
+  onScanProgress?: (p: ScanProgress | null) => void,
   onScanDone?: () => void,
 ): Promise<ScanReport> {
   return 只干一次(`scan:${rootId ?? 'all'}`, async () => {
-    const report = await withFileMutation(db, () => doScan(db, rootId, onScanProgress));
+    const report = await withFileMutation(db, async () => {
+      try {
+        return await doScan(db, rootId, onScanProgress);
+      } finally {
+        onScanProgress?.(null);
+      }
+    });
     // 同一次扫描只通知一次：并发调用拿到的是同一个 promise，不会各调一遍
     onScanDone?.();
     return report;
@@ -382,7 +389,7 @@ async function runScan(
 async function doScan(
   db: DatabaseSync,
   rootId: number | undefined,
-  onScanProgress?: (p: { file: string; done: number; root: string }) => void,
+  onScanProgress?: (p: ScanProgress) => void,
 ): Promise<ScanReport> {
   const roots = (
     rootId === undefined
@@ -426,7 +433,7 @@ export function createRpc(
   cache: FileCache,
   userDataDir: string,
   /** 扫描进度回调。HTTP 那头传不了事件，所以是可选的 */
-  onScanProgress?: (p: { file: string; done: number; root: string }) => void,
+  onScanProgress?: (p: ScanProgress | null) => void,
   /** 把文件送进系统回收站。由 main.ts 传 Electron 的 shell.trashItem——
    *  这个文件不 import electron，否则测不了 */
   trash?: TrashFn,
@@ -1642,7 +1649,9 @@ export function createRpc(
         out.push({
           ...m,
           // 没存摘录的老书签无从对账，当作「对得上」——**别把「不知道」说成「错了」**
-          intact: !ex || body.slice(m.char_offset, m.char_offset + ex.length) === ex,
+          intact: !ex || body.slice(m.char_offset, m.char_offset + ex.length) === ex
+            // 章首书签的摘录从第一个正文字符开始，可能略过标题后的换行。
+            || (m.char_offset === 0 && body.trimStart().startsWith(ex)),
         });
       }
       return out;

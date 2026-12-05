@@ -144,6 +144,7 @@ const 读落点 = (词, 第几) => ev(`(() => {
   const 可见 = 顶 >= box.scrollTop - 2 && 顶 + 目标.offsetHeight <= box.scrollTop + box.clientHeight + 2;
   return {
     章: Number(art.dataset.chapter),
+    章名: art.querySelector('h2')?.textContent?.trim(),
     差: Math.round(box.scrollTop - 该),
     段: (目标.textContent ?? '').slice(0, 14),
     可见,
@@ -250,6 +251,9 @@ await wait(250);
 const 翻了 = await ev("(() => { const b=document.querySelector('.reader-foot > button:last-child');"
   + " if (!b || b.disabled) return false; b.click(); return true; })()");
 const 翻到下一章 = 跨条 && await until(`!!document.querySelector('article[data-chapter="${跨条.chapterIdx + 1}"]')`);
+const 回跳提示 = await ev(`document.querySelector('${回跳键}')?.title ?? ''`);
+step('返回提示显示出发章节和原段落的摘录',
+  !!起点?.章名 && !!起点.段 && 回跳提示.includes(起点.章名) && 回跳提示.includes(起点.段), 回跳提示);
 const 能回跳 = await ev(`(() => { const b=document.querySelector('${回跳键}'); if (!b) return false; b.focus(); return true; })()`);
 if (能回跳) await key(' ', 'Space', 32);
 let 回跳落点;
