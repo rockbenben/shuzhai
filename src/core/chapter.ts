@@ -87,7 +87,8 @@ const NUM = '[〇零一二三四五六七八九十百千万廿卅两\\d０-９\\
  * 两级目录当场塌成一级（`parse.test.ts` 的「有卷标记时建立两级目录」钉着这条）。
  * 只有卷没有章的书，走 `volume-only` 那条回落路径
  */
-const UNIT = '(?:章|节(?!课)|節|回(?![合来事去])|话|話)';
+const CHAPTER_REFERENCE = String.raw`(?![里中内內]\s*[,，]|[里中内內]?(?:提到|[写寫][到道]|[讲講说說]到)\s*[,，:：]|的(?:正文|[内內]容|[开開][头頭]|末尾|情[节節]))`;
+const UNIT = `(?:章|节(?!课)|節|回(?![合来事去])|话|話)${CHAPTER_REFERENCE}`;
 
 /**
  * 无编号但确定是章节的标题词，同样来自 legado。
@@ -109,14 +110,14 @@ const NAMED = '(?:序章|楔子|正文(?!完|结)|终章|後记|后记|尾声|�
  * 挡误判的活交给打分和下面那几条安全阀
  */
 export const BUILTIN_RULES: ParseRule[] = [
-  { name: 'body-prefix', pattern: new RegExp(`^正文\\s*第\\s*${NUM}+\\s*[章节節回]`) },
+  { name: 'body-prefix', pattern: new RegExp(`^正文\\s*第\\s*${NUM}+\\s*[章节節回]${CHAPTER_REFERENCE}`) },
   // `第一卷第一章` / `第一集 误入天庭 第一章 紫炎心`。
   // 两处放宽都是实测逼出来的：**「集」也是卷的说法**（《示例书甲》《示例书乙》都用它），
   // 而且**卷名会夹在中间**——原来要求「第N卷」和「第M章」紧挨着，
   // 中间隔个卷名就一行都认不出来，整本掉进机械分段
   {
     name: 'volume-chapter',
-    pattern: new RegExp(`^第${NUM}+[卷部集篇][^\\n]{0,16}?第\\s*${NUM}+\\s*[章节節回]`),
+    pattern: new RegExp(`^第${NUM}+[卷部集篇][^\\n]{0,16}?第\\s*${NUM}+\\s*[章节節回]${CHAPTER_REFERENCE}`),
   },
   // `卷一 卷土重来 第1章 人生无常` —— **卷号在「卷」字后面**，和上面那条相反。
   // 上面那条要求 `第一卷`，这种写法它一个字都认不出来，整本书会掉进机械分段。
@@ -124,7 +125,7 @@ export const BUILTIN_RULES: ParseRule[] = [
   // 卷名允许有（`卷一 山海盗 第一章 …`）也允许没有（`卷一 第1章 …`）
   {
     name: 'volume-first-chapter',
-    pattern: new RegExp(`^[卷部篇]\\s*${NUM}+[^\\n]{0,16}?第\\s*${NUM}+\\s*[章节節回]`),
+    pattern: new RegExp(`^[卷部篇]\\s*${NUM}+[^\\n]{0,16}?第\\s*${NUM}+\\s*[章节節回]${CHAPTER_REFERENCE}`),
   },
   // `【第一章 紫炎心】`。legado「特殊符号 序号 标题」
   { name: 'bracket', pattern: new RegExp(`^[【\\[（(〖〔「『〈]\\s*第?\\s*${NUM}+\\s*${UNIT}`) },
@@ -168,7 +169,7 @@ export const BUILTIN_RULES: ParseRule[] = [
   // `xxx分节阅读_1` / `第3页`。下载来的 txt 里极常见，legado「字数分割 分节阅读」
   {
     name: 'split-read',
-    pattern: new RegExp(`^(?:.{0,15}分[页节章段]阅读[-_ ]|第\\s*${NUM}{1,6}\\s*[页节]).{0,30}$`),
+    pattern: new RegExp(`^(?:.{0,15}分[页节章段]阅读[-_ ]|第\\s*${NUM}{1,6}\\s*[页节]${CHAPTER_REFERENCE}).{0,30}$`),
   },
   // `某书（12）` / `某书 12`。legado「书名 括号 序号」「书名 序号」
   {
@@ -222,6 +223,25 @@ const CN_DIGIT: Record<string, number> = {
 };
 const CN_UNIT: Record<string, number> = { 十: 10, 百: 100, 千: 1000, 万: 10000 };
 
+const numericProsePatterns = [
+  /^\d+[.．]\d+\s*[.!?。！？…]+$/,
+  /^\d{1,3}(?:[,，]\d{3})+(?:[.．]\d+)?\s*[.!?。！？…]*$/,
+  /^(?:\d{1,3}(?:[,，]\d{3})+|\d+)(?:[.．]\d+)?\s*[%％‰]/,
+  // 数字和单位之间有空白时，要认完整的货币单位，给「2．2　元素重组」这类标题留位置。
+  /^\d+[.．]\d+(?:[元圆圓块塊]|美元|\s+(?:[块塊][钱錢]|(?:[元圆圓块塊]|美元)(?=$|[\s\p{P}\p{S}])))/u,
+  /^\d{1,3}(?:[,，]\d{3})+(?:[.．]\d+)?\s*(?:[元圆圓块塊]|美元)/,
+  /^\d+[.．]\d+\s*(?:公里|千米|厘米|毫米|公斤|千克|毫克|毫升|km|cm|mm|kg|mg|m\/s[²³]?)\s*[.!?。！？…]*$/i,
+  /^\d{4}([./．／\-－])(?:0?[1-9]|1[0-2])\1(?:0?[1-9]|[12]\d|3[01])(?=$|[\s,，。.!?！？]|T(?=\d))/,
+  /^\d{4}\s*年\s*(?:0?[1-9]|1[0-2])\s*月\s*(?:0?[1-9]|[12]\d|3[01])\s*[日号號]/,
+  /^(?:[01]?\d|2[0-3])[:：][0-5]\d(?:[:：][0-5]\d)?(?=$|\s*(?:[,，.。!?！？…]|[ap]\.?m\b))/i,
+];
+
+function isNumericProse(text: string): boolean {
+  if (!/^[\d０-９]/.test(text)) return false;
+  const normalized = text.replace(/[０-９]/g, (c) => String(c.charCodeAt(0) - 0xff10));
+  return numericProsePatterns.some((pattern) => pattern.test(normalized));
+}
+
 /**
  * 行首序号 → 数字。阿拉伯数字直接取，中文数字（`一百零八`）也要能读——
  * `num-sep` 收的是 `一、标题` 和 `1.标题` 两种，只认阿拉伯的话中文那批全成 NaN，
@@ -269,7 +289,8 @@ function leadingNumber(s: string): number {
  * 或者跳回小数字（换卷重编号），这三种都算正常；随机的数字（正文里的
  * 「2.85亿」「5万」「110」）三种都不占。
  */
-function mostlyAscending(hits: Line[]): Line[] {
+function mostlyAscending(candidates: Line[]): Line[] {
+  const hits = candidates.filter((h) => !isNumericProse(h.text));
   if (hits.length < 5) return [];
   const nums = hits.map((h) => leadingNumber(h.text)).filter(Number.isFinite);
   if (nums.length < hits.length * 0.6) return [];
@@ -325,10 +346,11 @@ function dropCompactNumberLists(candidates: Line[]): Line[] {
 }
 
 function ascendingRun(candidates: Line[], volumes: Line[]): Line[] {
+  const numbered = candidates.filter((h) => !isNumericProse(h.text));
   // 先排除紧挨着的编号列表，否则最后一项可能恰好接上下一章。
-  const hits = dropCompactNumberLists(candidates);
+  const hits = dropCompactNumberLists(numbered);
   const grouped = longestNumberedRun(hits, volumes);
-  const single = longestNumberedRun(candidates);
+  const single = longestNumberedRun(numbered);
   /*
    * **多组拼接只多收「像标题位、而且不像数字正文」的行。**
    *
@@ -437,6 +459,7 @@ export const VOLUME_RULES: ParseRule[] = [
   // volume-first-chapter 认这种写法了，卷这边不补上就会出现「章分出来了、卷分不出来」
   { name: 'volume-first', pattern: new RegExp(`^[卷部篇]\\s*${NUM}+(?!\\s*第)`) },
 ];
+const VOLUME_ENDING = new RegExp(`^(?:[【\\[]\\s*)?第?\\s*${NUM}+\\s*[卷部集篇折][终終完][。.!！…]*\\s*[】\\]]?$`);
 
 /** 标题行长度上限。超过这个长度的行即使匹配也不算标题——正文里的「第三章说过……」会被这条挡掉 */
 export const MAX_TITLE_LEN = 40;
@@ -953,9 +976,11 @@ export function parseChapters(
   // 而卷规则一样会撞上正文（《示例书》34MB，「第四卷是什么呢？」这句话被当成卷标题，
   // 于是全书成了 4 章、其中一章 24.76MB）。读者点进去等于打开整本书，
   // 实测渲染 171 万字要卡死 20 秒。
-  if (volumeHits.length >= 2 && scoreRule(volumeHits, totalBytes) > 0) {
+  // 「第一集终。」表示前一集结束，不能作为新章的起点。
+  const volumeStarts = volumeHits.filter(({ text }) => !VOLUME_ENDING.test(text));
+  if (volumeStarts.length >= 2 && scoreRule(volumeStarts, totalBytes) > 0) {
     return {
-      chapters: buildChapters(volumeHits, totalBytes, []),
+      chapters: buildChapters(volumeStarts, totalBytes, []),
       ruleName: 'volume-only',
       recognized: true,
       titleHits,

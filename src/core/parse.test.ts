@@ -305,6 +305,69 @@ test('正文里的日期和时刻不会被当成章节', () => {
   assert.notEqual(r.ruleName, 'bare-number', `被 bare-number 误切成 ${r.chapters.length} 章`);
 });
 
+test('连续编号中间的数字正文留在原章，点分标题仍可分章', () => {
+  const prose = ['3.14％，跌停了！', '4.20 公里', '05:30', '5,012.34', '2024-06-12', '5012.34！'];
+  const body = '正文。'.repeat(187);
+  for (const [separator, expectedRule] of [['. ', 'num-sep'], [' ', 'bare-number']]) {
+    const titles = [`1${separator}相遇`, '2.1 归来', `6${separator}回家`, `7${separator}背影`, `8${separator}尾声`];
+    const text = titles.map((title, i) => [
+      title, body, ...(i === 1 ? prose.flatMap((line) => [line, body]) : []),
+    ].join('\n') + '\n').join('');
+    const bytes = Buffer.from(text);
+    const result = parseChapters(bytes, 'utf-8');
+
+    assert.equal(result.ruleName, expectedRule);
+    assert.deepEqual(result.chapters.map(({ title }) => title), titles);
+    assert.deepEqual(result.chapters.map(({ offset }) => offset), titles.map((title) => bytes.indexOf(title)));
+    const { offset, length } = result.chapters[1];
+    const secondChapter = bytes.toString('utf8', offset, offset + length);
+    for (const line of prose) assert.ok(secondChapter.includes(line), line);
+  }
+});
+
+test('内置规则不把章节引用切成章，自定义规则仍可指定该行', () => {
+  const body = '正文。'.repeat(187);
+  for (const unit of ['章', '节']) {
+    const titles = [`第一${unit} 相遇`, `第三${unit} 里世界`, `第五${unit} 尾声`];
+    const references = [`第二${unit}里，她说起往事。`, `第四${unit}写到，门突然开了`];
+    const lines = [titles[0], references[0], titles[1], references[1], titles[2]];
+    const text = Buffer.from(lines.map((line) => `${line}\n${body}\n`).join(''));
+
+    const automatic = parseChapters(text, 'utf-8');
+    assert.deepEqual(automatic.chapters.map(({ title, offset }) => [title, offset]),
+      titles.map((title) => [title, text.indexOf(title)]));
+    const custom = parseChapters(text, 'utf-8', [{ name: 'custom', pattern: new RegExp(`^第.${unit}`) }]);
+    assert.deepEqual(custom.chapters.map(({ title }) => title), lines);
+  }
+});
+
+test('小数编号后以元开头的标题仍能分章，金额留在正文里', () => {
+  const titles = ['1．1　起航', '2．1　抵达', '2．2　元素重组', '2．3　回归', '4．1　再会', '6．1　转折', '8．1　结局'];
+  const body = '正文。'.repeat(187);
+  const amounts = ['3.50元就可以买到', '3,345,678.90 美元是最终报价', '5.50 元，刚好带够了', '7.50 塊錢就行'];
+  const text = Buffer.from(titles.map((title, i) => [
+    title, body, ...(i === 3 ? amounts.flatMap((line) => [line, body]) : []),
+  ].join('\n') + '\n').join(''));
+  const r = parseChapters(text, 'utf-8');
+
+  assert.equal(r.ruleName, 'num-sep');
+  assert.deepEqual(r.chapters.map(({ title, offset }) => [title, offset]),
+    titles.map((title) => [title, text.indexOf(title)]));
+});
+
+test('片尾字幕不触发按卷分段，带空白分隔的卷名仍可识别', () => {
+  const body = '正文。'.repeat(187);
+  const endings = ['第一集终。', '【第二集終】', '第三集终'];
+  const text = enc([body, ...endings.flatMap((line) => [line, body])].join('\n'));
+  assert.equal(parseChapters(text, 'utf-8').ruleName, 'fallback-chunk');
+
+  const titles = ['第一集 终', '第二集 终极之战'];
+  const withVolumes = enc(titles.map((title) => `${title}\n${body}\n`).join(''));
+  const r = parseChapters(withVolumes, 'utf-8');
+  assert.equal(r.ruleName, 'volume-only');
+  assert.deepEqual(r.chapters.map(({ title }) => title), titles);
+});
+
 test('数字乱跳的不算章节——序号必须连得成递增序列', () => {
   // 这是把「真章节」和「正文里的数字」分开的唯一判据
   const nums = [3, 1994, 7, 250, 12, 5, 88, 2, 41, 6];
