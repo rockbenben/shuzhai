@@ -681,7 +681,7 @@ export function buildFilter(f: Filter): { sql: string; params: Array<string | nu
     params.push(like, like, like);
   }
   if (f.author?.trim()) {
-    parts.push("trim(ifnull(b.author, '')) = ? collate nocase");
+    parts.push("trim(ifnull(b.author, ''), ' ' || char(9, 10, 13, 12288)) = ? collate nocase");
     params.push(f.author.trim());
   }
   if (f.categoryId !== undefined) {

@@ -724,22 +724,29 @@
   word-break: keep-all;
   overflow-wrap: break-word;
 }
-/* 卡片信息行里的作者：行内文字键，点一下按作者查看名下作品 */
-.book-author {
-  display: inline;
-  padding: 0;
+/* 书架三视图的作者按钮：无框文字键，悬停切强调色并加下划线 */
+.book-author,
+.cell-author,
+.rv-by {
   border: 0;
-  border-radius: 2px;
   background: none;
-  color: inherit;
-  font: inherit;
-  line-height: inherit;
   text-align: left;
   cursor: pointer;
 }
-.book-author:hover {
+.book-author:hover,
+.cell-author:hover,
+.rv-by:hover {
   color: var(--accent);
   text-decoration: underline;
+}
+/* 卡片信息行里的作者：行内文字键 */
+.book-author {
+  display: inline;
+  padding: 0;
+  border-radius: 2px;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
 }
 .book-author:focus-visible {
   outline-offset: -1px;
@@ -1166,16 +1173,8 @@
 /* 作者＝按作者查看名下作品 */
 .cell-author {
   padding: 0.15rem 0;
-  border: 0;
-  background: none;
   color: inherit;
   font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.cell-author:hover {
-  color: var(--accent);
-  text-decoration: underline;
 }
 
 /*
@@ -1402,17 +1401,9 @@
 }
 .rv-by {
   padding: 0.25rem 0;
-  border: 0;
   border-radius: 3px;
-  background: none;
   color: var(--muted);
   font-size: 0.82rem;
-  text-align: left;
-  cursor: pointer;
-}
-.rv-by:hover {
-  color: var(--accent);
-  text-decoration: underline;
 }
 .rv-tags {
   display: flex;

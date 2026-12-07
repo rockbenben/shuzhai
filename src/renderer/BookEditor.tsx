@@ -104,7 +104,7 @@ export function BookEditor({ bookId, onClose, onLinks, onChapters, onRename, onE
   const [rereadAsk, setRereadAsk] = useState(false);
   /** 有关掉会丢的改动时，问一句「放弃还是继续」。三条关法（遮罩 / 关闭键 / Esc）
       都走 `requestClose`，Esc 在下面 onKeyDown 里靠 preventDefault 拦下 App 那张总表 */
-  const [confirmClose, setConfirmClose] = useState<{ next?: (title: string, changed: boolean) => void } | null>(null);
+  const [confirmClose, setConfirmClose] = useState<{ next?: (detail: Detail, changed: boolean) => void } | null>(null);
   /** 文件不见了时点「清理这条失效记录」的二次确认（同 confirmClose 的两段式，不用原生 confirm） */
   const [confirmCleanup, setConfirmCleanup] = useState(false);
   const [coverVer, setCoverVer] = useState(0);
@@ -369,13 +369,13 @@ export function BookEditor({ bookId, onClose, onLinks, onChapters, onRename, onE
     if (dirty) { setConfirmClose({}); return; }
     onClose(changed);
   };
-  const openTool = (next: (title: string) => void) => {
-    const leave = (title: string, hasChanged: boolean) => {
+  const openTool = (next: (detail: Detail) => void) => {
+    const leave = (detail: Detail, hasChanged: boolean) => {
       onClose(hasChanged);
-      next(title);
+      next(detail);
     };
     if (dirty) setConfirmClose({ next: leave });
-    else leave(d.title, changed);
+    else leave(d, changed);
   };
 
   const field = (label: string, key: keyof Detail, placeholder = '') => (
@@ -489,7 +489,7 @@ export function BookEditor({ bookId, onClose, onLinks, onChapters, onRename, onE
               >
                 清除封面
               </button>
-              <button type="button" className="mini" disabled={busy} onClick={() => openTool(onLinks)}>在线地址…</button>
+              <button type="button" className="mini" disabled={busy} onClick={() => openTool((x) => onLinks(x.title))}>在线地址…</button>
             </div>
             {d.primary_url && (
               <a
@@ -543,7 +543,7 @@ export function BookEditor({ bookId, onClose, onLinks, onChapters, onRename, onE
                 disabled={busy}
                 title={`在书架中查看「${authorName}」名下的作品`}
                 aria-label={`查看作者「${authorName}」名下的作品`}
-                onClick={() => openTool(() => onViewAuthor(authorName))}
+                onClick={() => openTool((x) => onViewAuthor((x.author ?? '').trim() || authorName))}
               >
                 查看名下作品
               </button>
@@ -937,13 +937,13 @@ export function BookEditor({ bookId, onClose, onLinks, onChapters, onRename, onE
             <div className="row" style={{ marginTop: '.5rem', gap: '.35rem', flexWrap: 'wrap' }}>
               {formatOf(d.path) !== 'catalog' && (
                 <button type="button" className="mini" disabled={busy} title="这本书的章节怎么切——切得不对时可以换一条规则，先试算再决定"
-                  onClick={() => openTool(onChapters)}>章节怎么切…</button>
+                  onClick={() => openTool((x) => onChapters(x.title))}>章节怎么切…</button>
               )}
               <button type="button" className="mini" disabled={busy} title="按模板改这本书在磁盘上的文件名。先试算给你看，改完还能撤销"
-                onClick={() => openTool(onRename)}>改文件名…</button>
+                onClick={() => openTool(() => onRename())}>改文件名…</button>
               {formatOf(d.path) !== 'catalog' && (
                 <button type="button" className="mini" disabled={busy} title="把这本书导成 EPUB 或 txt。原 txt 一个字节都不会动"
-                  onClick={() => openTool(onExport)}>导出…</button>
+                  onClick={() => openTool((x) => onExport(x.title))}>导出…</button>
               )}
             </div>
           </details>
@@ -971,7 +971,7 @@ export function BookEditor({ bookId, onClose, onLinks, onChapters, onRename, onE
                   disabled={busy || !form.title?.trim()}
                   onClick={() => void save().then((saved) => {
                     if (!saved) return;
-                    if (confirmClose.next) confirmClose.next(saved.title, true);
+                    if (confirmClose.next) confirmClose.next(saved, true);
                     else onClose(true);
                   })}
                 >
@@ -981,7 +981,7 @@ export function BookEditor({ bookId, onClose, onLinks, onChapters, onRename, onE
                   className="danger"
                   disabled={busy}
                   onClick={() => {
-                    if (confirmClose.next) confirmClose.next(d.title, changed);
+                    if (confirmClose.next) confirmClose.next(d, changed);
                     else onClose(changed);
                   }}
                 >

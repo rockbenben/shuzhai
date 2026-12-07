@@ -25,6 +25,7 @@ import { LibraryDirs, SMALL_FILE_SCAN_HINT } from './LibraryDirs.tsx';
 import { RatePopover } from './RatePopover.tsx';
 import { ReviewShelf } from './ReviewShelf.tsx';
 import { ReviewTable } from './ReviewTable.tsx';
+import { AuthorButton } from './AuthorButton.tsx';
 import { Toast } from './Toast.tsx';
 import { BatchTagDialog } from './BatchTagDialog.tsx';
 import { BatchStatusDialog } from './BatchStatusDialog.tsx';
@@ -1553,6 +1554,7 @@ export function App() {
         <AddBookDialog
           onAdded={(_id, title) => {
             setDialog(null);
+            setPickedAuthor(null);
             // 搜出来让用户看见——不然「添加了」只是一句话，那本书在八千本里根本找不到
             setTyped(title);
             setKeyword(title);
@@ -1564,6 +1566,7 @@ export function App() {
       {dialog === 'keywords' && (
         <KeywordTags
           onPick={(word) => {
+            setPickedAuthor(null);
             // **typed 和 keyword 都要设**：keyword 平时由 typed 防抖出来（280ms），
             // 只设 typed 的话紧接着打开的对话框拿到的还是空筛选，会显示全库 8172 本
             setTyped(word);
@@ -2436,7 +2439,7 @@ export function App() {
               <div className="toast-actions">
                 <button
                   style={{ fontSize: '0.75rem', padding: '.05em .45em' }}
-                  onClick={() => { setShelf('problem'); setReport(null); }}
+                  onClick={() => { setPickedAuthor(null); setShelf('problem'); setReport(null); }}
                 >
                   去处理
                 </button>
@@ -2850,19 +2853,7 @@ export function App() {
                   {事实标.map((t) => (
                     <span key={t.text} className="book-tag" title={t.title}>{t.text}</span>
                   ))}
-                  {b.author?.trim() ? (
-                    <button
-                      type="button"
-                      className="book-author"
-                      onClick={() => 按作者查看(b.author!)}
-                      title={`查看「${b.author}」名下的作品`}
-                      aria-label={`查看作者「${b.author}」名下的作品`}
-                    >
-                      {b.author}
-                    </button>
-                  ) : (
-                    '佚名'
-                  )}
+                  <AuthorButton author={b.author} className="book-author" onSelect={按作者查看} fallback="佚名" />
                   {/*
                     * 后头这几样各自**原子内联**：间隔号和它后面那件事绑成一格，
                     * 折行只发生在两格之间。判据是「间隔号不许落在行尾」——

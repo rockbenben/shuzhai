@@ -1,5 +1,6 @@
 import { Fragment } from 'react';
 import type { Book } from './App.tsx';
+import { AuthorButton } from './AuthorButton.tsx';
 import { RatePopover } from './RatePopover.tsx';
 import { 拆标签 } from './TagPicker.tsx';
 import { sqlTime, whenAgo } from '../core/format.ts';
@@ -88,17 +89,7 @@ export function ReviewShelf({ books, byRatedTime, onOpen, onAuthor, editing, onE
                   >
                     《{b.title}》
                   </button>
-                  {b.author?.trim() && (
-                    <button
-                      type="button"
-                      className="rv-by"
-                      onClick={() => onAuthor(b.author!)}
-                      title={`查看「${b.author}」名下的作品`}
-                      aria-label={`查看作者「${b.author}」名下的作品`}
-                    >
-                      {b.author}
-                    </button>
-                  )}
+                  <AuthorButton author={b.author} className="rv-by" onSelect={onAuthor} />
                   {/*
                     * ⚠️ **标签要封个上限。** 原来是 `tags.map` 全铺：一本打了二十几个
                     * 标签的书，光标签就铺满两行、还个个带着边框，比它上面那句书评重得多——

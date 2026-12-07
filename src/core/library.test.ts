@@ -1878,28 +1878,30 @@ test('excludeReadingStatus 与 shelfCounts.all 默认排除弃坑', () => {
 test('按作者精确查看：不误中书名和前缀相近作者，且空白串视作不限', () => {
   const a1 = addBook('作品甲', { author: '七月' });
   const a2 = addBook('作品乙', { author: '  七月  ', reading: 'dropped' });
+  const a3 = addBook('作品丙', { author: '\u3000七月\u3000' });
   addBook('七月与安生', { author: '别人' });
   addBook('前缀作者的书', { author: '七月新番' });
   const eng = addBook('Harry', { author: 'j.k. rowling' });
   const 玄幻 = tagBooks(db, [a1], ['玄幻']);
   void 玄幻;
 
-  // 1. 精确命中该作者，不含书名含该词或前缀相近作者
-  assert.deepEqual(titles(listBooks(db, { author: '七月' })), ['作品乙', '作品甲']);
+  // 1. 精确命中该作者（含全角空格裁边），不含书名含该词或前缀相近作者
+  assert.deepEqual(titles(listBooks(db, { author: '七月' })), ['作品丙', '作品乙', '作品甲']);
+  assert.deepEqual(titles(listBooks(db, { author: '\u3000七月\u3000' })), ['作品丙', '作品乙', '作品甲']);
 
   // 2. 忽略前后空白与 ASCII 大小写
   assert.deepEqual(titles(listBooks(db, { author: '  J.K. Rowling  ' })), ['Harry']);
 
   // 3. 空白串等同空规则（不筛也不破坏纯手动分类）
-  assert.equal(listBooks(db, { author: '   ' }).length, 5);
+  assert.equal(listBooks(db, { author: '   ' }).length, 6);
   const manualShelf = saveShelf(db, '纯手动', { author: '   ' }).id;
   addShelfBooks(db, manualShelf, [eng]);
   assert.deepEqual(titles(listBooks(db, { shelf: { id: manualShelf, rule: { author: '   ' } } })), ['Harry']);
 
   // 4. shelfCounts 按作者收拢各档计数（all 默认排除弃坑，byReading 含各档）
   const sc = shelfCounts(db, { author: '七月' });
-  assert.equal(sc.all, 1);
-  assert.equal(sc.byReading.want, 1);
+  assert.equal(sc.all, 2);
+  assert.equal(sc.byReading.want, 2);
   assert.equal(sc.byReading.dropped, 1);
 
   // 5. 与标签、关键词等条件交集组合
@@ -1907,4 +1909,5 @@ test('按作者精确查看：不误中书名和前缀相近作者，且空白�
   assert.deepEqual(titles(listBooks(db, { author: '七月', tagIds: [tagId] })), ['作品甲']);
   assert.deepEqual(titles(listBooks(db, { author: '七月', keyword: '作品甲' })), ['作品甲']);
   void a2;
+  void a3;
 });

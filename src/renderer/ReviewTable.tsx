@@ -1,4 +1,5 @@
 import type { Book } from './App.tsx';
+import { AuthorButton } from './AuthorButton.tsx';
 import { RatePopover } from './RatePopover.tsx';
 import { 拆标签 } from './TagPicker.tsx';
 import { whenAgo, wan, displayChapters } from '../core/format.ts';
@@ -138,19 +139,7 @@ export function ReviewTable({ books, sort, onSort, onOpen, onAuthor, editing, on
                 </td>
                 {/* `col-by` / `col-status`：不许在汉字之间断行，理由在 shell.css 那条上 */}
                 <td className="muted col-by">
-                  {b.author?.trim() ? (
-                    <button
-                      type="button"
-                      className="cell-author"
-                      onClick={() => onAuthor(b.author!)}
-                      title={`查看「${b.author}」名下的作品`}
-                      aria-label={`查看作者「${b.author}」名下的作品`}
-                    >
-                      {b.author}
-                    </button>
-                  ) : (
-                    '佚名'
-                  )}
+                  <AuthorButton author={b.author} className="cell-author" onSelect={onAuthor} fallback="佚名" />
                 </td>
                 <td>
                   {/*
