@@ -211,3 +211,14 @@ test('队列 ETA：没有可等的、或者不知道速率，就一个字都不�
     assert.equal(etaWords(n, gap), null, `n=${n} gap=${gap} 该是什么都不说`);
   }
 });
+
+test('作者筛选条件在 activeFilterWords 中有一句人话，空值不占位且多条件不归因', () => {
+  assert.deepEqual(activeFilterWords({ author: '猫腻' }), ['作者是「猫腻」']);
+  assert.deepEqual(activeFilterWords({ author: null }), []);
+  assert.deepEqual(activeFilterWords({ author: '' }), []);
+
+  const two = activeFilterWords({ author: '猫腻', tagNames: ['玄幻'] });
+  assert.equal(two.length, 2);
+  assert.ok(two.some((x) => x.includes('猫腻')));
+  assert.ok(two.some((x) => x.includes('玄幻')));
+});

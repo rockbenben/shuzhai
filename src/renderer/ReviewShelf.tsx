@@ -47,13 +47,14 @@ interface Props {
   /** 当前排序是不是「最近评价的在前」。只有这时候月栏说的才是真话 */
   byRatedTime: boolean;
   onOpen: (b: Book) => void;
+  onAuthor: (author: string) => void;
   /** 正在改的那一条。和封面墙共用 App 里那一个状态，Esc 那张表因此照样管得着 */
   editing: Book | null;
   onEdit: (b: Book | null) => void;
   onChanged: (bookId: number, patch: Partial<Book>) => void;
 }
 
-export function ReviewShelf({ books, byRatedTime, onOpen, editing, onEdit, onChanged }: Props) {
+export function ReviewShelf({ books, byRatedTime, onOpen, onAuthor, editing, onEdit, onChanged }: Props) {
   let 上一栏: string | null = null;
   return (
     <div className="reviews">
@@ -86,8 +87,18 @@ export function ReviewShelf({ books, byRatedTime, onOpen, editing, onEdit, onCha
                     title="打开这本书"
                   >
                     《{b.title}》
-                    {b.author && <span className="rv-by">{b.author}</span>}
                   </button>
+                  {b.author?.trim() && (
+                    <button
+                      type="button"
+                      className="rv-by"
+                      onClick={() => onAuthor(b.author!)}
+                      title={`查看「${b.author}」名下的作品`}
+                      aria-label={`查看作者「${b.author}」名下的作品`}
+                    >
+                      {b.author}
+                    </button>
+                  )}
                   {/*
                     * ⚠️ **标签要封个上限。** 原来是 `tags.map` 全铺：一本打了二十几个
                     * 标签的书，光标签就铺满两行、还个个带着边框，比它上面那句书评重得多——

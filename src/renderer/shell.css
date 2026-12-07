@@ -724,6 +724,26 @@
   word-break: keep-all;
   overflow-wrap: break-word;
 }
+/* 卡片信息行里的作者：行内文字键，点一下按作者查看名下作品 */
+.book-author {
+  display: inline;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.book-author:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.book-author:focus-visible {
+  outline-offset: -1px;
+}
 
 /* 自己写的那句短评。**引号是画上去的**——一行没有标记的小字混在
    作者、字数、进度中间，看起来像又一条元数据，而它是这张卡上唯一
@@ -1143,6 +1163,20 @@
 .cell-open:hover {
   text-decoration: underline;
 }
+/* 作者＝按作者查看名下作品 */
+.cell-author {
+  padding: 0.15rem 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.cell-author:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
 
 /*
  * 评价那一格＝改评价。**空的时候也要能点**：「读过没评价」那一档整列都是空的，
@@ -1367,9 +1401,18 @@
   text-decoration: underline;
 }
 .rv-by {
-  margin-left: 0.45rem;
+  padding: 0.25rem 0;
+  border: 0;
+  border-radius: 3px;
+  background: none;
   color: var(--muted);
   font-size: 0.82rem;
+  text-align: left;
+  cursor: pointer;
+}
+.rv-by:hover {
+  color: var(--accent);
+  text-decoration: underline;
 }
 .rv-tags {
   display: flex;

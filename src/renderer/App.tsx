@@ -377,6 +377,7 @@ export function App() {
    * 所以设一个就清掉另一个，屏幕上永远只有一条规则在生效。
    */
   const [adhoc, setAdhoc] = useState<Filter | null>(null);
+  const [pickedAuthor, setPickedAuthor] = useState<string | null>(null);
   const [keyword, setKeyword] = useState('');
   const [typed, setTyped] = useState('');
   const [books, setBooks] = useState<Book[]>([]);
@@ -663,6 +664,7 @@ export function App() {
     const conds = [
       ...activeFilterWords({
         keyword,
+        author: pickedAuthor,
         tagNames: allTags.filter((t) => pickedTags.includes(t.id)).map((t) => t.name),
         shelfName: shelf === 'all' ? null : SHELVES.find((x) => x.id === shelf)?.name ?? null,
         categoryName: cats.find((c) => c.id === pickedCat)?.name ?? null,
@@ -683,6 +685,18 @@ export function App() {
     }
 
     if (keyword) return <>没有书名、作者或别名里带「{keyword}」的书。</>;
+    if (pickedAuthor) {
+      if (shelf === 'all') {
+        const extra = [
+          (counts.dropped ?? 0) > 0 ? '弃坑' : '',
+          (counts.excluded ?? 0) > 0 ? '已屏蔽' : '',
+        ].filter(Boolean);
+        if (extra.length > 0) {
+          return <>「全部」里没有作者是「{pickedAuthor}」的书，他名下的作品在左侧的「{extra.join('」「')}」里。</>;
+        }
+      }
+      return <>书库里没有作者是「{pickedAuthor}」的书。</>;
+    }
     // 书架这排标签开关是单选（pickedTags 至多一个）；多个标签取交集只可能来自
     // 分类/临时筛选规则，那几条在上面 conds 里已经按名字列出来了
     if (pickedTags.length === 1) return <>这一类里没有带这个标签的书。</>;
@@ -829,6 +843,7 @@ export function App() {
     return {
       ...rule,
       ...(keyword ? { keyword } : {}),
+      ...(pickedAuthor ? { author: pickedAuthor } : {}),
       // **标签开关和分类规则里的标签取交集**，不是覆盖：站在一个分类里再点一个标签，
       // 问的是「这个分类里带这个标签的」——覆盖掉的话点一下标签就跳出了分类，
       // 而屏幕上那个分类还亮着
@@ -836,7 +851,7 @@ export function App() {
         ? { tagIds: [...new Set([...(rule.tagIds ?? []), ...pickedTags])] }
         : {}),
     };
-  }, [keyword, pickedTags, catRule, adhoc]);
+  }, [keyword, pickedAuthor, pickedTags, catRule, adhoc]);
 
   const filter = useMemo<Filter>(() => ({
     ...(SHELVES.find((s) => s.id === shelf)?.filter ?? {}),
@@ -998,13 +1013,13 @@ export function App() {
   }, [adhoc, allTags]);
 
 
-  // 换书架或改关键词时回到第一页，不然会停在上一档翻到的位置。
+  // 换书架或改筛选条件时回到第一页，不然会停在上一档翻到的位置。
   // 必须排在下面那个 refresh 的 effect **前面**：refresh 会读 shownRef
   useEffect(() => {
     shownRef.current = PAGE;
     setAtEnd(false);
     setCleanupArmed(false);
-  }, [shelf, keyword, sort, pickedTags, pickedCat]);
+  }, [shelf, keyword, pickedAuthor, sort, pickedTags, pickedCat, adhoc]);
 
   useEffect(() => {
     refresh().catch((e: Error) => setError(e.message));
@@ -1298,6 +1313,21 @@ export function App() {
     setView(视图默认(s.id));
   };
 
+  /** 按作者精确查看名下作品：清掉会干扰或缩小范围的搜索、分类、标签与临时筛选 */
+  const 按作者查看 = (raw: string) => {
+    const name = raw.trim();
+    if (!name) return;
+    setPickedAuthor(name);
+    setTyped('');
+    setKeyword('');
+    setPickedCat(null);
+    setPickedTags([]);
+    setAdhoc(null);
+    setRating(null);
+    if (shelf !== 'all') 切到档(SHELVES[0]);
+    shelfScroll.current?.scrollTo({ top: 0 });
+  };
+
   const 评价改了 = (bookId: number, patch: Partial<Book>) => {
     setBooks((bs) => bs.map((x) => (x.id === bookId ? { ...x, ...patch } : x)));
     setRating((r) => (r && r.id === bookId ? { ...r, ...patch } : r));
@@ -1381,6 +1411,13 @@ export function App() {
           onChapters={(title) => { setEditing(null); setRuleFor({ id: editing, title }); }}
           onRename={() => { const id = editing; setEditing(null); setRenaming([id]); }}
           onExport={(title) => { setEditing(null); setExporting({ id: editing, title }); }}
+          onViewAuthor={(author) => {
+            setEditing(null);
+            shelfReturn.current = null;
+            setReading(null);
+            setViewing(null);
+            按作者查看(author);
+          }}
           /*
            * 在编辑弹窗里就地新建了分类：**侧栏那排分类页签和计数得跟着刷新**。
            * 不刷的话，用户此刻正站在「我刚建的那个分类」旁边，而侧栏里没有它——
@@ -2036,6 +2073,16 @@ export function App() {
           * 单个条件去不掉（它们来自同一条规则），所以给的是「改」和「不筛了」——
           * 「改」回到那个编辑器，里面每个条件都点得掉。
           */}
+        {pickedAuthor && (
+          <div className="adhoc" role="region" aria-label="作者筛选">
+            <span className="adhoc-label">作者</span>
+            <span className="chip sm">{pickedAuthor}</span>
+            <button type="button" className="chip chip-clear" onClick={() => setPickedAuthor(null)}>
+              不按作者筛
+            </button>
+          </div>
+        )}
+
         {adhoc && (
           <div className="adhoc">
             <span className="adhoc-label">筛选</span>
@@ -2562,6 +2609,7 @@ export function App() {
             // 两处显示同一件事，不许各存各的。存偏好同下拉那条判据
             onSort={(s) => { setSort(s); saveSort(shelf, s); }}
             onOpen={(b) => open(b)}
+            onAuthor={按作者查看}
             editing={rating}
             onEdit={setRating}
             onChanged={评价改了}
@@ -2584,6 +2632,7 @@ export function App() {
             books={books}
             byRatedTime={sort === 'rated'}
             onOpen={(b) => open(b)}
+            onAuthor={按作者查看}
             editing={rating}
             onEdit={setRating}
             onChanged={评价改了}
@@ -2801,7 +2850,19 @@ export function App() {
                   {事实标.map((t) => (
                     <span key={t.text} className="book-tag" title={t.title}>{t.text}</span>
                   ))}
-                  {b.author ?? '佚名'}
+                  {b.author?.trim() ? (
+                    <button
+                      type="button"
+                      className="book-author"
+                      onClick={() => 按作者查看(b.author!)}
+                      title={`查看「${b.author}」名下的作品`}
+                      aria-label={`查看作者「${b.author}」名下的作品`}
+                    >
+                      {b.author}
+                    </button>
+                  ) : (
+                    '佚名'
+                  )}
                   {/*
                     * 后头这几样各自**原子内联**：间隔号和它后面那件事绑成一格，
                     * 折行只发生在两格之间。判据是「间隔号不许落在行尾」——

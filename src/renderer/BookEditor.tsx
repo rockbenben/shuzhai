@@ -81,6 +81,8 @@ interface Props {
   onChapters: (bookTitle: string) => void;
   onRename: () => void;
   onExport: (bookTitle: string) => void;
+  /** 点击作者区的「查看名下作品」：关掉当前编辑或阅读视图并按该作者筛选书架 */
+  onViewAuthor: (author: string) => void;
   /**
    * 分类那排动了（在这儿就地新建了一个）——侧栏的分类页签和计数要跟着刷新。
    *
@@ -91,7 +93,7 @@ interface Props {
   onCatsChanged: () => void;
 }
 
-export function BookEditor({ bookId, onClose, onLinks, onChapters, onRename, onExport, onCatsChanged }: Props) {
+export function BookEditor({ bookId, onClose, onLinks, onChapters, onRename, onExport, onViewAuthor, onCatsChanged }: Props) {
   const [d, setD] = useState<Detail | null>(null);
   const [form, setForm] = useState<Partial<Detail>>({});
   const [busy, setBusy] = useState(false);
@@ -330,6 +332,7 @@ export function BookEditor({ bookId, onClose, onLinks, onChapters, onRename, onE
   }
 
   const fileMissing = !!d.path && d.file_status === 'missing';
+  const authorName = (form.author ?? '').trim();
   const reading = {
     status: d.reading_status ?? 'none',
     rating: d.rating,
@@ -524,7 +527,29 @@ export function BookEditor({ bookId, onClose, onLinks, onChapters, onRename, onE
             </div>
 
         {field('书名', 'title')}
-        {field('作者', 'author')}
+        <div style={{ marginBottom: '.6rem' }}>
+          <label htmlFor="editor-author" className="muted" style={{ fontSize: '0.85rem', display: 'block' }}>
+            作者
+          </label>
+          <div className="editor-author-row">
+            <input
+              id="editor-author"
+              value={form.author ?? ''}
+              onChange={(e) => set('author', e.target.value)}
+            />
+            {authorName && (
+              <button
+                type="button"
+                disabled={busy}
+                title={`在书架中查看「${authorName}」名下的作品`}
+                aria-label={`查看作者「${authorName}」名下的作品`}
+                onClick={() => openTool(() => onViewAuthor(authorName))}
+              >
+                查看名下作品
+              </button>
+            )}
+          </div>
+        </div>
         {field('别名', 'aliases', '用逗号分隔，可用别名搜书')}
 
         {/* 两个短字段并一行：这两格原来各占一整行、各只装得下一个下拉框，

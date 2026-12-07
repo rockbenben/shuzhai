@@ -165,6 +165,7 @@ export function etaWords(n: number, gapMs: number): string | null {
  */
 export function activeFilterWords(f: {
   keyword?: string;
+  author?: string | null;
   tagNames?: string[];
   /** 书架档位的中文名。「全部」那一档不算条件，传 null */
   shelfName?: string | null;
@@ -200,6 +201,7 @@ export function activeFilterWords(f: {
     xs?.length ? `${xs.map((n) => `「${n}」`).join('或')}${后缀}` : null;
   return [
     f.keyword ? `书名、作者或别名里带「${f.keyword}」` : null,
+    f.author ? `作者是「${f.author}」` : null,
     tags.length === 1 ? `带「${tags[0]}」标签`
       : tags.length ? `同时带上${tags.map((n) => `「${n}」`).join('')}` : null,
     f.shelfName ? `属于「${f.shelfName}」` : null,

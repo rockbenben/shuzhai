@@ -19,9 +19,9 @@ import type { SortBy } from '../core/library.ts';
  * 而它已经被咬过好几次（`shelfCounts` 绕开 `buildFilter`、渲染进程自己抄 `Filter`）。
  * 那个浮层本来就是「点了就存、没有保存键」，快慢和 Notion 差不多。
  *
- * ⚠️ **两个点击目标，分工按格子走**：书名那一格＝打开这本书，
- * 评价那一格＝改评价。不做「点整行开浮层」——那样书名就得在行里再套一个按钮，
- * 按钮套按钮既非法又难点（封面墙那边 `.book-open` 踩过）。
+ * ⚠️ **三个点击目标，分工按格子走**：书名那一格＝打开这本书，
+ * 作者那一格＝查看该作者名下作品，评价那一格＝改评价。不做「点整行开浮层」——
+ * 那样书名和作者就得在行里再套按钮，按钮套按钮既非法又难点（封面墙那边 `.book-open` 踩过）。
  */
 
 /** 表头点一下按这一列排。**只给真有排序实现的那几列**——`ORDER` 里有什么就是什么 */
@@ -53,12 +53,13 @@ interface Props {
   /** 点表头。**单向**：`ORDER` 里那几条是写死方向的字符串，双向要改 core 的排序接口 */
   onSort: (s: SortBy) => void;
   onOpen: (b: Book) => void;
+  onAuthor: (author: string) => void;
   editing: Book | null;
   onEdit: (b: Book | null) => void;
   onChanged: (bookId: number, patch: Partial<Book>) => void;
 }
 
-export function ReviewTable({ books, sort, onSort, onOpen, editing, onEdit, onChanged }: Props) {
+export function ReviewTable({ books, sort, onSort, onOpen, onAuthor, editing, onEdit, onChanged }: Props) {
   return (
     // 横向滚动**关在自己这个盒子里**：页面本身横滚是走查里单独一条判据，
     // 而八列在 760 那一档（窗口自己的下限）一定装不下
@@ -136,7 +137,21 @@ export function ReviewTable({ books, sort, onSort, onOpen, editing, onEdit, onCh
                   )}
                 </td>
                 {/* `col-by` / `col-status`：不许在汉字之间断行，理由在 shell.css 那条上 */}
-                <td className="muted col-by">{b.author ?? '佚名'}</td>
+                <td className="muted col-by">
+                  {b.author?.trim() ? (
+                    <button
+                      type="button"
+                      className="cell-author"
+                      onClick={() => onAuthor(b.author!)}
+                      title={`查看「${b.author}」名下的作品`}
+                      aria-label={`查看作者「${b.author}」名下的作品`}
+                    >
+                      {b.author}
+                    </button>
+                  ) : (
+                    '佚名'
+                  )}
+                </td>
                 <td>
                   {/*
                     * 表格里一行一颗颗排得开，所以用真的星形；封面墙上那个 ★N

@@ -456,6 +456,8 @@ export function deleteTag(db: DatabaseSync, tagId: number): void {
 export interface Filter {
   /** 书名 / 作者 / 别名 模糊匹配 */
   keyword?: string;
+  /** 按作者精确查看（忽略前后空白与 ASCII 大小写），和模糊搜索 keyword 正交 */
+  author?: string;
   categoryId?: number | null;
   tagIds?: number[];
   /** 阅读状态：want / reading / finished / dropped / shelved */
@@ -574,7 +576,7 @@ export const BOOK_JOIN = `from book b
  * 挡一次全都护住——挡在调用方就是抄 N 份。
  */
 const FILTER_KEYS = new Set([
-  'keyword', 'categoryId', 'tagIds', 'readingStatus', 'excludeReadingStatus', 'serialStatus',
+  'keyword', 'author', 'categoryId', 'tagIds', 'readingStatus', 'excludeReadingStatus', 'serialStatus',
   'minWords', 'maxWords', 'fileStatus', 'excluded', 'dir', 'hideDirs',
   'minRating', 'rated', 'format', 'hasNotes', 'finishedYear', 'shelf',
 ]);
@@ -677,6 +679,10 @@ export function buildFilter(f: Filter): { sql: string; params: Array<string | nu
     // ⚠️ 走 `likeArg`：`%` / `_` 是通配符，不转义的话输一个 `%` 就是「全部」
     const like = likeArg(f.keyword);
     params.push(like, like, like);
+  }
+  if (f.author?.trim()) {
+    parts.push("trim(ifnull(b.author, '')) = ? collate nocase");
+    params.push(f.author.trim());
   }
   if (f.categoryId !== undefined) {
     if (f.categoryId === null) parts.push('b.category_id is null');

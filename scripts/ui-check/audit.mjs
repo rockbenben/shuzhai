@@ -964,7 +964,7 @@ const PROBE = String.raw`
      *     block，settings 那些 .field 里的说明照样查得到）。
      */
     if (!el.children.length && !el.closest('.reader-text')
-        && !el.matches('.book-title, .rv-book, .cell-open') && !el.closest('.book-art, .cover-ph')
+        && !el.matches('.book-title, .rv-book, .cell-open, .cell-author, .rv-by') && !el.closest('.book-art, .cover-ph')
         && (el.textContent || '').trim().length >= 4
         && s.display !== 'inline' && s.display !== 'contents'
         && s.textOverflow !== 'ellipsis' && s.overflowWrap !== 'anywhere'
