@@ -23,7 +23,7 @@ const until = async (expr, ms = 5000) => {
   while (Date.now() - t0 < ms) { if (await ev(expr)) return true; await wait(200); }
   return false;
 };
-/** 点侧栏底部的某个管理工具（低频那九个收在「更多工具」里） */
+/** 点侧栏底部的某个管理工具（低频那几个收在「更多工具」里，名单见 `cdp.mjs`） */
 const 开工具了 = 开工具(ev, until);
 
 const STOPS = 20;

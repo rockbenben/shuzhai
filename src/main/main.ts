@@ -1,6 +1,7 @@
 // Electron 主进程。所有文件 I/O、SQLite、扫描、重命名都在这里（spec §12）。
 //
-// **不需要构建步骤**：Electron 44 自带 Node 24.19.0，`.ts` 由 Node 原生剥类型直接跑，
+// **不需要构建步骤**：Electron 自带 Node 24 线（45.6.1 里是 24.23.0，
+// `process.versions.node` 一问就知道），`.ts` 由 Node 原生剥类型直接跑，
 // `node:sqlite` 也在（都实测过，见 AGENTS.md）。渲染进程那半才需要 Vite。
 
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, protocol, shell } from 'electron';
@@ -527,7 +528,8 @@ app.whenReady().then(async () => {
       return coverFetcher.testSource(p.source, p.title || '斗破苍穹');
     },
     'cover.fetchOne': (params) => coverFetcher.fetchOne(Number((params as { bookId: number }).bookId)),
-    // 更新检查要借封面那台隐藏窗口（起点/番茄），所以和 cover.* 一样拼在 main 这层
+    // 更新检查要借封面那台隐藏窗口（只有起点要渲染，番茄的 latestRequest 走普通 HTTP），
+    // 所以和 cover.* 一样拼在 main 这层
     'link.checkUpdates': (params) => {
       const p = (params ?? {}) as { bookId?: number };
       return coverFetcher.checkUpdates(p.bookId === undefined ? {} : { bookId: Number(p.bookId) });

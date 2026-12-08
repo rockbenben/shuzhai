@@ -486,7 +486,8 @@ function sanitizeReading(r: BackupReading, count: (n: number) => void): BackupRe
   /*
    * **字段判据从 `status.ts` 拿，不在这儿再写一份。**
    * 往 `reading_state` 写的门有三扇（前门 `setStatus`、恢复、撤销），
-   * 三扇都要认同一套规矩——各写一份必然分叉，这个仓库为它栽过好几次。
+   * 后两扇（都在本文件）共用这一套判据——各写一份必然分叉，这个仓库为它栽过好几次；
+   * `setStatus` 自己逐字段校验，不走这三个 helper。
    * 这里只负责「哪个字段用哪条规矩」和「数一数改了几处」。
    */
   const num = (v: unknown, lo: number, hi: number, fallback: number | null) => {
@@ -753,7 +754,9 @@ function restoreUserData(
  * 恢复备份。**按 hash 优先、路径次之**关联本地文件。
  *
  * 关联不上的**不会凭空建一本书**——那样用户会得到一堆点开就报「文件缺失」的幽灵条目。
- * 列出来让他自己指认，是 spec §10 明确要求的做法。
+ * 唯一的例外是备份里那本**没有任何文件的手工书**（按书名+作者认，认不到才建，
+ * 否则它的书评就没了，见下面 `bb.files.length === 0` 那段）。其余列出来让用户自己指认，
+ * 是 spec §10 明确要求的做法。
  */
 export function importBackup(db: DatabaseSync, backup: BackupFile): RestoreReport {
   if (backup.version > BACKUP_VERSION) {

@@ -300,17 +300,6 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
   /** 目录往前那一端的哨兵，见下面的 IntersectionObserver */
   const tocBack = useRef<HTMLButtonElement>(null);
   /*
-   * **窄窗口默认收起目录。**
-   *
-   * 目录侧栏是固定 271px 的，而窗口能拖到 760（`main.ts` 的 minWidth）。
-   * 实测每行字数：760 宽开着目录只有 **18 字**，关掉 31；900 是 24 / 37。
-   * 这个应用自己的默认版口是 53 字——18 字一行读起来是在不停换行。
-   *
-   * 阈值复用 `styles.css` 里已有的那条 `@media (max-width: 900px)`：
-   * 同一个宽度上两条轨也正好从竖排改横排，是同一件事的两面。
-   * 只影响**打开这本书时**的初值，之后按 T 或点「目录」照旧随时开关。
-   */
-  /*
    * 目录**默认收起**。它现在是覆盖阅读区的浮层（见 styles.css 里 `.toc` 那段），
    * 常驻会挡住正文；参考的 legado 也是叫出来才有。
    *
@@ -1628,8 +1617,8 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
   /*
    * 换本书就把目录的搜索词清掉。
    *
-   * ⚠️ **`Reader` 不会因为换书而重新挂载**（`App.tsx` 那处没给 `key`，
-   * 只是换了 `bookId`），所以这类组件内的状态会**跟着串到下一本书上**。
+   * ⚠️ **`Reader` 不会因为换书而重新挂载**（`App.tsx` 那个 `key` 只跟着
+   * `readerReload` 变，换书不变），所以这类组件内的状态会**跟着串到下一本书上**。
    * 上一本书里搜的「第7章」留在框里，新书的目录一打开可能一条都不匹配——
    * 屏幕上是「没有匹配的章节」，看起来像这本书没解析出章节。
    */
@@ -1683,7 +1672,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
    * 调完要立刻看到结果的设置，摆在能看到结果的那个界面里。
    * 字号和行距当时还在两处各有一份，改哪份都对、而其中一份看不见效果。
    *
-   * 步进按钮而不是数字输入框：这是个 15rem 的浮层，而且这几项是「点一下看一眼」
+   * 步进按钮而不是数字输入框：这是个 19rem 的浮层，而且这几项是「点一下看一眼」
    * 的调法，不是「我知道我要 47」。浮点数要 toFixed 收一下，0.1 累加会飘出 2.7000000000000002
    */
   const step = (
@@ -1804,7 +1793,8 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
   /** 当前这一章加过书签没有。图标亮不亮、点下去是加还是撤，都看它 */
   const markedHere = bookmarks.some((m) => m.chapter_idx === idx);
 
-  /** 右轨那个一键切换要知道现在是不是夜间。内置和自带主题的 id 都以 night 结尾 */
+  /** 右轨那个一键切换要知道现在是不是夜间。判据走 `settings.ts` 的 `isNightTheme`：
+      认主题自己声明的 `night` 字段，不认 id 的拼法（导入主题的 id 是 `imported-<名字>`） */
   /**
    * 底部那行显示的是哪一章。**拖动条正在拖的时候要显示拖到了哪**——
    * 这条设计（拖动只预览、松手才真的跳章）全部的意义就在这个预览上，

@@ -192,11 +192,11 @@ function asRecord(params: unknown): Record<string, unknown> {
  * 而什么都没发生**。这是真踩到的：`tag.delete` 传成 `id`（正确的是 `tagId`），
  * 连着两次「删除成功」，标签一个没少。
  *
- * 这张表对外部工具是开放的（AGENTS.md §13：「你能做的和界面能做的一样多」），
+ * 这张表对外部工具是开放的（spec §13：「你能做的和界面能做的一样多」），
  * 而外部调用方最容易错的就是参数名。静默成功比报错难查得多。
  */
 /**
- * 改磁盘文件那个总开关关着时说的话。**三处共用同一句，别各写各的。**
+ * 改磁盘文件那个总开关关着时说的话。**四处共用同一句，别各写各的**（改名 apply / 改名 undo / 删重复 / 只留一份）。
  *
  * 原来是两句：改名那处说「重命名功能已在设置中禁用」，删重复那两处说
  * 「改动磁盘文件的功能已在设置中禁用」——**而开关自己叫「允许改文件名、
@@ -267,7 +267,7 @@ function toNum(raw: unknown, key: string): number {
  * 于是一个拼错的 `charOffset` 会把列写成 NULL，而读回来时 `?? 0` 又把它兜成 0。
  *
  * 最要紧的是 `reading.save`：它写的是**铁律 3 的数据**。外部工具把
- * `chapterIdx` 写成 `chapterIndex`（AGENTS.md §13 说外部调用方最容易错的就是参数名），
+ * `chapterIdx` 写成 `chapterIndex`（外部调用方最容易错的就是参数名），
  * 结果是 `chapter_idx = NULL` + 一个成功响应，下次打开这本书回到第一章——
  * 和本文件顶上记的那个 snake_case 事故一模一样的形状，而重扫恢复不了。
  */
@@ -951,7 +951,7 @@ export function createRpc(
      * **发网络请求**：取一段音频回来。
      *
      * 为什么走主进程而不是渲染进程直接 fetch：跨域会被 CORS 挡（这些第三方
-     * 服务不会给我们发 CORS 头），而且 AGENTS.md 规定网络 I/O 在主进程。
+     * 服务不会给我们发 CORS 头）。发请求和碰磁盘一样收在主进程，出错也只有一处日志。
      *
      * ⚠️ 这一步**会把正文发到第三方服务器**。调用方（界面）必须已经告知用户。
      * **只认这台机器上已经存着的那几个引擎**——不接受调用方传进来的任意 URL，
@@ -1154,7 +1154,7 @@ export function createRpc(
      */
     'library.scan': (params) => runScan(db, ((p) => (p === undefined ? undefined : Number(p)))(asRecord(params).rootId), onScanProgress, onScanDone),
 
-    // ── 重命名（spec §3.3）：唯一会改用户磁盘文件的一组方法 ──────────────
+    // ── 重命名（spec §3.3）：会改用户磁盘文件的两组方法之一，另一组是 deletedFiles / keepOnly ──
 
     /** 只读。试算重命名结果，**不碰任何文件**。界面据此标色、逐行可取消勾选 */
     'rename.preview': (params) => {
@@ -1266,8 +1266,8 @@ export function createRpc(
     },
 
     /**
-     * **写库**：给**整个筛选结果**打标签（个人评价体系，
-     * 见 specs/2026-08-14-personal-reviews-design.md）。
+     * **写库**：给**整个筛选结果**打标签（个人评价体系，见
+     * `novel-manager-spec.md` §5.1）。
      *
      * 圈书在主进程做，前端只给筛选条件——书架是分页的（一次 120 本），
      * 前端手上根本没有第 121 本以后的 id。

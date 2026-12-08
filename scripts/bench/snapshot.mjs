@@ -33,7 +33,7 @@ export function snapshotDbPath() {
   return join(userDataDir(), DB);
 }
 
-/** 来源指纹：记住这份快照是从哪个库、什么时候拷的。见 spec §2 */
+/** 来源指纹：记住这份快照是从多大的库（size + mtime）、什么时候拷的；**不含源路径** */
 export function fingerprintOf(srcStat, copiedAt) {
   return JSON.stringify({
     srcSize: srcStat.size,

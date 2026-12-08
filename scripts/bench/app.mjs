@@ -105,7 +105,7 @@ export async function launch({ dir = userDataDir() } = {}) {
  * 先请它自己走，不走再强制。
  *
  * 首选不带 `/F` 是有原因的：主进程退出时要跑 `closeOpenSessions('quit')`
- * （AGENTS.md 列着 43.5.1 修的那条 Windows 关机崩溃）。**但对隐藏窗口的进程
+ * （`AGENTS.md` 的升级清单里列着那条 Windows 关机崩溃）。**但对隐藏窗口的进程
  * 这一条发不出去**——`taskkill` 不带 `/F` 靠的是 `WM_CLOSE`，而 `windowsHide`
  * 起来的实例压根没有窗口收得到它。实测症状就是「发了退出，十秒了还在」。
  * 所以：先给它三秒，没走就 `/F /T` 连子进程一起收（测台是快照，不是用户的库，

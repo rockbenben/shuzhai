@@ -7,8 +7,8 @@
  * 五个 rpc 一起悬空，而 `setLinksFor` 全仓库只出现在声明和「关掉」两处。
  *
  * **`scripts/dead-fields.mjs` 和死 rpc 清点都抓不到它**——那五个 rpc 确实被
- * 调用了，调用者正是这个没人挂载的组件自己（AGENTS.md：「查『rpc 没被调用』
- * 只能发现一半，另一半是『组件没被挂载』」）。typecheck 也不会响：state 声明了、
+ * 调用了，调用者正是这个没人挂载的组件自己（`docs/lessons.md`：「查『rpc 没被调用』
+ * 只发现一半，另一半是『组件没被挂载』」）。typecheck 也不会响：state 声明了、
  * 组件 import 了、类型全对。
  *
  *   node scripts/dead-mounts.mjs      （或 npm run lint:ui）

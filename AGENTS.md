@@ -65,7 +65,7 @@ sed -n '1234,1300p' docs/lessons.md   # 读那一段
 
 ### `src/core/book-rule.ts`
 
-「这本书用哪条章节规则」**唯一的一份查表**。原来 `reparse` / `metadata` / `backup` 各抄一份，而**扫描那份漏了**——追更覆盖写入就把用户手工设的规则静默丢掉（spec §2.2）
+「这本书用哪条章节规则」**唯一的一份判据**（`enabled = 1` 那一条）。`backup.ts` 另有一处直读 `parse_rule`，那是为了把停用的规则也带进备份，不是第二份判据。原来 `reparse` / `metadata` / `backup` 各抄一份，而**扫描那份漏了**——追更覆盖写入就把用户手工设的规则静默丢掉（spec §2.2）
 
 ### `src/core/suggest.ts`
 
@@ -96,7 +96,7 @@ sed -n '1234,1300p' docs/lessons.md   # 读那一段
 
 ### `src/renderer/ReviewTable.tsx`
 
-**表格视图**（「我的书评」那一档的默认）：一行一本，评分/评价/状态/**读到**/**上次读**/**读完**/题材/字数并排。⚠️ **没有「读了多久」，那是查过之后决定不加的**：`reading_session` 记的是**阅读器开着多久**（进阅读器开、离开关，退出时按当下时间收尾，挂机照记）——真实库上单次最长 216496 秒 ≈ 60 小时、某本累计 66 小时，摆出来是个看着正常的假数；估算时长由 spec §5.3 的「阅读统计」单独采集和汇总。⚠️ **读完的书「上次读」留空**：读完是翻到最后一页才读完的，两列会印出一模一样的时间（同封面墙「不说两次同一件事」）。⚠️ **「重读 N 次」挂在状态那一格后面，不是第十一列**：`reading_state.reread_count`（`status.ts` 里读完之后再开读才自增）一直在写、一直进备份和导出，界面原来一处都不说——而「这本我又翻回来过」正是「别再翻开它」的反证。不加列是有意的：这张表已经十列，加一列要连带动 `min-width`（见下面那条），而这句话本来就是状态的一部分。封面墙那张卡上它是信息行的一枚事实小签，同一个数。⚠️ **加一列就回来调 `min-width`**，否则表格宁可被挤扁也不横滚，而挤扁不报任何警告。存在的理由是另外两种视图都答不上「我这一批书的账目」（封面墙一屏八本、每本两行小字；书评册一次只讲一本）。⚠️ **只读**——点评价那一格开的是 `RatePopover`，评分/短评/标签的写入只有那一条路，表格里再做一套就地编辑就是「同一份判据抄第二份」。两个点击目标按格子分工：书名＝打开这本书，评价格＝改评价（**空的时候也要能点**，「读过没评价」那一档整列都是空的，而那正是这一屏最有用的场合）。⚠️ 表头只有**真有排序实现**的那几列可点（`ORDER` 里有什么就是什么），而且**单向**——那几条是写死方向的字符串。⚠️ **`min-width` 不能省**（具体几 rem 看 `shell.css` 的 `.booktable`，**别在这儿抄**：原来写的「54rem」在加列那一轮就过期了，而代码里是另一个数）：光有 `width:100%` 的话表格窄到装不下时**宁可压缩也不溢出**，560 宽下作者列被压成一个字一行、状态列「已」「读」「完」竖着排，而这**不会报任何溢出警告**（spec §5.1）
+**表格视图**（「我的书评」那一档的默认）：一行一本，评分/评价/状态/**读到**/**上次读**/**读完**/题材/字数并排。⚠️ **没有「读了多久」，那是查过之后决定不加的**：`reading_session` 记的是**阅读器开着多久**（进阅读器开、离开关，退出时按当下时间收尾，挂机照记）——真实库上单次最长 216496 秒 ≈ 60 小时、某本累计 66 小时，摆出来是个看着正常的假数；估算时长由 spec §5.3 的「阅读统计」单独采集和汇总。⚠️ **读完的书「上次读」留空**：读完是翻到最后一页才读完的，两列会印出一模一样的时间（同封面墙「不说两次同一件事」）。⚠️ **「重读 N 次」挂在状态那一格后面，不是第十一列**：`reading_state.reread_count`（`status.ts` 里读完之后再开读才自增）一直在写、一直进备份和导出，界面原来一处都不说——而「这本我又翻回来过」正是「别再翻开它」的反证。不加列是有意的：这张表已经十列，加一列要连带动 `min-width`（见下面那条），而这句话本来就是状态的一部分。封面墙那张卡上它是信息行的一枚事实小签，同一个数。⚠️ **加一列就回来调 `min-width`**，否则表格宁可被挤扁也不横滚，而挤扁不报任何警告。存在的理由是另外两种视图都答不上「我这一批书的账目」（封面墙一屏八本、每本两行小字；书评册一次只讲一本）。⚠️ **只读**——点评价那一格开的是 `RatePopover`，评分/短评/标签的写入只有那一条路，表格里再做一套就地编辑就是「同一份判据抄第二份」。三个点击目标按格子分工：书名＝打开这本书，作者＝按作者筛（`AuthorButton`），评价格＝改评价（**空的时候也要能点**，「读过没评价」那一档整列都是空的，而那正是这一屏最有用的场合）。⚠️ 表头只有**真有排序实现**的那几列可点（`ORDER` 里有什么就是什么），而且**单向**——那几条是写死方向的字符串。⚠️ **`min-width` 不能省**（具体几 rem 看 `shell.css` 的 `.booktable`，**别在这儿抄**：原来写的「54rem」在加列那一轮就过期了，而代码里是另一个数）：光有 `width:100%` 的话表格窄到装不下时**宁可压缩也不溢出**，560 宽下作者列被压成一个字一行、状态列「已」「读」「完」竖着排，而这**不会报任何溢出警告**（spec §5.1）
 
 ### `src/renderer/ReviewShelf.tsx`
 
@@ -148,7 +148,7 @@ sed -n '1234,1300p' docs/lessons.md   # 读那一段
 
 ### `src/renderer/modal-a11y.ts`
 
-弹窗的键盘可达性：焦点进得去、跑不出来、关掉回原处，**外加把 `aria-labelledby` 接到它自己那个看得见的标题上**——只有 `role="dialog"` 的话，屏幕阅读器念出来是一句光秃秃的「对话框」，不说是哪一个。⚠️ 接名字**必须能补第二次**：有些弹窗内容是异步到的（「编辑一本书」就是），遮罩出现那一刻里面还没有标题——焦点那条早有 `pending` 兜着，接名字那条一开始没跟上，是 `keyboard.mjs` 新加的那句断言当场抓出来的。**一处管全部弹窗**，那二十来个渲染 `.modal-backdrop` 的文件一个字都不用改（**别在这儿记个数**：原来写「十八个」，数到现在是 21 个，而这个数只会继续长）。⚠️ **焦点陷阱和名字是两件事，别一起扩**：陷阱只管有遮罩的 `.modal`（浮层没有遮罩、点外面就关，困住焦点是错的——正文还在读，Tab 出去是正常操作），但**名字两族都接**：`export const 浮层选择器` 那份清单里没遮罩的浮层也照样要有个可及名字，只接名字、不加 `role`/`aria-modal`/陷阱。给浮层加 `aria-modal` 等于告诉读屏「背后那页不用念了」，是把这条判据反过来做错
+弹窗的键盘可达性：焦点进得去、跑不出来、关掉回原处，**外加把 `aria-labelledby` 接到它自己那个看得见的标题上**——只有 `role="dialog"` 的话，屏幕阅读器念出来是一句光秃秃的「对话框」，不说是哪一个。⚠️ 接名字**必须能补第二次**：有些弹窗内容是异步到的（「编辑一本书」就是），遮罩出现那一刻里面还没有标题——焦点那条早有 `pending` 兜着，接名字那条一开始没跟上，是 `keyboard.mjs` 新加的那句断言当场抓出来的。**一处管全部弹窗**，那二十来个渲染 `.modal-backdrop` 的文件一个字都不用改（**别在这儿记个数**：原来写「十八个」，后来又加过几处；当场数是 `grep -rl 'modal-backdrop' src/renderer/*.tsx | wc -l`，这个数只会继续长）。⚠️ **焦点陷阱和名字是两件事，别一起扩**：陷阱只管有遮罩的 `.modal`（浮层没有遮罩、点外面就关，困住焦点是错的——正文还在读，Tab 出去是正常操作），但**名字两族都接**：`export const 浮层选择器` 那份清单里没遮罩的浮层也照样要有个可及名字，只接名字、不加 `role`/`aria-modal`/陷阱。给浮层加 `aria-modal` 等于告诉读屏「背后那页不用念了」，是把这条判据反过来做错
 
 ### `src/core/clean.ts`
 
@@ -156,7 +156,7 @@ sed -n '1234,1300p' docs/lessons.md   # 读那一段
 
 ### `src/core/builtin-rules.ts`
 
-**净化规则**（我们自己的一套，对着真实书库量出来的）。⚠️ 线索词只收**站点和水印专用**的措辞——「提醒您」进过表，实测咬掉《示例书》的一句台词；「群 + 号码」那一批和「行尾广告尾巴」在精校库上 10 中 9 是**作者自己的加群话术**，所以那两条默认关。⚠️ 两条 HTML 判据都要**标签名整词**（`(?=>（spec [/ \\t　])`，`\\b` 在汉字前也算边界，挡不住乱码里的 `<p聣筫…`）而且**不许跨过换行**去找那个 `>`）
+**净化规则**（我们自己的一套，对着真实书库量出来的）。⚠️ 线索词只收**站点和水印专用**的措辞——「提醒您」进过表，实测咬掉《示例书》的一句台词；「群 + 号码」那一批和「行尾广告尾巴」在精校库上 10 中 9 是**作者自己的加群话术**，所以那两条默认关。⚠️ 两条 HTML 判据都要**标签名整词**（`(?=>|[/ \t　])`，`\\b` 在汉字前也算边界，挡不住乱码里的 `<p聣筫…`）而且**不许跨过换行**去找那个 `>`）
 
 ### `src/renderer/builtin-themes.ts`
 
@@ -172,7 +172,7 @@ sed -n '1234,1300p' docs/lessons.md   # 读那一段
 
 ### `src/renderer/FileViewer.tsx`
 
-**PDF / EPUB 的内置查看器**（pdf.js / epub.js，都是动态 import）。纸色和排版要**显式送进 iframe**，`--read-*` 到不了；**阅读方式三档和 txt 共用一个 `settings.mode`**：EPUB 靠 epub.js 的 `flow`/`manager`，PDF 的「下滑」是一叠 canvas + `IntersectionObserver`（**页码要按几何算，不能问观察器**，`docs/lessons.md` 搜「共用的边界画错了」）。进度存 `app_setting` 的 `viewer.<bookId>`，不进 `reading_state`（那边 `chapter_count` 是 0，会显示「读到 12/0」）。⚠️ **窗口不可见时 rAF 一帧都不跑**，这两个库的渲染都挂在 rAF 上——走查连的是后台窗口，所以 `cdp.mjs` 里那句 `setFocusEmulationEnabled` 不能删（`docs/lessons.md` 搜 `rAF`）。⚠️ **右轨是有的**（`.reader-tools`）：加书签 / 书签划线 / 搜索 / 评价 / 缩放 / 自动滚 / 朗读 / 夜间，另加**框选**（只给 PDF）——文件里那句「右轨没有」是早年的，已经改掉了。**框选开着时文字层 `pointer-events: none`**：在页上拖一下本来就是「选字」，两件事抢同一个手势。**目录键就算一条 outline 都没有也要摆**（PDF）——自建目录的入口在里面，见 `src/core/outline.ts`（spec §1.1）
+**PDF / EPUB 的内置查看器**（pdf.js / epub.js，都是动态 import）。纸色和排版要**显式送进 iframe**，`--read-*` 到不了；**阅读方式三档和 txt 共用一个 `settings.mode`**：EPUB 靠 epub.js 的 `flow`/`manager`，PDF 的「下滑」是一叠 canvas + `IntersectionObserver`（**页码要按几何算，不能问观察器**，`docs/lessons.md` 搜「共用的边界画错了」）。进度存 `app_setting` 的 `viewer.<bookId>`，不进 `reading_state`（那边 `chapter_count` 是 0，会显示「读到 12/0」）。⚠️ **窗口不可见时 rAF 一帧都不跑**，这两个库的渲染都挂在 rAF 上——走查连的是后台窗口，所以 `cdp.mjs` 里那句 `setFocusEmulationEnabled` 不能删（`docs/lessons.md` 搜 `rAF`）。⚠️ **右轨是有的**（`.reader-tools`）：加书签 / 书签划线 / 框选（只给 PDF）/ 搜索 / 自动滚 / 朗读 / 评价；**夜间和缩放（PDF）在左轨** `.reader-rail`，和显示设置放一起——文件里那句「右轨没有」是早年的，已经改掉了。**框选开着时文字层 `pointer-events: none`**：在页上拖一下本来就是「选字」，两件事抢同一个手势。**目录键就算一条 outline 都没有也要摆**（PDF）——自建目录的入口在里面，见 `src/core/outline.ts`（spec §1.1）
 
 ### `src/renderer/ReviewCard.tsx`
 
@@ -312,11 +312,11 @@ sed -n '1234,1300p' docs/lessons.md   # 读那一段
 
 `src/core/library-options.ts` 保存浏览器与主进程共用的排序和待办规则，`SORT_KEYS` 仍从同一份排序表生成；渲染进程的值导入走它，筛选 SQL 的解释仍只有 `library.ts` 一处。
 
-分类、标签、筛选、智能书架。⚠️ **`ShelfCounts` 的 `all` 和 `total` 是两回事**：`all` 带着当前筛选（侧栏的数要跟着变），`total` 是整个书库、不受 `scope` 影响。**判断「这个用户到底有没有书」只能用 `total`**——界面上有三处（搜索框、顶栏那排控件、分类那一排）靠它决定自己显不显示，用 `all` 的话「筛出 0 本」会被当成「库是空的」，把取消筛选的入口连同自己一起藏掉，用户只能重启应用（真出过，`library.test.ts` 一条钉着，破坏验过）。`total` 要绕开 `shelfCounts` 里那个 `count()` 闭包，它会把 `scope` 拌进去。另有 `cleanupMissing`（清理失效文件指针，两步确认，有用户数据的书留成「只有记录」）及 `lastread` / `stale` 等排序键（spec §3.1 §7）
+分类、标签、筛选、智能书架。⚠️ **`ShelfCounts` 的 `all` 和 `total` 是两回事**：`all` 带着当前筛选（侧栏的数要跟着变），`total` 是整个书库、不受 `scope` 影响。**判断「这个用户到底有没有书」只能用 `total`**——界面上有好几处（搜索框、顶栏那排控件、分类那一排、维护键那一排、标签那一排）靠它决定自己显不显示，用 `all` 的话「筛出 0 本」会被当成「库是空的」，把取消筛选的入口连同自己一起藏掉，用户只能重启应用（真出过，`library.test.ts` 一条钉着，破坏验过）。`total` 要绕开 `shelfCounts` 里那个 `count()` 闭包，它会把 `scope` 拌进去。另有 `cleanupMissing`（清理失效文件指针，两步确认，有用户数据的书留成「只有记录」）及 `lastread` / `stale` 等排序键（spec §3.1 §7）
 
 ### `src/core/search.ts`
 
-FTS5 全文索引 + 书内搜索（**只管纯文本书**：靠章节表和字节偏移）。⚠️ **一条结果的锚是 `ordinal`——「本节里的第几处」，不是字符偏移**。带偏移跳要在两份文本之间对得上：搜的那份是**文件的字节、逐行解码**，屏幕上那份是**清洗后、剥掉标题、转过繁简的正文**，中间隔着字节↔字符（GBK/UTF-16 下不等，`lessons.md`「偏移量是字节，不是字符」）、净化规则改长度、`chapterBody` 剥标题、繁简字形四道，**每一道都能偏而一句错都不报**。序号是维度为零的：搜法本来就在逐处循环，数一个数即可；界面那边按屏幕上的顺序数到第 n 处（txt 用 `paragraphs.ts` 的 `第n处`，PDF/EPUB 用 `highlight-view.ts` 的 `找第几处`）。⚠️ `ordinal` 是**可选**的：全库那一档走 FTS5 的 `snippet()`，它只回文本不回位置——给不出就照老样子落到节首，别猜。⚠️ **数不到也回 `null`**（`whole` 类净化规则、刚重切过章节、命中跨行都会数不到），落回章首只是「今天的样子」，随便落一处是新添的、看不见的错（spec §7 §6）。⚠️ **「还没有索引」和「没有命中」是两件事**：前者 `searchFullText` 抛错，告诉用户先按书名给一本书建索引；后者是空数组。搜索面板在「书名 / 作者 / 标签 / 短评」那一档零结果时给一条「切到正文内容」的入口（`SearchPanel.tsx`），别再写成一句「没有匹配的书」让人以为书里没有。
+FTS5 全文索引 + 书内搜索（**只管纯文本书**：靠章节表和字节偏移）。⚠️ **一条结果的锚是 `ordinal`——「本节里的第几处」，不是字符偏移**。带偏移跳要在两份文本之间对得上：搜的那份是**文件的字节、逐行解码**，屏幕上那份是**清洗后、剥掉标题、转过繁简的正文**，中间隔着字节↔字符（GBK/UTF-16 下不等，`lessons.md`「偏移量是字节，不是字符」）、净化规则改长度、`chapterBody` 剥标题、繁简字形四道，**每一道都能偏而一句错都不报**。序号是维度为零的：搜法本来就在逐处循环，数一个数即可；界面那边按屏幕上的顺序数到第 n 处（txt 用 `paragraphs.ts` 的 `第n处`，PDF/EPUB 用 `highlight-view.ts` 的 `找第几处`）。⚠️ `ordinal` 是**可选**的：全库那一档只 select 回 `chapter_fts` 的 `content` 原文，片段由 `snippet.ts` 的 `makeSnippet` 在 JS 里拼（格式对齐 FTS5 的 `snippet()`，而 FTS5 那个函数这里一个都没调），拿不到位置就照老样子落到节首，别猜。⚠️ **数不到也回 `null`**（`whole` 类净化规则、刚重切过章节、命中跨行都会数不到），落回章首只是「今天的样子」，随便落一处是新添的、看不见的错（spec §7 §6）。⚠️ **「还没有索引」和「没有命中」是两件事**：前者 `searchFullText` 抛错，告诉用户先按书名给一本书建索引；后者是空数组。搜索面板在「书名 / 作者 / 标签 / 短评」那一档零结果时给一条「切到正文内容」的入口（`SearchPanel.tsx`），别再写成一句「没有匹配的书」让人以为书里没有。
 
 ### `src/core/snippet.ts`
 
@@ -406,11 +406,11 @@ React 界面：侧栏 + 封面墙 + 阅读器（spec §6 等）
 
 **这里不记 rpc 有几个**——原来写的是「当时 121 个可用（这个数一直在长，别照抄）」，**一句「别照抄」自己带着一个会过期的数**，而它当场就过期了（同本文件开头那段警告自己栓过的那一次）。要准数就 `node scripts/counts.mjs`：它按 `rpc.ts` 和 `main.ts` 两张表去重数（`font.list` 在两边都有、以后者为准）。
 
-## 依赖：runtime 只有一个，而且不是原生模块
+## 依赖：runtime 只有两个，而且都不是原生模块
 
-**`opencc-js` 是唯一的运行时依赖**——繁简转换，词组级，单字映射表做不到「头发→頭髮 / 发现→發現」这种区分，而主进程真的要 require 它。
+**`opencc-js`**（繁简转换，词组级，单字映射表做不到「头发→頭髮 / 发现→發現」这种区分，主进程真的要 require 它）和 **`electron-updater`**（应用内更新，主进程 import；CommonJS 包，只能以 `node_modules` 的形式跟包走）是仅有的两个运行时依赖——`electron-builder.yml` 也是按这份 dependencies 算该带哪些包的。
 
-`react` / `react-dom` 刻意放在 **devDependencies**：它们只在渲染进程用，已经被 Vite 编进 `dist/`，放 dependencies 只会让安装包白白变大。其余开发依赖是 `electron` / `vite` / `typescript` / `electron-builder` / `@types/*`。
+`react` / `react-dom` 刻意放在 **devDependencies**：它们只在渲染进程用，已经被 Vite 编进 `dist/`，放 dependencies 只会让安装包白白变大。其余开发依赖是 `electron` / `vite` / `typescript` / `electron-builder` / `@vitejs/plugin-react` / `@types/*`，外加两个被 Vite 动态 import 编进 `dist/` 的查看器库 `pdfjs-dist` / `epubjs`，以及只在 `scripts/verify-release.mjs` 和一个测试里用的 `js-yaml`。
 
 **其余全部用 Node 自带的**，每一条都是实测后的选择，别"顺手"换成第三方库：
 
@@ -448,8 +448,8 @@ React 界面：侧栏 + 封面墙 + 阅读器（spec §6 等）
 - `dup-decls.mjs`——同名的第二份声明（渲染进程 vs core、core 内部、rpc 返回类型）。
 - `cond-groups.mjs`——筛选编辑器「有哪些条件」只许一份说法：`CategoryDialog`导出的 `COND_GROUPS` 对上屏上真摆的行。**原来两处各写一份、写得不一样，新加的「字数」两边都没提**。
 - `hardcoded-keys.mjs`——用户看得见的文案里写死的按键名。⚠️ **一条修过一次的判据，另一份实现不会自己跟上**：`Reader.tsx` 当年把「（T）（←）（B）」改成 `键(...)`，`FileViewer.tsx` 那几处和两侧的「（空格）」漏了一整轮才被抓到。`Esc` 是有意例外，理由写在脚本顶部。
-- `key-actions.mjs`——**快捷键对账：表上写了的动作，两个阅读界面都得真认**。`ACTION_NAMES` 是唯一那份清单。这一条形成的原因是实测：`toc` / `bookmark` / `search` 三个动作在 txt 里都管用、在 PDF 和 EPUB 查看器里一个都没接，而设置那张表七行全给了「改」「还原」，按下去什么都不发生而且一句错都不报。**有绑定不等于有实现**。豁免必须带一句能在源码里搜到的理由，理由飘了就报。
-- `cjk-join.mjs`——**中文句子不许跨行折**：JSX 把同一个元素里两行文本用**一个空格**连起来，英文里天经地义，中文句子里凭空多一道缝（`…只管书架外观，␣以及字体…`），而 `audit.mjs` 那八条版面判据一条都不响。诱饵是「两个中文 prop 各占一行」（`能改正文` / `模式={[…]}`）——那不是文本节点，并起来会造出一个不存在的 prop。⚠️ **那张「全角标点」表是逐个补齐的，补的时候漏过破折号**：`——` 本来漏着，于是「上一行以 `——` 收尾、下一行接中文」整整六处上屏文案一直多一个半角空格，而守卫是绿的——**破折号和逗号句号是同一性质（间距本来就在字身里），少收一个就是下一次再被某一个字单独咬一遍**。现在连 `…` `》` `”’` 一起收了，每个字各有一条自检夹具钉着。
+- `key-actions.mjs`——**快捷键对账：表上写了的动作，两个阅读界面都得真认**。`ACTION_NAMES` 是唯一那份清单。这一条形成的原因是实测：`toc` / `bookmark` / `search` 三个动作在 txt 里都管用、在 PDF 和 EPUB 查看器里一个都没接，而设置那张表七行全给了「改」「还原」，按下去什么都不发生而且一句错都不报。**有绑定不等于有实现**。脚本没有豁免机制：少一个动作就红，要放过一个动作得先改判据本身。
+- `cjk-join.mjs`——**中文句子不许跨行折**：JSX 把同一个元素里两行文本用**一个空格**连起来，英文里天经地义，中文句子里凭空多一道缝（`…只管书架外观，␣以及字体…`），而 `audit.mjs` 那八条版面判据一条都不响。诱饵是「两个中文 prop 各占一行」（`能改正文` / `模式={[…]}`）——那不是文本节点，并起来会造出一个不存在的 prop。⚠️ **那张「全角标点」表是逐个补齐的，补的时候漏过破折号**：`——` 本来漏着，于是「上一行以 `——` 收尾、下一行接中文」整整六处上屏文案一直多一个半角空格，而守卫是绿的——**破折号和逗号句号是同一性质（间距本来就在字身里），少收一个就是下一次再被某一个字单独咬一遍**。现在连 `…` `》` `”’` 一起收了，破折号 / 书名号 / 省略号 / 右引号各有一条自检夹具钉着。
 - `lessons-refs.mjs`——`docs/lessons.md` 里那句「本文件」**不许指向 `AGENTS.md`**。改口的规则见那份开头的约定。
 
 **「漏进界面的 markdown 星号」不在这一组**，它判据硬、结果二值，所以进了 `npm test`（`src/renderer/no-literal-markdown.test.ts`）。也**不含 `scripts/ui-check/` 那几个**——它们要一个跑着的应用，见后面「走查工具已经有了」那节。
@@ -486,7 +486,7 @@ npx install-electron            # 或 node node_modules/electron/install.js
 
 1. **不用 `iconv-lite`。** Node 自带 ICU 的 `TextDecoder` 已经能解 gbk / gb18030 /big5 / utf-16，四种都实测过。少一个依赖，打包也少一份事。
 2. **只留 `gb18030`，不分 `gbk`。** gb18030 是 gbk 的超集，用它解 gbk 内容结果完全一致，分两档只是多一个永远选不中的分支。
-3. **不用 `better-sqlite3`，用 Node 自带的 `node:sqlite`。** Electron 40+ 直接自带 Node 24（45 稳定版是 24.22.0），38/39 是 22.22，都 ≥ 22.5，这个模块全都有（查的是 `releases.electronjs.org/releases.json`）。于是原生模块、`@electron/rebuild`、`asarUnpack` 整条链都不需要。代价是它会打一行 ExperimentalWarning。⚠️ **Electron 45 有一条会咬到预加载脚本的破坏性变更**：沙箱化的 preload 里 **`Buffer` / `events` / `timers` / `url` / `setImmediate` 没有了**（`sandbox` 默认就是开的，而 preload 默认是沙箱里的）。本项目的 `preload.cjs` 只用 `contextBridge` / `ipcRenderer` / `webUtils`（`webUtils.getPathForFile` 是 Electron 32 起的那条路），**不碰上面任何一个**——升之前核过这一条。
+3. **不用 `better-sqlite3`，用 Node 自带的 `node:sqlite`。** Electron 40+ 直接自带 Node 24（本机 45.6.1 里是 24.23.0，`process.versions.node` 一问就知道），38/39 是 22.22，都 ≥ 22.5，这个模块全都有（查的是 `releases.electronjs.org/releases.json`）。于是原生模块、`@electron/rebuild`、`asarUnpack` 整条链都不需要。代价是它会打一行 ExperimentalWarning。⚠️ **Electron 45 有一条会咬到预加载脚本的破坏性变更**：沙箱化的 preload 里 **`Buffer` / `events` / `timers` / `url` / `setImmediate` 没有了**（`sandbox` 默认就是开的，而 preload 默认是沙箱里的）。本项目的 `preload.cjs` 只用 `contextBridge` / `ipcRenderer` / `webUtils`（`webUtils.getPathForFile` 是 Electron 32 起的那条路），**不碰上面任何一个**——升之前核过这一条。
 
 ## ⚠️ 只读连接的选项名是 `readOnly`，大写 O
 
@@ -518,7 +518,7 @@ curl -s https://releases.electronjs.org/releases.json   # 每个大版本自带�
 
 ⚠️ **小版本更要跟。** 修的常常正好在这个应用的主路径上：`contextBridge` 传对象时属性 getter 抛的异常**被吞掉**（整条 IPC 都走它）、CDP 的 device metrics override 在调试端断开后永久残留（`audit.mjs` 干的就是这件事）、Windows 关机时 V8 延迟任务导致的崩溃。升级前扫一眼 release notes 有没有碰这三样。
 
-主进程只 import 了 `app / BrowserWindow / dialog / globalShortcut / ipcMain / Menu / protocol / shell`，**一个废弃 API 都没有**：没有 `@electron/remote`、没有 `enableRemoteModule`，两个 `BrowserWindow` 都是 `contextIsolation: true` + `nodeIntegration: false`，抓封面那个隐藏窗口还额外上了 `sandbox: true` + `setWindowOpenHandler` 拒绝 + `setPermissionRequestHandler` 拒绝。删文件走的是 `shell.trashItem`（现代写法，不是早年的 `shell.moveItemToTrash`）。**改主进程时守住这条**。
+主进程只 import 了 `app / BrowserWindow / dialog / globalShortcut / ipcMain / Menu / protocol / shell / powerMonitor`（最后一个在 `reading-activity.ts`，判锁屏与挂起），**一个废弃 API 都没有**：没有 `@electron/remote`、没有 `enableRemoteModule`，两个 `BrowserWindow` 都是 `contextIsolation: true` + `nodeIntegration: false` + `sandbox: true`，也都拒了 `window.open` 和全部权限请求（主窗口把外链交给系统浏览器，隐藏窗口一律拒绝）。删文件走的是 `shell.trashItem`（现代写法，不是早年的 `shell.moveItemToTrash`）。**改主进程时守住这条**。
 
 ### 两个静默失效的坑（拼错不报错，只是保证没了）
 
@@ -532,7 +532,7 @@ curl -s https://releases.electronjs.org/releases.json   # 每个大版本自带�
 |---|---|
 | `RegExp.escape`（Node 24 有） | `legado.ts` 那处手写转义**不能换**：它连空格都会转成 `\xNN` 这种十六进制。而那个字符串是**存进 `clean_rule.pattern`、还要显示在规则编辑器里给人看的**，换过去等于让用户看到一串十六进制 |
 | `node:sqlite` 的 `backup()` | 我们的备份是**逻辑导出**（读行写 JSON，见 `backup.ts` 顶部），不是复制库文件，用不上。真正复制文件的只有搬家那次，它需要的是 `wal_checkpoint(TRUNCATE)` 再搬主库，不是 backup |
-| `node:sqlite` 的 `setAuthorizer()` | 只读保证已经由 `readOnly: true` 的连接给了，再加一层是给一个已经成立的结论加机械。而且它离「关键字黑名单」很近，本文件明确反对那条路 |
+| `node:sqlite` 的 `setAuthorizer()` | **已经用上了，但只给 `/api/query`**（`api.ts` 那个 `readOnly` 连接）：只放行 SELECT/READ/FUNCTION/RECURSIVE 和少数 PRAGMA，挡住 `attach`、`pragma` 写这类「只读连接仍能做」的动作。它不替代 `readOnly: true`，是补在它上面的一层，不是关键字黑名单 |
 | Electron 的 `net.fetch` | 比全局 `fetch` 多的是走 Chromium 的网络栈（系统代理、证书）。现在探活和抓封面用的是全局 `fetch`，而且 `links.ts` 靠注入 `fetchImpl` 才测得了。真有人在代理后面用不了再换，那时是个需求，现在是个改动 |
 
 ## ⚠️ 源码里别放裸控制字符——文件会从所有 grep 里静默消失
@@ -556,7 +556,7 @@ curl -s https://releases.electronjs.org/releases.json   # 每个大版本自带�
    - **删除重复文件**（用户后加的要求，破了 spec §0.1 原本的「删除永远不做」）。破例之后安全阀比重命名还严，改这块前先读 `src/core/deletion.ts` 顶部那段：**默认一律 `shell.trashItem` 送系统回收站，绝不真删**——这一条才是让整件事风险可控的根本原因，删错了还能拖回来。⚠️ **有一条退路，而它也不是真删**：网络共享上根本没有回收站（实测 `shell.trashItem` 抛 `Failed to perform delete operation`），失败之后界面上会多出一个键，用户再点一次才会把文件**挪进应用自己的暂存区**（`userData/quarantine`，30 天没人动才清掉）。字节还在磁盘上、还拿得回来，所以这条铁律是**多了一个「送去哪儿」，不是被破了**。**默认那条路一个字节都不动**：不给暂存目录就照旧记成失败。另外只删「磁盘上确实还留着同一本书的另一个文件」的那些——判据分两档（内容完全相同 / 同名同作者的另一个版本），一律 `stat` 逐个确认副本真在。⚠️ **界面上那个分档不是 `DeleteCheck.identical` 给的**（这里原来这么写，是错的）：`deletion.ts` 顶上明写着 `identical` 和 `survivors` **没有被渲染进程读，这是对的，别去「修」**——界面确实在分档，数据来自 `versions.ts` 的 `listGroups` 给的 `exactDuplicate`，因为「重复的书」是一组一组摆的。详见 `docs/lessons.md`「删除的判据一度严到一次都触发不了」那节；文件进了回收站**之后**才动数据库记录（反过来会留下「记录没了文件还在」，下次扫描又收一遍）。两者共用 `rename.enabled` 这一个总开关，关掉后外部接口调用也一并拒绝。
    移动仍然不做——**除了上面那个暂存区**，而它搬的是「用户已经点头要删的那一份」，不是背着用户整理书库。
 2. **不存正文。** 数据库只存元数据和 `(offset, length)` 章节索引，正文永远按偏移量从原 txt 读。任何「顺手把正文缓存一份」的想法，先回去改 spec 再说。
-以及 **`app_setting` 里按 id 命名的设置**：`viewer.<bookId>`（PDF / EPUB 读到第几页）、`outline.<bookId>`（用户自己给没有目录的 PDF 加的那份目录）、`convert.book.<bookId>`（这本书的繁简转换模式）。
+3. **这几样用户数据重扫恢复不了**：`reading_state`（进度、评分短评）、`bookmark`、`highlight`（划线与笔记）、`rename_log`，还有 **`app_setting` 里按 id 命名的设置**：`viewer.<bookId>`（PDF / EPUB 读到第几页）、`outline.<bookId>`（用户自己给没有目录的 PDF 加的那份目录）、`convert.book.<bookId>`（这本书的繁简转换模式）。动它们的 schema 必须写迁移，别指望重扫兜底。
 
    ⚠️ **这句话栽过五次，一次比一次隐蔽——所以判据必须写成问句，不是清单。**
 
@@ -566,7 +566,6 @@ curl -s https://releases.electronjs.org/releases.json   # 每个大版本自带�
 
    ⚠️ **第三行已经来了**：`convert.book.<bookId>`（这本书的繁简转换模式，迁移 26）。**五处都跟上了**——`versions.ts` 的前缀循环、`backup.ts` 的 `convertMode`、`db.ts` 迁移 26 的删书触发器（删书时清掉那一行），以及那两份「什么算用户自己的东西」（`deletion.ts` 的「删了会丢什么」清单、`library.ts` 的孤儿判据，2026-10-19 补的：它是用户给这本书选的显示模式，**重扫恢复不了**——`book.id` 变了旧键就失效；应用靠 `convert.ts` 的 `bookConvertMode` 取它，这正是上面那句问话问的那件事）。⚠️ **它问的是「模式是不是真的开着」，不是「那行在不在」**——`off` 也会在库里留一行，判错了会把早就改回「原文」的书也算成有数据。
 
-⚠️ **它不是唯一的一处**：第三行 `convert.book.` 当初就只改了它、漏了另外两处（2026-10-19 补齐了，见上面那条）。
 4. **应用本体不接 AI。** 摘要、前情回顾、人物关系、自动打标签一律不实现。§13 的维护接口不算——那是把数据暴露给外部工具，应用自己不调用任何模型。
 
 ## 文档和注释里不写具体书名
@@ -580,7 +579,7 @@ curl -s https://releases.electronjs.org/releases.json   # 每个大版本自带�
 ### 用户在这里会让你做的三类事
 
 1. **分析** —— 「哪些书加进来就没读过」「弃坑的都是什么类型」「字数最多的十本」。走 `POST /api/query`，或应用没开时直接只读查库。
-2. **整理** —— 批量打标签、归类、补元数据。纯数据字段，两条路都行。⚠️ **「归类」有两套，别弄混**：界面上那个「分类」走的是 `shelf.*`（智能书架＝一个名字 + 一条筛选规则，**存规则不存结果**）；而 `category.*` 那几个方法和 `category` 表是**另一套**——把书归到一个分类名下，**界面上一处都不显示**（只有 `enrich` 在写、备份带着它、导出的 CSV 里有一列）。拿 `category.assign` 归完类，用户在应用里什么都看不到。要让用户看见就建智能书架。
+2. **整理** —— 批量打标签、归类、补元数据。纯数据字段，两条路都行。⚠️ **「归类」有两套，别弄混**：界面上那个「分类」走的是 `shelf.*`（智能书架＝一个名字 + 一条筛选规则，**存规则不存结果**）；而 `category.*` 那几个方法和 `category` 表是**另一套**——把书归到一个分类名下，**界面上一处都不显示**（写入口只有 `category.add` / `category.remove` / `category.assign` 和 `enrich`，备份带着它、导出的 CSV 里有一列）。拿 `category.assign` 归完类，用户在应用里什么都看不到。要让用户看见就建智能书架。
 3. **批量文件操作** —— 按模板重命名。**必须**应用开着走 rpc。
 
 **第 3 类要特别克制**：那是真的在改用户磁盘上的文件。spec §3.3 的安全阀（预览表格、冲突标红、超 50 个二次确认、可撤销）一条都不能省，**即使用户说「直接改吧不用看了」**——`rename_log` 只保留最近 20 批可撤销，改错了超出这个窗口就找不回来。执行前把预览表格摆出来让用户过目，是这个功能的一部分，不是客套。
@@ -651,7 +650,7 @@ spec §12 定的，这里只列会咬人的几条：
 两处故意不一样：
 
 1. **卷/集/部/篇不进章节量词 `UNIT`。** legado 把它们和「章」并在一起收，因为它没有独立的卷概念；我们有 `VOLUME_RULES` 和两级目录，照抄会让「第一卷 少年游」被切成一章，两级目录当场塌成一级。
-2. **legado 让用户手选规则，我们靠 `scoreRule` 自动选。** 它那些宽松规则搬过来会在真实书库上撞出假标题，所以三条各配了一个 `refine` 判据：`title-num` → `sameStem`（书名部分必须一致，否则《示例书甲》11.3 MB 被切成 34 个「水元素1」「风元素3」——那是正文里的属性面板）；`num-sep` → `ascendingRun`（序号必须递增，否则《示例书乙》切出「2.85亿海外开幕」）；`standard` → `needsNumbered`（光有序章/番外/后记不算章节结构，《示例书丙》2.1 MB 只匹配到 13 条「番外：」就把整本切歪了）。
+2. **legado 让用户手选规则，我们靠 `scoreRule` 自动选。** 它那些宽松规则搬过来会在真实书库上撞出假标题，所以三条各配了一个 `refine` 判据：`title-num` → `sameStem`（书名部分必须一致，否则《示例书甲》11.3 MB 被切成 34 个「水元素1」「风元素3」——那是正文里的属性面板）；`num-sep` → `mostlyAscending`（多数命中要递增，否则《示例书乙》切出「2.85亿海外开幕」）、`bare-number` → `ascendingRun`（多组编号必须连成一条递增链）；`standard` → `needsNumbered`（光有序章/番外/后记不算章节结构，《示例书丙》2.1 MB 只匹配到 13 条「番外：」就把整本切歪了）。
 
 另外两条也是从 legado 的 `TextFile.kt` 搬来的，都在防「正文看不见」：
 
@@ -703,7 +702,7 @@ node scripts/dup-decls.mjs           # 同名的第二份声明（渲染进程 v
 node scripts/integrity.mjs            # 真实库上找自相矛盾的记录（只读，默认 %APPDATA%/shuzhai）
 
 # 封面抓取对着真实站点验一遍。**要应用开着**，而且真的出网，所以也进不了 CI。
-# ⚠️ **必须逐个源看**：整条链是 起点 → 书旗 → 豆瓣 的 fallback，
+# ⚠️ **必须逐个源看**：整条链是 起点 → 书旗 →（用户自定义源）→ 豆瓣 的 fallback，
 # 只看整条链的话「起点坏了会被书旗接住，一路绿灯，而命中率已经悄悄掉了一截」。
 node scripts/verify-cover-fetch.mjs
 
@@ -791,7 +790,7 @@ node scripts/ui-check/resume.mjs     # 端到端：继续阅读浮钮（悬停�
 - **YAML 块标量里不能放注释行。** `files: |` 里的 `#` 行是**内容**：action-gh-release 拿每一行当 glob 模式去匹配，匹配不到就按 `fail_on_unmatched_files` 把这一步打挂，release 根本建不出来。（2026-10-20 那次把 `latest.yml` 与 blockmap 加进上传清单时，注释就写进了块标量里——下一次发版会当场炸。）
 - 改过这个 workflow 或打包链之后，先用 `workflow_dispatch` 跑一次试包。来源证明和 GitHub Release 只由 tag push 触发。
 
-写它时撞的三个坑还记在 `release.yml` 头注释里，别再踩：PowerShell here-string 与 YAML 块标量互斥、`Get-ChildItem release -Include` 不带 `\*` 返回 0 个、通配符不给外部命令展开。
+写它时撞的三个坑，别再踩（`release.yml` 头注释现在只记了 `npm ci` 与 Electron 运行时那条，这三条留在这里）：PowerShell here-string 与 YAML 块标量互斥、`Get-ChildItem release -Include` 不带 `\*` 返回 0 个、通配符不给外部命令展开。
 
 ## 仓库
 

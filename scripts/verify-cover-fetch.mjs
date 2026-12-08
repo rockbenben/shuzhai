@@ -32,7 +32,7 @@ const down = checks.filter((c) => !c.ok);
 if (down.length) {
   console.log(`\n  ${down.map((c) => c.label).join('、')} 有问题。`);
   console.log('  「提取不到候选」→ 先隔一小时再跑一次排除限流，还是 0 就是选择器该修了');
-  console.log('  （解析函数在 src/core/cover-source.ts，各自有 fixture 测试可以对照）');
+  console.log('  （解析函数在 src/core/site-adapters.ts，各自有 fixture 测试可以对照）');
 }
 
 console.log('\n── 2. 整条链 ──');

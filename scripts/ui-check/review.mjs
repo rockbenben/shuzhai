@@ -45,7 +45,7 @@ const until = async (expr, ms = 9000) => {
 
 /** 切到侧栏某一档（低频那几档收在「更多」里，它会先展开） */
 const 切到 = 切档(ev, until);
-/** 点侧栏底部的某个管理工具（低频那九个收在「更多工具」里） */
+/** 点侧栏底部的某个管理工具（低频那几个收在「更多工具」里，名单见 `cdp.mjs`） */
 const 开工具了 = 开工具(ev, until);
 
 const step = (name, ok, detail = '') => {

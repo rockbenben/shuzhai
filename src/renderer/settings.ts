@@ -34,7 +34,7 @@ export const wantsDark = (a: Appearance): boolean =>
 /**
  * 滚动用不用平滑动画。**系统开了「减少动态效果」就直接跳过去。**
  *
- * 这个应用的动效总共只有四处，全在阅读器上：跳到某一段、「顶部」、「底部」，
+ * 这个应用的动效总共只有四处：跳到某一段、「顶部」、「底部」（都在阅读器），
  * 加上翻页模式那条 `transform` 过渡（那条在 CSS 里另有一条 media 挡着）。
  * 别看数量少——**这是个长文阅读应用**，前庭敏感的人正是长时间盯着正文的那批；
  * 而「底部」在一本几十 MB 的书上是一次横扫整章的动画。
@@ -42,7 +42,7 @@ export const wantsDark = (a: Appearance): boolean =>
  * ⚠️ **自动滚动不在这条规矩里**：那是用户自己按下去的功能，本体就是匀速移动，
  * 关掉它等于把功能关掉（同视频播放器不因为这条就不许播）。
  *
- * 一处判断三处用——三个调用点各写一遍 matchMedia 就是抄第三份。
+ * 一处判断四处用（阅读器三处 + 卡片上那个评价浮层）——各写一遍 matchMedia 就是抄第二份。
  */
 export const 滚动方式 = (): ScrollBehavior =>
   matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
@@ -173,7 +173,7 @@ export function isNightTheme(theme: ThemeId): boolean {
 export interface ReadSettings {
   /** 存档版本，见 SCHEMA。**改默认值时要 +1**，否则老用户拿不到新默认 */
   v: number;
-  /** 应用外观：亮 / 暗。**只有它影响书架、侧栏、对话框** */
+  /** 应用外观：亮 / 暗 / 跟随系统（`auto`）。**只有它影响书架、侧栏、对话框** */
   appearance: Appearance;
   /** 阅读纸色。**只影响正文那一栏和阅读器**，不染到应用其余部分 */
   theme: ThemeId;
@@ -350,7 +350,7 @@ export function applySettings(s: ReadSettings): void {
 
 /**
  * 可选的正文字体。**全是 Windows 自带的**，不下载任何字体文件——
- * 这个应用只有一个运行时依赖，不会为了字体破例。
+ * 这个应用的运行时依赖只有两个（`opencc-js` 和 `electron-updater`），不会为了字体破例。
  *
  * 每条都写了两个名字：中文名给中文系统，英文名给英文版 Windows，
  * 只写一个的话在另一种系统上会静默回落到默认字体。

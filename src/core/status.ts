@@ -113,7 +113,7 @@ export interface BulkStatusResult {
  * 对八千本的库等于没有入口。批量打标签早就走「整个筛选结果」了
  * （`tagBooksByFilter`），这里照它的路子来，不另起一套。
  *
- * ⚠️ **「已读完」的书批量一律不动**，就算目标状态不是它。两个理由，都硬：
+ * ⚠️ **「已读完」的书批量一律不动**，就算目标状态不是它。三个理由，都硬：
  *
  *   1. `finished → reading` 在 `setStatus` 里会**清零 `chapter_idx` 并记一次重读**——
  *      那是铁律 3 的数据，重扫恢复不了。一次批量能把几百本的进度抹掉。
@@ -183,7 +183,7 @@ export function setStatusByFilter(
  * 那批恰恰是 `kept`，一本都不会变。于是「会被改的书」列出来的正好是**不会**改的，
  * 按钮上还写着「（153 本）」，点完结果卡说「已把 0 本标成…」。
  * 预览是这个弹窗唯一的安全阀，展示操作的补集比没有预览更糟
- * （同 AGENTS.md「预览表只列会变的那些」）。
+ * （同 `docs/lessons.md`「预览表只列会变的那些」那条判据）。
  */
 export function planStatusByFilter(
   db: DatabaseSync,
@@ -251,9 +251,9 @@ function pick(db: DatabaseSync, filter: Filter, status: ReadingStatus):
  * 而这是回滚。语句提到循环外面——八千本时 `prepare` 一次和八千次差着量级。
  */
 /*
- * ── 阅读状态的字段判据，**三处共用一份** ──────────────
+ * ── 阅读状态的字段判据，**两处共用一份** ──────────────
  *
- * 往 `reading_state` 写的门不止一扇：前门 `setStatus`（逐字段校验过）、
+ * 往 `reading_state` 写的门不止一扇：前门 `setStatus`（自己逐字段校验）、
  * 恢复备份、还有**撤销**。后两扇原来都是把调用方给的值直接写进去——
  * 实测 `reading.restoreStatus` 收下了 `status: '乱写的状态'`、`percent: 500`、
  * `chapter_idx: -5`，还回一句 `{restored: 1}`。而这两扇门都对外开放（§13）。

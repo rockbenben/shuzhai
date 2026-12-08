@@ -32,7 +32,7 @@ const API_HEADER = 'x-api';
 export type RpcMethods = Record<string, (params: unknown) => unknown>;
 
 export interface ApiOptions {
-  /** 只读连接，`/api/query` 专用。写操作由 SQLite 自己挡掉 */
+  /** 只读连接，`/api/query` 和 `/api/stats` 共用。写操作由 SQLite 自己挡掉 */
   readonlyDb: DatabaseSync;
   rpc: RpcMethods;
 }
@@ -183,7 +183,7 @@ export function createApiServer(opts: ApiOptions): Server {
         }
 
         if (method === 'POST') {
-          // 见文件头：这一行是挡浏览器跨站的全部依仗
+          // 见文件头：自定义头是挡浏览器跨站的主要依仗；上面还有一道 Origin 比对
           if (!req.headers[API_HEADER]) {
             return send(res, 403, { error: `POST 需要带 ${API_HEADER} 请求头` });
           }

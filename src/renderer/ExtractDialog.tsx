@@ -79,7 +79,7 @@ export function ExtractDialog({ bookIds, onClose }: Props) {
    * 既翻不动，也把真正要核对的那几行埋了。预览的职责是「让我看清楚要改什么」。
    *
    * 上限 300 行：真有几千本要改时，表格本身会先卡死。剩下的照样会应用，
-   * 所以**必须把「没列出来」这件事说出来**（AGENTS.md：静默截断读起来像「全在这儿了」）。
+   * 所以**必须把「没列出来」这件事说出来**——截断而不说，读起来就像「全在这儿了」。
    */
   const LIST_MAX = 300;
   const shown = rows?.filter((r) => r.changed).slice(0, LIST_MAX) ?? [];

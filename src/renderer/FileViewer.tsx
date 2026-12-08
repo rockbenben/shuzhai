@@ -67,8 +67,8 @@ import type { FontFile } from './Settings.tsx';
  *
  * ⚠️ **它不是 `Reader.tsx` 的扩展，是另一个东西。** 那边整套（按字节偏移定点读、
  * `(offset, length)` 章节索引、编码探测、正文净化、繁简、划线、书签、朗读）
- * 全建立在 txt 上，对 PDF / EPUB **一条都不成立**。所以这里只有最基本的三件事：
- * 翻页、缩放、记住读到哪儿。
+ * 全建立在 txt 的字节上，对 PDF / EPUB 一条都不成立；划线、书签、朗读、搜索是
+ * **另起一套实现**做成的同一件事。这里的底色是三件事：翻页、缩放、记住读到哪儿。
  *
  * 两条不能破的：
  *
@@ -191,7 +191,8 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
   };
   const { reviewing, setReviewing, askReview, openReview, closeReview } = useReview(bookId);
   /**
-   * **EPUB 的目录。** PDF 没有，永远是空数组——右轨那个键也就不出现。
+   * **目录。** EPUB 走它自己的 nav，PDF 把 `getOutline()` 摊平塞进同一份；
+   * 一条 outline 都没有时 PDF 这里是空数组，而目录键照旧摆（自建目录的入口）。
    *
    * 原来这个查看器一个目录都没有：一本一百节的 EPUB，唯一的走法是
    * 「下一页」点一百下。而 txt 阅读器有目录、legado 也有——
@@ -2548,8 +2549,8 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
      * 于是两条轨贴着正文栏那套定位、以及壳的配色全都直接生效。⚠️ 但**书本身不在壳里**——EPUB 的正文在 iframe 里、PDF 在 canvas 上，`--read-*` 到不了，纸色要单独送进去（见下面 themes.override 那段）。
      *
      * ⚠️ **这里原来写着「右轨没有」，而那句话早就不成立了。**
-     * 它列的那七个键（加书签 / 搜索 / 书签划线 / 自动滚 / 朗读）**现在一个不少地在右轨上**
-     * （`.reader-tools`，就在这个文件下面），另外还多了评价、缩放和**框选**。
+     * 它列的键（加书签 / 书签划线 / 框选 / 搜索 / 自动滚 / 朗读 / 评价）**现在一个不少地在右轨上**
+     * （`.reader-tools`，就在这个文件下面）；缩放是 PDF 专属，在左轨。
      * 当初那句话错在把「实现方式不同」当成了「功能不成立」：书签、划线、搜索
      * 对 PDF / EPUB 都成立，只是位置不一样（页码 / CFI / 矩形，见 `pdf-text.ts` 顶上）。
      * **真不成立的只有一样**：按字节偏移那一套（全库正文索引），
@@ -2672,8 +2673,8 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
             于是「评价」「夜间」和「上一页」并排——一个是随手标一下，一个是每分钟按几十次。 */}
         <nav className="reader-rail" aria-label="阅读导航与显示" ref={左轨}>
           <button onClick={onExit} title="回书架（Esc）">{ICO.back}<span>书架</span></button>
-          {/* **只有真取到目录才摆这个键**：PDF 没有 nav，摆一个点开是空的抽屉
-              比不摆更糟（本仓库那条老规矩） */}
+          {/* **EPUB 要真取到目录才摆这个键**：摆一个点开是空的抽屉比不摆更糟；
+              PDF 一律摆——自建目录的入口在里面（`有目录入口` 那个判据） */}
           {/* 两轨现在共用一份状态配方，「开着」只认 `aria-current`（整格填充）。
               原来这里是两套：左轨认 `aria-current` 只改字色、右轨认 `.on` 才填充，
               而 `.on` 写在左轨上什么都不做。 */}

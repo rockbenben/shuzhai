@@ -31,7 +31,8 @@ import { convertText, bookConvertMode } from './convert.ts';
  * 起因是实测：把一本书的 txt 删掉再点开它，用户看到的是一句
  * `ENOENT: no such file or directory, open '<一长条绝对路径>'`——
  * 英文 errno 加一条长路径，**而且没有一个字说该怎么办**。
- * 这正是 AGENTS.md 里 `root.remove` 那节警告过的形状（「点开才报 ENOENT」）：
+ * 这正是 `docs/lessons.md`「`root.remove` 会留下谁也管不到的孤儿记录」那节
+ * 警告过的形状（「点开才报 ENOENT」）：
  * 当时补的出路是 `library.repair`，但没人告诉用户它在界面上叫什么。
  *
  * 认不出的错码原样往外抛——**编不出人话的时候，原文比瞎猜的解释有用**。

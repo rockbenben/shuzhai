@@ -1,4 +1,6 @@
-// 渲染进程调主进程的唯一通道。preload 只暴露了 novel.rpc，方法表在 src/main/rpc.ts。
+// 渲染进程调主进程的唯一通道。preload 只暴露 novel.* 那几个白名单成员（`rpc` 是主力，
+// 另有 `readingActivity` / `pathForFile` / `applyLiveSettings` 和三个事件转发器），
+// 方法表在 src/main/rpc.ts。
 
 import type { ScanProgress } from '../core/scan.ts';
 

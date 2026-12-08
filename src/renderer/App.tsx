@@ -540,16 +540,11 @@ export function App() {
   const [pickedTags, setPickedTags] = useState<number[]>([]);
   /** 标签那块摊开没有。默认收起；有生效标签时折叠是允许的（开关自己显示选中态） */
   const [tagBarOpen, setTagBarOpen] = useState(false);
-  /**
-   * 「几星以上」。null = 不限。
-   *
-   * `Filter.minRating` 在 core 里一直实现着、校验着、也有测试，
-   * **而界面上没有任何入口**——和当年 `tag.add` 那个「能筛不能建」的死循环
-   * 是同一个形状，只是反过来：能存不能筛。
-   * 按评分排序（`ORDER.rating`）不能替代它：排序只是把高分放前面，
-   * 挡不住「玄幻 + 4 星以上」这种问法。
+  /*
+   * `minRating` 不是书架上的独立开关，而是**分类规则里的一个字段**（见 `cats`），
+   * 入口在 `CategoryDialog` 那排评分芯片。按评分排序（`ORDER.rating`）替代不了它：
+   * 排序只是把高分放前面，挡不住「玄幻 + 4 星以上」这种问法。
    */
-  // `minRating` 不再是一个独立开关——它是分类规则里的一个字段（见 `cats`）
   const [dialog, setDialog] = useState<
     'settings' | 'clean' | 'search' | 'notes' | 'readingStats' | 'versions' | 'backup' | 'extract' | 'dirs' | 'batchTag' | 'batchStatus' | 'tags' | 'keywords' | 'addBook' | 'exportMeta' | null
   >(null);

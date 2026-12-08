@@ -131,7 +131,7 @@ export interface ExtractRow {
 
 /**
  * 从文件名批量提取书名作者的**预览**（spec §3.2）。只算不写。
- * 界面拿到这张表之后逐行可取消勾选，确认了才调 `applyExtracted`。
+ * 界面拿到这张表之后逐行可取消勾选，确认了才调 `applyExtract`。
  */
 export function previewExtract(db: DatabaseSync, ids?: number[]): ExtractRow[] {
   const rows = (

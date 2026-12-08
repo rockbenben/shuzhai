@@ -11,7 +11,7 @@
  *   node scripts/ui-check/notes.mjs
  *
  * ⚠️ **这条走查会往库里写笔记，跑完自己清干净。** 只在测试档案上跑
- * （`guardTestLibrary` 把关），理由同 CLAUDE.md 那条：
+ * （`guardTestLibrary` 把关），理由同 `AGENTS.md` 那条：
  * CDP 驱动阅读界面会写进铁律 3 的数据。
  */
 import { connect, guardTestLibrary, rpc } from './cdp.mjs';

@@ -26,7 +26,7 @@ interface Props {
 const commentWrites = new Map<number, { text: string; done: Promise<boolean> }>();
 
 /**
- * 单本评价（个人评价体系，见 specs/2026-08-14-personal-reviews-design.md）。
+ * 单本评价（个人评价体系，见 `novel-manager-spec.md` §5.1）。
  *
  * 形状由一条判断定死：**触发场景是「咦这本好像读过」，顺手标一下**。
  * 所以它是贴着卡片的小浮层而不是全屏对话框，而且**没有保存按钮**——

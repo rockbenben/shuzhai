@@ -2,7 +2,8 @@
 // 走不到 Node 的类型剥离和 ESM 那条路，只能是 CommonJS。这里也就十行，不值得为它
 // 单开一条构建流水线。
 //
-// 只暴露一个 `rpc` 函数，不暴露 ipcRenderer 本身——否则渲染进程可以往任意 channel
+// 只暴露白名单那几个（`rpc`、`readingActivity`、`pathForFile`、`applyLiveSettings` 和三个事件转发器），
+// 不暴露 ipcRenderer 本身——否则渲染进程可以往任意 channel
 // 发消息，白名单就形同虚设。方法表在主进程的 src/main/rpc.ts，这边不复述。
 
 const { contextBridge, ipcRenderer, webUtils } = require('electron');

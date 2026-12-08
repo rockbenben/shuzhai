@@ -508,7 +508,7 @@ export interface Filter {
    * **一个轴一套说法**，不给同一件事配两种词。
    */
   format?: string[];
-  /** 只看几星以上（含）。个人评价体系，见 specs/2026-08-14-personal-reviews-design.md */
+  /** 只看几星以上（含）。个人评价体系，见 `novel-manager-spec.md` §5.1 */
   minRating?: number;
   /**
    * 只看这一年读完的（`reading_state.finished_at`）。
@@ -1328,7 +1328,7 @@ export interface RepairReport {
 }
 
 /**
- * 修一致性问题。目前两类：
+ * 修一致性问题。目前五类（第 5 类在下面单独一段）：
  *
  * 1. **没有任何文件的书**。扫描过程被打断、或多版本合并的中间态会留下这种记录，
  *    它们在书架上点开就报错，纯属噪音。**只删没有阅读进度也没有书签的**——
@@ -1346,6 +1346,8 @@ export interface RepairReport {
  *    （怕丢阅读进度，这是对的），但这样一来**没有任何目录管得到它**：扫描永远遍历不到，
  *    连「文件缺失」都标不上，于是它在书架上装作一切正常，点开才报 ENOENT。
  *    文件确实不在了就删掉记录——没有任何流程能让它复活。
+ * 5. **被屏蔽却标着「文件缺失」**（`wronglyMissing`）：屏蔽规则改了之后，
+ *    文件明明还在，`parse_error` 却是旧的 missing。恢复成 ok，不算缺失。
  */
 export function repairLibrary(db: DatabaseSync, dryRun = false): RepairReport {
   const report: RepairReport = {

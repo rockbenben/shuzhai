@@ -3,7 +3,7 @@ import { rpc } from './rpc.ts';
 import type { Tag } from '../core/library.ts';
 
 /**
- * 标签管理（个人评价体系，见 specs/2026-08-14-personal-reviews-design.md）。
+ * 标签管理（个人评价体系，见 `novel-manager-spec.md` §5.1）。
  *
  * 为什么必须有：题材标签靠手打，`玄幻` / `玄幻 ` / `玄幻小说` 分裂是必然的。
  * 没有合并这条路，标签列表会在几百条之后烂掉，而那时已经没法收拾了。

@@ -1,7 +1,7 @@
 import { makeSnapshot, dropSnapshot, liveDbPath } from './snapshot.mjs';
 
 export const usage = () => [
-  'node scripts/bench.mjs snapshot [--force]   拷真实库的三个文件 + 写封条',
+  'node scripts/bench.mjs snapshot [--force]   SQLite 在线备份取一份 library.db 快照 + 写封条',
   'node scripts/bench.mjs launch | kill        起 / 收那个跑在快照上的实例',
   'node scripts/bench.mjs seed                 灌合成夹具（评分短评 + 划线）',
   'node scripts/bench.mjs run [--only A|B] [--cell 片段] [--read-only] [--passes 3]',

@@ -2,7 +2,8 @@
 // 设计：封面抓取的判据与实测见 docs/lessons.md「封面抓取三条不能松」一节。
 //
 // **能放 core 的一行都不要写在这里**——这个文件测不了（BrowserWindow 起不来
-// 于 node:test），提取/匹配/校验/队列全在 cover-source.ts，这里只做三件事：
+// 于 node:test），提取/校验在 site-adapters.ts、匹配和落库在 enrich.ts、队列在
+// cover-source.ts，这里只做三件事：
 // 开窗口拿 HTML、驱动循环、记结果。
 //
 // 安全（这是应用第一次在自己进程里运行远程页面的 JS，一条都不能省）：
@@ -606,7 +607,8 @@ export class CoverFetcher {
 
   /**
    * 更新检查（spec §4 的「看看对面更新到第几章」）。**复用封面这台隐藏窗口**——
-   * 起点/番茄要浏览器渲染，不另开窗口（窗口 `name` 那条禁忌照旧，见 doLoad 注释）。
+   * 只有起点要浏览器渲染（番茄的 `latestRequest` 走普通 HTTP），不另开窗口
+   * （窗口 `name` 那条禁忌照旧，见 doLoad 注释）。
    * 判据全在 core 的 `checkUpdates`，这里只提供两种传输：普通 fetch 和隐藏窗口。
    */
   async checkUpdates(opts: { bookId?: number } = {}): Promise<UpdateReport> {

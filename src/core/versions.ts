@@ -74,8 +74,8 @@ export function bookKey(title: string, author: string | null | undefined): strin
  * 把每一本单文件的书都列出来，这个界面就没法用了。
  */
 /*
- * ⚠️ **只看磁盘上真的还在的文件**（`where f.status = 'ok' and not excluded`，
- * 和 `health.ts` 那两条查询同一个口径）。
+ * ⚠️ **只看磁盘上真的还在的文件**（`where f.status = 'ok'`；**不滤 `excluded`**，
+ * 和 `health.ts` 那两个口径不一样，理由见下面第三段）。
  *
  * 这里原来一个条件都不加，于是 `status = 'missing'` 的文件也会被当成「另一个版本」
  * 列出来，还带着「移入回收站」那个按钮。实测撞到一本书两个文件：一本在磁盘上、
@@ -192,7 +192,8 @@ export function setPrimary(db: DatabaseSync, fileId: number): void {
  * （同 `backup.ts` 那条「db.ts 里建的每张表，名字都得在这儿出现过」。
  * `versions.test.ts` 有一条守着，加新表时会红。）
  *
- * **搬**：`bookmark` / `highlight` / `reading_session` —— 铁律 3 的不可再生数据。
+ * **搬**：`bookmark` / `highlight` / `reading_session` / `reading_stats_day` ——
+ * 前三个是铁律 3 的不可再生数据；阅读时长跟着书走才说得通（名单就是 `MOVED_TABLES`）。
  * 位置漂了不要紧，`bookmark.resolve` / `highlight.resolve` 本来就拿 excerpt
  * 跟当前正文对账、对不上标 `intact: false`，那条路已经在了。
  *

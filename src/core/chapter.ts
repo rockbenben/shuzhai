@@ -770,9 +770,9 @@ export function scoreRule(hits: Line[], totalBytes: number): number {
   for (let i = 1; i < hits.length; i++) gaps.push(hits[i].byteOffset - hits[i - 1].byteOffset);
   gaps.push(totalBytes - hits[hits.length - 1].byteOffset);
 
-  // **第一处命中必须靠前。** buildChapters 是从第一处命中开始切的，
-  // 它前面的内容不进任何章节——正常书那是标题和简介，几 KB，丢了无所谓；
-  // 但如果规则只在书的后半段撞上几行，前面**整本书**就凭空消失了。
+  // **第一处命中必须靠前。** 命中之前的正文现在会立成一章「前言」
+  // （`PREFACE_MIN_BYTES`），所以眼下不会整段消失——代价变成「一章吃掉大半本书」，
+  // 而那同样读不了。这条判据是在「前言」之前量的，量到的形状仍然成立。
   //
   // 实测：《示例书》6.7MB，`num-sep` 只命中 4 行，全挤在 6.628M 处
   // （正文里的一个条件列表「一、朱元璋交出……」），间隔 72/48/54 字节加一个
