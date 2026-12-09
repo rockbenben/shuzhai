@@ -352,11 +352,11 @@ schema + 迁移（有几条就是 `SCHEMA_VERSION`，当场跑 `counts.mjs` 看�
 
 ### `src/core/cover-source.ts`
 
-封面抓取队列（nextPending / recordResult / fetchStats / reset* / dropResults）。站点解析已经搬到 `site-adapters.ts`（spec §3.1）。⚠️ **两个一次性回填**：`resetForInfoBackfill`（有地址没简介）和 `resetForCoverBackfill`（有地址没封面），标记是 `cover.infoBackfill` / `cover.coverBackfill`，各跑一次。清的都是 verdict 行、不碰铁律数据；处理完行重新落库就不再满足入队条件，所以自终止
+封面抓取队列（nextPending / recordResult / fetchStats / reset* / dropResults）。站点解析已经搬到 `site-adapters.ts`（spec §3.1）。⚠️ **三个一次性回填**：`resetForInfoBackfill`（有地址没简介）、`resetForCoverBackfill`（有地址没封面）、`resetForIntroBackfill`（有地址没简介——详情页那一跳失败却记了 ok 的那批），标记是 `cover.infoBackfill` / `cover.coverBackfill` / `cover.introBackfill`，各跑一次。清的都是 verdict 行、不碰铁律数据；处理完行重新落库就不再满足入队条件，所以自终止
 
 ### `src/core/site-adapters.ts`
 
-内置站点的「怎么认这个站」：搜索候选、健康探针、校验源、按域名认适配器。封面链和更新检查共用同一份规则，不再各抄一份（内置 8 站：起点、书旗、纵横、番茄、豆瓣、独阅读、晋江、飞卢）（spec §3.1 §4）。⚠️ **这里只「认」，不「写」**：`serialFromHtml` 只从页面认出连载状态（认不出就是认不出 ✗ 不猜），写进库走 `enrich.ts` 那一份判据——**认页面和落库分两处**，免得同一件事长出两份实现。⚠️ **HTTP 200 也可能是「没答」**：`qidianAnswered` 分「真的是搜索结果页」和「probe.js 空壳/验证页」，`blockedPageReason` 认验证提示词和空页——认出来就抛，**绝不把「没问出来」写成 nomatch**（nomatch 会落库，队列再也不回来）。⚠️ 判据只能看 `title` + 去掉 `script/style` 后的可见文本：起点每个正常页面都引用腾讯验证码 SDK，拿整页 HTML 搜 `captcha` 会把**所有**页面判成验证页（实测 4/4 本书当场全 failed）。⚠️ 起点详情页的连载状态在 `og:novel:status` 里：`parseSerial` 先找搜索页的 li 块，找不到再认它（详情页没有搜索块，原来这条路永远补不上）
+内置站点的「怎么认这个站」：搜索候选、健康探针、校验源、按域名认适配器。封面链和更新检查共用同一份规则，不再各抄一份（内置 8 站：起点、书旗、纵横、番茄、豆瓣、独阅读、晋江、飞卢）（spec §3.1 §4）。⚠️ **这里只「认」，不「写」**：`serialFromHtml` 只从页面认出连载状态（认不出就是认不出 ✗ 不猜），写进库走 `enrich.ts` 那一份判据——**认页面和落库分两处**，免得同一件事长出两份实现。⚠️ **HTTP 200 也可能是「没答」**：`qidianAnswered` 分「真的是搜索结果页」和「probe.js 空壳/验证页」，`blockedPageReason` 认验证提示词和空页——认出来就抛，**绝不把「没问出来」写成 nomatch**（nomatch 会落库，队列再也不回来）。⚠️ 判据只能看 `title` + 去掉 `script/style` 后的可见文本：起点每个正常页面都引用腾讯验证码 SDK，拿整页 HTML 搜 `captcha` 会把**所有**页面判成验证页（实测 4/4 本书当场全 failed）。⚠️ **搜索结果的 li 块里不只有书名封面**：`p.intro` 是**全文简介**（实测 1069/1014/1030 字的简介与详情页 `og:description` 一字不差）、作者行里除作者之外的链接是分类、`p.author span` 是连载状态——`parseQidianCandidates` 全都要认，详情页那一跳失败时就是靠它们兜底（库里 105 本起点书没简介，就是当年只认书名/封面、又记成 ok 钉住的）。⚠️ 起点详情页的官方标签在 `.all-label` 的锚文本里（没有 `og:novel:tag`），**只收 href 指 `/all/tag…` 的**：同一块里还有 `/rank/` 的榜单名（「男生月票榜No.91」），会变，不进用户标签体系。⚠️ 起点详情页的连载状态在 `og:novel:status` 里：`parseSerial` 先找搜索页的 li 块，找不到再认它
 
 ### `src/core/cover-custom.ts`
 
@@ -380,7 +380,7 @@ schema + 迁移（有几条就是 `SCHEMA_VERSION`，当场跑 `counts.mjs` 看�
 
 ### `src/main/cover-fetcher.ts`
 
-封面抓取的 Electron 侧：隐藏窗口 + 后台循环（spec §3.1）。⚠️ **限速按「每个页面请求」算**（不是每本书）：一本书最多五个请求，按书间隔那一串是背靠背打出去的。基准存库里、撞限流翻倍（`cover.gapMs`，上限 20 秒），叠每请求 0.65–1.35 倍抖动和每 15 个请求一次 15–30 秒长休息，算法在 `core/pacing.ts` 的 `requestPace`（参数参照起点抓取工作台：3.5–15 秒 + 每 15 个请求一次长休息）。⚠️ **隐藏窗口的 UA 必须是普通 Chrome**（`user-agent.ts`）。⚠️ 起点搜索页走 `loadAnsweredInHiddenWindow`：不答先重读一次，还不答就抛（记 failed、下次自动重试），**不写 nomatch**
+封面抓取的 Electron 侧：隐藏窗口 + 后台循环（spec §3.1）。⚠️ **限速按「每个页面请求」算**（不是每本书）：一本书最多五个请求，按书间隔那一串是背靠背打出去的。基准存库里、撞限流翻倍（`cover.gapMs`，上限 20 秒），叠每请求 0.65–1.35 倍抖动和每 15 个请求一次 15–30 秒长休息，算法在 `core/pacing.ts` 的 `requestPace`（参数参照起点抓取工作台：3.5–15 秒 + 每 15 个请求一次长休息）。⚠️ **隐藏窗口的 UA 必须是普通 Chrome**（`user-agent.ts`）。⚠️ 起点搜索页走 `loadAnsweredInHiddenWindow`：不答先重读一次，还不答就抛（记 failed、下次自动重试），**不写 nomatch**。⚠️ **找到书 ≠ 拿到信息**：起点/书旗命中后如果连简介都没有（详情页与搜索结果都没给），记 failed 而不是 ok——ok 的行不会再回队列，那批书就会永远缺简介
 
 ### `src/server/api.ts`
 

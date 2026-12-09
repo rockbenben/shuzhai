@@ -45,17 +45,19 @@ test('adapterById 返回正确适配器，未知站抛错', () => {
 // 候选提取
 
 // 结构照 2026-08-13 实测的真实页面造：data-bid / h3>a 内嵌 cite / p.author>a.name /
-// img 的 src 是占位图、真图在 data-original 且是协议相对地址
+// img 的 src 是占位图、真图在 data-original 且是协议相对地址。
+// 2026-12 实测补上：li 里还有 p.intro（全文简介）、分类链接、连载状态。
 const QIDIAN_FIXTURE = `
 <ul class="all-img-list">
 <li class="res-book-item" data-bid="2494758" data-rid="1">
   <div class="book-img-box"><a href="//www.qidian.com/book/2494758/">
     <img class="lazy" src="//qdfepccdn.qidian.com/www.qidian.com/images/common/default_book.png"
-         data-original="//bookcover.yuewen.com/qdbimg/349573/2494758/150" alt="武炼巅峰在线阅读">
+         data-original="//bookcover.yuewen.com/qdbimg/349573/2494758/150.webp" alt="武炼巅峰在线阅读">
   </a></div>
   <div class="book-mid-info">
     <h3 class="book-info-title"><a href="//www.qidian.com/book/2494758/">武炼<cite class="red-kw">巅峰</cite></a></h3>
-    <p class="author"><img src="x.png"><a class="name" href="//my.qidian.com/author/1">莫默</a><em>|</em><a>玄幻</a></p>
+    <p class="author"><img src="x.png"><a class="name" href="//my.qidian.com/author/1">莫默</a><em>|</em><a>玄幻</a><em>|</em><span>完结</span></p>
+    <p class="intro m3"> 武之巅峰，是孤独，是寂寞。 </p>
   </div>
 </li>
 <li class="res-book-item" data-bid="1044574502" data-rid="2">
@@ -76,9 +78,20 @@ test('起点提取：剥内嵌标签、封面取 data-original 并补协议、�
   assert.equal(c.length, 2);
   assert.equal(c[0].title, '武炼巅峰', '关键词高亮的 <cite> 必须剥掉');
   assert.equal(c[0].author, '莫默');
-  assert.equal(c[0].coverUrl, 'https://bookcover.yuewen.com/qdbimg/349573/2494758/150');
+  // 150px 缩略图升级到同 bid 的 300px 版本（详情页拿不到封面时才会用到）
+  assert.equal(c[0].coverUrl, 'https://bookcover.yuewen.com/qdbimg/349573/2494758/300.webp');
   assert.equal(c[0].url, 'https://www.qidian.com/book/2494758/');
   assert.equal(c[0].site, 'qidian');
+});
+
+test('起点提取：搜索结果块里的简介/分类/连载状态也要认（详情页失败时的兜底）', () => {
+  // 起点检索结果的 li 里带着**全文简介**（实测 1069 字的简介与详情页 og:description
+  // 一字不差），不认它的话详情页那一跳失败一次，这本书就永远没有简介。
+  const c = qidianAdapter.parseCandidates!(QIDIAN_FIXTURE);
+  assert.match(c[0].intro!, /^武之巅峰/);
+  assert.equal(c[0].category, '玄幻');
+  assert.equal(c[0].serialStatus, 'finished');
+  assert.equal(c[1].intro, undefined, '没有 p.intro 的条目不许硬凑');
 });
 
 test('起点提取：绝不把 src 里的懒加载占位图当封面', () => {
@@ -588,10 +601,32 @@ test('parseOpenGraph 读 og:novel:*，协议相对封面补 https:，标签按�
   assert.equal(c!.site, 'qidian');
 });
 
+// 真实起点详情页的官方标签在 .all-label 的锚文本里，**没有 og:novel:tag**
+const QIDIAN_DETAIL_DOM = QIDIAN_DETAIL.replace(
+  '</head>',
+  '</head><p class="all-label" data-l1="4">'
+    + '<a rel="nofollow" class="red" href="//www.qidian.com/rank/" title="小说"> 男生月票榜No.91 </a>'
+    + '<a rel="nofollow" class="gray-hover" href="//www.qidian.com/all/tagrensxue/">热血</a>'
+    + '<a rel="nofollow" class="gray-hover" href="//www.qidian.com/all/tagshengji/">升级</a></p>',
+);
+
 test('起点适配器的 parseDetail 走通用 og 解析', () => {
   const c = qidianAdapter.parseDetail!(QIDIAN_DETAIL, 'https://www.qidian.com/book/1209977/');
   assert.equal(c?.title, '斗破苍穹');
   assert.equal(c?.author, '天蚕土豆');
+});
+
+test('起点详情页：官方标签从 .all-label 取，榜单/荣誉标签不要（会变）', () => {
+  const c = qidianAdapter.parseDetail!(QIDIAN_DETAIL_DOM, 'https://www.qidian.com/book/1209977/');
+  assert.deepEqual(c?.tags, ['热血', '升级'], '「男生月票榜No.91」这类 href 指 /rank/ 的不进标签体系');
+});
+
+test('起点详情页：og 缺简介时回落 #book-intro-detail 全文', () => {
+  const html = QIDIAN_DETAIL
+    .replace(/\s*<meta property="og:description"[^>]*>/, '')
+    .replace('</head>', '</head><p id="book-intro-detail">这里是属于斗气的世界，没有花俏艳丽的魔法。</p>');
+  const c = qidianAdapter.parseDetail!(html, 'https://www.qidian.com/book/1209977/');
+  assert.equal(c?.intro, '这里是属于斗气的世界，没有花俏艳丽的魔法。');
 });
 
 // 书旗详情页：没有 og 标签，走专属选择器（实测）

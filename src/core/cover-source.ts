@@ -183,3 +183,27 @@ export function resetForCoverBackfill(db: DatabaseSync): number {
       .run().changes,
   );
 }
+
+/**
+ * 老库一次性补简介：**有在线地址却没有简介**的书，把 verdict 清回队列重跑一次。
+ *
+ * 真实库里 129 本（起点 105 / 书旗 9 / 豆瓣 15）。它们都是「详情页那一跳当时失败，
+ * 却按搜索结果记了 ok」：搜索结果以前只认书名/作者/封面/地址、没有简介，而 ok 的行
+ * 不再进队列，于是这批书永远缺一段简介。现在搜索结果也认简介（起点那块 li 里本来
+ * 就是全文），详情页失败还会记 failed 下轮重试，这批老数据重跑一次就能补上。
+ *
+ * 自终止同 `resetForInfoBackfill`：处理完行重新落库，书就不再满足入队条件；标记
+ * （`cover.introBackfill`）由 cover-fetcher 在 `start()` 里落，一次应用只跑一次。
+ */
+export function resetForIntroBackfill(db: DatabaseSync): number {
+  return Number(
+    db
+      .prepare(
+        `delete from cover_fetch where book_id in (
+            select b.id from book b
+             where (b.intro is null or b.intro = '')
+               and exists (select 1 from online_link l where l.book_id = b.id))`,
+      )
+      .run().changes,
+  );
+}

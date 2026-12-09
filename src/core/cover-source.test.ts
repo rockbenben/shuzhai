@@ -7,7 +7,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { openDb } from './db.ts';
 import {
   nextPending, recordResult, fetchStats, resetMisses, resetFailed, dropResults,
-  resetForInfoBackfill, resetForCoverBackfill,
+  resetForInfoBackfill, resetForCoverBackfill, resetForIntroBackfill,
 } from './cover-source.ts';
 import { addLink } from './links.ts';
 
@@ -194,4 +194,23 @@ test('resetForCoverBackfill：只把「有地址却没封面」的 verdict 清�
   const left = db.prepare('select book_id from cover_fetch order by book_id').all().map((row) => ({ ...row }));
   assert.deepEqual(left, [{ book_id: b }, { book_id: c }]);
   assert.equal(nextPending(db)!.id, a, '清掉的那两本重新进队列');
+});
+
+test('resetForIntroBackfill：只把「有地址却没简介」的 verdict 清回队列', () => {
+  const a = addBook('甲', '某人', 'C:/covers/a.jpg');
+  addLink(db, a, 'https://www.qidian.com/book/1/');
+  recordResult(db, a, 'ok', 'qidian'); // 详情页那一跳失败，却按搜索结果记了 ok
+
+  const b = addBook('乙', '某人'); // 没地址，清回去也没法补
+  recordResult(db, b, 'nomatch', 'qidian');
+
+  const c = addBook('丙', '某人', 'C:/covers/c.jpg');
+  addLink(db, c, 'https://www.qidian.com/book/3/');
+  setIntro(c, '早就有简介');
+  recordResult(db, c, 'ok', 'qidian');
+
+  assert.equal(resetForIntroBackfill(db), 1);
+  const left = db.prepare('select book_id from cover_fetch order by book_id').all().map((row) => ({ ...row }));
+  assert.deepEqual(left, [{ book_id: b }, { book_id: c }]);
+  assert.equal(nextPending(db)!.id, a, '清掉的那本重新进队列读详情页');
 });

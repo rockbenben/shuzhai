@@ -51,6 +51,13 @@ const stripTags = (s: string) => s.replace(/<[^>]+>/g, '').trim();
 /** 起点的地址都是 `//xxx` 协议相对形式，落库前补上 https: */
 const absUrl = (u: string) => (u.startsWith('//') ? `https:${u}` : u);
 
+/**
+ * 搜索结果给的是 150px 缩略图；同一个 bid 有 300px 版本（实测 200、约 45KB）。
+ * **只在详情页那一跳失败时才会用到它**（成功时 mergeCandidates 用详情页的 180），
+ * 那还不如拿大一档的。
+ */
+const upgradeQidianCover = (u: string) => u.replace(/\/150\.webp$/i, '/300.webp');
+
 /** HTML 实体（含 &#128077; 这种数字引用）解回字符。详情页的简介里全是这些 */
 function decodeEntities(s: string): string {
   return s
@@ -90,11 +97,29 @@ function parseQidianCandidates(html: string): Candidate[] {
     // ⚠️ 封面在 data-original，不是 src——src 是懒加载占位图 default_book.png。
     // 取错的话抓下来是 8000 张一模一样的占位图，而且界面上看起来一切正常
     const cover = /data-original="([^"]+)"/.exec(block)?.[1];
+    /*
+     * **搜索结果这一块里不只是书名和封面。** 简介（`p.intro`）、分类（作者行里除作者
+     * 之外的链接）、连载状态（`p.author span`）都在 li 里，而且简介是**全文**：实测
+     * 三本长简介（1069 / 1014 / 1030 字）与详情页 `og:description`、`#book-intro-detail`
+     * 一字不差。不认它们的话，详情页那一跳只要失败一次，这本书就永远没有简介——
+     * 库里 105 本起点书没简介正是这么被钉住的。
+     */
+    const introRaw = /<p class="intro[^"]*">([\s\S]*?)<\/p>/.exec(block)?.[1];
+    const intro = introRaw ? cleanText(introRaw) : '';
+    const authorBlock = /<p class="author">([\s\S]*?)<\/p>/.exec(block)?.[1] ?? '';
+    // 作者行里第一个锚是作者（class="name"），其余是分类；只有一层就取它，
+    // 两层时取最后一层（更具体）。检索结果通常只给一级分类，详情页的 og 才给二级。
+    const catLinks = [...authorBlock.matchAll(/<a(?![^>]*class="name")[^>]*>([\s\S]*?)<\/a>/g)]
+      .map((m) => cleanText(m[1])).filter(Boolean);
+    const status = /<span>\s*(连载|完结|完本)\s*<\/span>/.exec(authorBlock)?.[1];
     out.push({
       title: stripTags(title),
       author: author ? stripTags(author) : null,
       url: `https://www.qidian.com/book/${item[1]}/`,
-      coverUrl: cover ? absUrl(cover) : undefined,
+      coverUrl: cover ? upgradeQidianCover(absUrl(cover)) : undefined,
+      intro: intro || undefined,
+      category: catLinks.length ? catLinks[catLinks.length - 1] : undefined,
+      serialStatus: status ? (status === '连载' ? 'ongoing' : 'finished') : undefined,
       site: 'qidian',
     });
     if (out.length >= 20) break;
@@ -295,6 +320,30 @@ export function parseOpenGraph(html: string, site: string): Candidate | null {
     category: category?.trim() || undefined,
     tags: tags?.length ? tags : undefined,
     site,
+  };
+}
+
+/**
+ * 起点详情页：书名/作者/封面/简介/分类走通用 og（服务端直出的 `og:novel:*`），
+ * **官方标签不在 og 里**（起点没有 `og:novel:tag`），在 `.all-label` 的锚文本里；
+ * 简介兜底用 `#book-intro-detail` 的全文（实测与 og:description 一致，og 缺时用它）。
+ */
+function parseQidianDetail(html: string, url: string): Candidate | null {
+  const cand = parseOpenGraph(html, 'qidian');
+  if (!cand) return null;
+  // `.all-label` 里混着两种锚：真标签（href 指向 `/all/tag…`）和荣誉/榜单标签
+  // （href 指向 `/rank/`，如「男生月票榜No.91」）。后者是会变的榜单名，不该进
+  // 用户的标签体系——只收 href 指向标签页的那些。
+  const tagBlock = /class="all-label[^"]*"[\s\S]*?<\/p>/.exec(html)?.[0] ?? '';
+  const tags = [...tagBlock.matchAll(/<a[^>]*href="[^"]*\/all\/tag[^"]*"[^>]*>([\s\S]*?)<\/a>/g)]
+    .map((m) => cleanText(m[1])).filter(Boolean).slice(0, 12);
+  const domIntro = cleanText(/<p[^>]*id="book-intro-detail"[^>]*>([\s\S]*?)<\/p>/.exec(html)?.[1] ?? '');
+  return {
+    ...cand,
+    url,
+    site: 'qidian',
+    intro: cand.intro || domIntro || undefined,
+    tags: tags.length ? tags : cand.tags,
   };
 }
 
@@ -522,9 +571,9 @@ export const qidianAdapter: SiteAdapter = {
   id: 'qidian', label: SITE_LABELS.qidian, needsBrowser: true, coverSearch: true,
   searchUrl: (t) => `https://www.qidian.com/so/${encodeURIComponent(t)}.html`,
   parseCandidates: parseQidianCandidates,
-  // 详情页关键信息全在服务端直出的 og:novel:* 里（书名/作者/封面/简介/分类），
-  // 隐藏窗口渲染后通用解析即可（url 用不上，detailCandidateFromHtml 会补上）
-  parseDetail: (html) => parseOpenGraph(html, 'qidian'),
+  // 书名/作者/封面/简介/分类在服务端直出的 og:novel:* 里，官方标签在 .all-label
+  //（起点没有 og:novel:tag），隐藏窗口渲染后走专属解析；见 parseQidianDetail
+  parseDetail: parseQidianDetail,
   parseSerial(html, bookTitle) {
     const block = qidianFindBlock(html, null, bookTitle);
     if (block) return qidianSerialFromBlock(block);

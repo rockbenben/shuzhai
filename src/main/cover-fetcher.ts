@@ -22,7 +22,7 @@ import { launchStartDecision, uiYieldDecision, recoveryDelay, requestPace } from
 import { BROWSER_UA } from '../core/user-agent.ts';
 import {
   nextPending, recordResult, fetchStats, resetMisses, resetFailed, dropResults,
-  resetForInfoBackfill, resetForCoverBackfill,
+  resetForInfoBackfill, resetForCoverBackfill, resetForIntroBackfill,
   type FetchOneResult,
 } from '../core/cover-source.ts';
 import {
@@ -302,6 +302,13 @@ export class CoverFetcher {
     if (getSetting(this.db, 'cover.coverBackfill') !== '1') {
       resetForCoverBackfill(this.db);
       setSetting(this.db, 'cover.coverBackfill', '1');
+    }
+
+    // 老库一次性补简介：详情页那一跳当年失败、却按搜索结果记了 ok 的书（真实库 129 本）
+    // 清回队列。搜索结果现在也认简介，正常一轮就能补上；见 resetForIntroBackfill。
+    if (getSetting(this.db, 'cover.introBackfill') !== '1') {
+      resetForIntroBackfill(this.db);
+      setSetting(this.db, 'cover.introBackfill', '1');
     }
     setSetting(this.db, 'cover.autofetch', '1');
     this.schedule(0);
@@ -984,6 +991,23 @@ export class CoverFetcher {
       } catch (e) {
         if (e instanceof AbortedError) throw e;
         // 详情页这跳失败不连累搜索已拿到的东西
+      }
+    }
+
+    /*
+     * **找到书不等于拿到了书的信息。** 详情页那一跳失败时会退回落搜索结果；搜索结果
+     * 现在带着简介（见 `parseQidianCandidates`），但连它也没有时，这本书就只剩
+     * 地址/封面——记成 ok 的话队列再也不回来（库里 129 本没简介的书就是这么被钉住的）。
+     * 起点/书旗的详情页一定有简介，所以「找到了却没有简介」= 没问出来：记 failed，
+     * 下次启动 `start()` 会把 failed 清回队列自动重试。
+     */
+    if ((source === 'qidian' || source === 'shuqi') && !candidate.intro) {
+      const local = this.db.prepare('select intro from book where id = ?').get(book.id) as
+        | { intro: string | null }
+        | undefined;
+      if (!local?.intro) {
+        const label = source === 'qidian' ? qidianAdapter.label : shuqiAdapter.label;
+        throw new Error(`找到了书，但没拿到简介（${label} 详情页没读成功），下次再试`);
       }
     }
 
