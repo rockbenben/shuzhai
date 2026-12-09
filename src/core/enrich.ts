@@ -20,6 +20,7 @@ import { tagBooks } from './library.ts';
 import { coverDir, collectCoverBytes } from './cover.ts';
 import { Readable } from 'node:stream';
 import { BROWSER_UA, imageHeaders } from './user-agent.ts';
+import { enrichRuleOf, mayEnrich } from './book-fields.ts';
 // **只取类型**（编译期擦掉）——`site-adapters.ts` 在运行时要引本文件，
 // 反过来再引它就成了环。连载状态这个类型住那边（它认页面），判据住这边（它管落库）。
 import type { SerialState } from './site-adapters.ts';
@@ -244,7 +245,9 @@ export interface EnrichResult {
  * 把一条候选应用到本地这本书上。
  *
  * **只补空缺，不覆盖用户填过的东西**：书名、作者、简介如果本地已经有内容，
- * 就不动它——用户手工改过的元数据比抓来的可信。分类和标签是追加。
+ * 就不动它——用户手工改过的元数据比抓来的可信。每个字段写不写、在什么条件下写，
+ * 按 `core/book-fields.ts` 那张字段归属表来（**唯一出处**，界面上的说明也从那儿生成）。
+ * 尤其是**简介：只有空着才补**——非空的可能是用户自己写的，改掉还看不出来。
  *
  * 默认走**搜索匹配**：候选是「按书名搜出来的」，所以书名+作者都得精确一致
  * （isExactMatch）才肯落库，宁可漏也不能张冠李戴。
@@ -274,8 +277,12 @@ export async function applyCandidate(
   const applied: string[] = [];
   const skipped: string[] = [];
 
+  /*
+   * 写不写、什么条件下写，全部按 `core/book-fields.ts` 的 `enrich` 那一列来。
+   * **非空一律不动**：本地那个值可能是用户手写的，覆盖了看不出来，重扫也恢复不了。
+   */
   if (candidate.author) {
-    if (local.author) skipped.push('作者（本地已有，不覆盖）');
+    if (!mayEnrich(enrichRuleOf('author'), { present: !!local.author })) skipped.push('作者（本地已有，不覆盖）');
     else {
       db.prepare('update book set author = ? where id = ?').run(candidate.author.trim().slice(0, 100), bookId);
       applied.push('作者');
@@ -283,7 +290,8 @@ export async function applyCandidate(
   }
 
   if (candidate.intro) {
-    if (local.intro) skipped.push('简介（本地已有，不覆盖）');
+    // **简介：只有空着才补。** 非空的可能是用户自己写的（用户要求，2026-12）
+    if (!mayEnrich(enrichRuleOf('intro'), { present: !!local.intro })) skipped.push('简介（本地已有，不覆盖）');
     else {
       db.prepare('update book set intro = ? where id = ?').run(candidate.intro.slice(0, 4000), bookId);
       applied.push('简介');
@@ -303,7 +311,7 @@ export async function applyCandidate(
   }
 
   if (candidate.site) {
-    if (local.source_site) skipped.push('来源站点（本地已有，不覆盖）');
+    if (!mayEnrich(enrichRuleOf('source_site'), { present: !!local.source_site })) skipped.push('来源站点（本地已有，不覆盖）');
     else {
       db.prepare('update book set source_site = ? where id = ?').run(candidate.site, bookId);
       applied.push('来源站点');
@@ -323,7 +331,7 @@ export async function applyCandidate(
   }
 
   if (candidate.category) {
-    if (local.category_id !== null) {
+    if (!mayEnrich(enrichRuleOf('category'), { present: local.category_id !== null })) {
       skipped.push('分类（本地已有，不覆盖）');
     } else {
       db.prepare('insert or ignore into category(name) values(?)').run(candidate.category);
@@ -338,15 +346,27 @@ export async function applyCandidate(
   }
 
   if (candidate.tags?.length) {
-    const clean = candidate.tags.map((t) => t.trim()).filter((t) => t && t.length <= 20).slice(0, 12);
-    if (clean.length) {
-      tagBooks(db, [bookId], clean);
-      applied.push(`标签 ${clean.length} 个`);
+    /*
+     * 标签是**集合**：本地一个标签都没有时才补。已有就别动——可能是用户的，也可能是
+     * 上一轮抓来的；用户删掉某个官网标签之后，下一轮补全不该又把它加回去。
+     */
+    const tagCount = (db.prepare('select count(*) as n from book_tag where book_id = ?').get(bookId) as { n: number }).n;
+    if (!mayEnrich(enrichRuleOf('tags'), { emptyCollection: tagCount === 0 })) {
+      skipped.push('标签（本地已有，不覆盖）');
+    } else {
+      const clean = candidate.tags.map((t) => t.trim()).filter((t) => t && t.length <= 20).slice(0, 12);
+      if (clean.length) {
+        tagBooks(db, [bookId], clean);
+        applied.push(`标签 ${clean.length} 个`);
+      }
     }
   }
 
   if (candidate.coverUrl) {
-    if (local.cover_path && !opts.overwriteCover) {
+    // `overwriteCover` 是外部接口明说要换的，绕开「只补空缺」；其余情况按表的 fill-empty
+    const canWriteCover = opts.overwriteCover
+      || mayEnrich(enrichRuleOf('cover'), { present: !!local.cover_path });
+    if (!canWriteCover) {
       skipped.push('封面（本地已有）');
     } else {
       try {

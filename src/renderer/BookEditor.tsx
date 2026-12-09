@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ENCODINGS } from '../core/encoding.ts';
 import { formatOf } from '../core/book-format.ts';
 import { SERIAL_STATUS, READING_STATUS, FILE_STATUS, labelOf, SITE_LABELS } from '../core/labels.ts';
+import { enrichPolicyNotes } from '../core/book-fields.ts';
 // 只引类型：cover-source 运行时带着 node:sqlite，渲染包不能碰
 import type { FetchOneResult } from '../core/cover-source.ts';
 // 同上，只引类型。`BookShelfMembership` 是 core 给「编辑一本书时要列出的
@@ -525,6 +526,18 @@ export function BookEditor({ bookId, onClose, onLinks, onChapters, onRename, onE
             <div className="editor-section-heading">
               <h3 id="editor-metadata-heading">书籍资料</h3>
               <span className="muted editor-col-hint">点「保存」后生效</span>
+            </div>
+
+            {/*
+             * **字段归属说在字段前面，不藏在帮助文档里。** 用户要能一眼看出
+             * 「哪些是官网补的、哪些是自己写的」——尤其简介：非空的那段可能是
+             * 他自己写的，联网补全永远不覆盖。这句话从 core/book-fields.ts 生成，
+             * 加字段只改那张表（别在这儿手写一份名单，会漏改）。
+             */}
+            <div className="editor-col-hint" style={{ fontSize: '0.78rem', margin: '0 0 .5rem' }}>
+              {enrichPolicyNotes().map((line) => (
+                <p key={line} className="muted" style={{ margin: '0 0 .15rem' }}>{line}</p>
+              ))}
             </div>
 
         {field('书名', 'title')}

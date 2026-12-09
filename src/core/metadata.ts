@@ -25,6 +25,10 @@ import { adapterForUrl } from './site-adapters.ts';
 /**
  * 能改的字段。**是白名单不是黑名单**：漏掉一个只是少一样能改的东西，
  * 而放行一个不该改的（`path` / `content_hash`）会让记录和磁盘对不上。
+ *
+ * ⚠️ 这和「官网补全能写哪些」**不是同一张名单**：这张是用户编辑入口，
+ * 补全的字段归属在 `core/book-fields.ts`（`site` 字段也允许用户改，只是改过就非空、
+ * 以后补全不再覆盖）。两边都改字段时别忘了对方。
  */
 const EDITABLE = new Set([
   'title', 'author', 'aliases', 'intro', 'note', 'source_site', 'serial_status', 'cover_path',

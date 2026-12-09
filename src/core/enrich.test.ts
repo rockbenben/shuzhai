@@ -16,7 +16,7 @@ import {
   type Candidate,
 } from './enrich.ts';
 import { addLink, listLinks } from './links.ts';
-import { listTags } from './library.ts';
+import { listTags, tagBooks } from './library.ts';
 import { coverDataUrl } from './cover.ts';
 
 let dir: string;
@@ -525,4 +525,19 @@ test('豆瓣默认封面 book-default-lpic.gif 不算封面', () => {
     'https://asset.doubanio.com/cuphead/book-static/pics/book-default-lpic.gif',
   );
   assert.equal(r.ok, false, '占位封面存下去就是书架上多一张灰底图');
+});
+
+// ── 标签：集合字段也按「空着才补」办 ──────────────────────
+
+test('本地已有标签时，官网标签不再追加——标签是用户可编辑的', async () => {
+  tagBooks(db, [bookId], ['我自己打的标签']);
+  const r = await applyCandidate(db, userData, bookId, good, { fetchImpl: fakeFetch(routes) });
+  assert.ok(r.skipped.some((s) => s.includes('标签')), '这次补了什么：' + r.applied.join('、'));
+  assert.deepEqual(listTags(db).map((t) => t.name), ['我自己打的标签'], '一个官网标签都不许加进来');
+});
+
+test('本地一个标签都没有时，官网标签照旧补上', async () => {
+  const r = await applyCandidate(db, userData, bookId, good, { fetchImpl: fakeFetch(routes) });
+  assert.ok(r.applied.some((s) => s.includes('标签')));
+  assert.deepEqual(listTags(db).map((t) => t.name).sort(), ['升级流', '热血']);
 });
