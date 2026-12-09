@@ -88,3 +88,43 @@ export function recoveryDelay(attempt: number): number {
     ? RECOVER_DELAYS_MS[attempt]
     : RECOVER_MAX_DELAY_MS;
 }
+
+/**
+ * 每隔这么多个**请求**歇一次长的（参照起点抓取工作台的节奏：每 15 个请求一次长休息）。
+ *
+ * 为什么是请求不是书：一本书最多要走「起点搜索 → 起点详情 → 书旗搜索 →
+ * 书旗详情 → 豆瓣搜索」五个请求，只按书间隔的话，这一串是背靠背打出去的。
+ * 起点的限流看的是请求速率，不是「打开了几本书」。
+ */
+export const REQUEST_REST_EVERY = 15;
+const REST_MIN_MS = 15_000;
+const REST_MAX_MS = 30_000;
+/**
+ * 单个请求间隔的抖动范围：基准值的 0.65–1.35 倍。
+ *
+ * **固定间隔本身就是指纹**（每个请求都刚好隔 N 秒，真人不会这样）；
+ * 那套工具的默认值是 3.5–7.5 秒的随机值。我们保留自适应基准（撞限流翻倍、
+ * 顺利跑一段减半，cover.gapMs 记在库里），抖动叠在它上面。
+ */
+const JITTER_MIN = 0.65;
+const JITTER_SPAN = 0.7;
+
+/**
+ * 第 requestCount 个请求（0 起）之前该等多久。
+ *
+ * rand 可注入，测试里给确定值；resting 只是把「这一次多出来的是长休息」标出来
+ * （当前调用方不额外做什么，节奏已经体现在 delayMs 里）。
+ */
+export function requestPace(
+  baseGapMs: number,
+  requestCount: number,
+  rand: () => number = Math.random,
+): { delayMs: number; resting: boolean } {
+  // 500ms 下限防止把基准配成 0 之后请求连成串；上限由调用方的 MAX_GAP_MS 管
+  const base = Math.max(500, baseGapMs);
+  const jittered = Math.round(base * (JITTER_MIN + rand() * JITTER_SPAN));
+  const resting = requestCount > 0 && requestCount % REQUEST_REST_EVERY === 0;
+  if (!resting) return { delayMs: jittered, resting };
+  const rest = REST_MIN_MS + Math.round(rand() * (REST_MAX_MS - REST_MIN_MS));
+  return { delayMs: jittered + rest, resting };
+}

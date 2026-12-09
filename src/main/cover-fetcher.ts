@@ -18,15 +18,17 @@ import { decodeWebPage } from '../core/encoding.ts';
 import { applyCandidate, mergeCandidates, normalizeForMatch, type Candidate } from '../core/enrich.ts';
 import { getSetting, setSetting } from '../core/db.ts';
 // 「人在看的时候要不要让路」的判据。放 core 是因为**这个文件 import electron，测不了**
-import { launchStartDecision, uiYieldDecision, recoveryDelay } from '../core/pacing.ts';
+import { launchStartDecision, uiYieldDecision, recoveryDelay, requestPace } from '../core/pacing.ts';
+import { BROWSER_UA } from '../core/user-agent.ts';
 import {
   nextPending, recordResult, fetchStats, resetMisses, resetFailed, dropResults,
-  resetForInfoBackfill,
+  resetForInfoBackfill, resetForCoverBackfill,
   type FetchOneResult,
 } from '../core/cover-source.ts';
 import {
   qidianAdapter, shuqiAdapter, doubanAdapter, adapterById,
-  matchWithAliases, doubanAnswered, probeSaysHealthy, HEALTH_PROBE, SOURCE_PROBES,
+  matchWithAliases, doubanAnswered, qidianAnswered, blockedPageReason,
+  probeSaysHealthy, HEALTH_PROBE, SOURCE_PROBES,
   serialFromHtml, adapterForUrl, detailCandidateFromHtml,
   type SerialState,
 } from '../core/site-adapters.ts';
@@ -37,19 +39,21 @@ import { checkUpdates, extractUrls } from '../core/links.ts';
 import type { UpdateReport } from '../core/links.ts';
 
 /**
- * 每本之间的间隔起步值。**这就是起点的实际请求速率**——每本书都要先搜一次起点，
- * 书旗和豆瓣只在它没命中时才问。
+ * **每个请求**之间的间隔起步值。
  *
- * 3 秒是拍的，而实测每跑 100–200 本就会被限流一次。所以它不是常量而是**存在库里、
- * 撞一次限流翻一倍**（`cover.gapMs`，上限 60 秒）：不知道对面的阈值就别猜，
- * 让它自己收敛到一个跑得下去的速率，而且跨重启保留——不然每次开应用都从 3 秒
- * 重新撞一遍，一晚上过去还是那几百本。
+ * 它原来记的是「每本书」的间隔，现在按请求算：一本书最多要走「起点搜索 → 起点详情
+ * → 书旗搜索 → 书旗详情 → 豆瓣搜索」五个请求，只按书间隔的话这一串是背靠背打出去的
+ * （实测每跑 100–200 本就撞一次限流）。起点抓取工作台（Playwright + 真实 Chrome）的同款参数是 3.5–15 秒的
+ * **随机**间隔 + 每 15 个请求长休息，这里照它来（抖动和长休息在 `core/pacing.ts`
+ * 的 `requestPace`）。
  *
- * 这条是照着 legado 的 `concurrentRate` 想的：它给**每个源**存一条限速
- * （"3/1000" = 1000 毫秒内 3 次）。我们三个源里只有起点会被限流，
- * 而它恰好是每本必问的那个，所以「每本的间隔」就是它的限速，不用再多一层。
+ * 基准仍然存在库里、撞一次限流翻一倍（`cover.gapMs`，上限 20 秒）：不知道对面的
+ * 阈值就别猜，让它自己收敛，而且跨重启保留——不然每次开应用都从 3.5 秒重新撞一遍。
+ *
+ * 这条是照着 legado 的 `concurrentRate` 想的：它给每个源存一条限速。我们三个源里
+ * 只有起点会被限流，而它恰好是每本必问的那个，所以一条「请求间隔」就够。
  */
-const GAP_START_MS = 3_000;
+const GAP_START_MS = 3_500;
 /** 退避序列。TTS 那次的教训：限流下的失败会被误读成「源不可用」，实际只是打太快 */
 const BACKOFF_MS = [6_000, 12_000, 24_000];
 const MAX_CONSECUTIVE_FAILS = 5;
@@ -65,8 +69,8 @@ const EMPTY_SEARCH_LIMIT = 20;
  * 「没匹配上」这个错结论写进库**，那是会持久化的。
  */
 const EMPTY_SLOW_AT = 5;
-/** 放慢的上限。再慢就等于停了，不如让 EMPTY_SEARCH_LIMIT 把它暂停掉 */
-const MAX_GAP_MS = 60_000;
+/** 放慢的上限（**现在是每个请求的间隔**）。再慢就等于停了，不如让 EMPTY_SEARCH_LIMIT 把它暂停掉 */
+const MAX_GAP_MS = 20_000;
 /**
  * 连续这么多本「没匹配上」就跑一次探针（见 `HEALTH_PROBE`）。
  *
@@ -84,8 +88,8 @@ const MAX_BAD_PROBES = 5;
  * 顺利跑了这么多本没撞限流，就把间隔减半试试。
  *
  * 有这一条是因为**只涨不落是错的**：一次偶发限流（对面在做活动、网络抖了一下）
- * 会把剩下几千本永久钉在 60 秒/本——7000 本就是 5 天。100 本是折中：
- * 60 秒/本时约 100 分钟试一次，够慢；3 秒/本时 5 分钟一次，而那时它已经在下限了。
+ * 会把剩下几千本永久钉在 20 秒/请求——7000 本、每本两个请求就是 3 天。100 本是折中：
+ * 20 秒/请求时约 70 分钟试一次，够慢；3.5 秒时 6 分钟一次，而那时它已经在下限了。
  */
 const SPEEDUP_AFTER = 100;
 /** fetchOne 用完窗口后，闲置这么久没有下一次请求就把窗口拆掉，别让它白白活着 */
@@ -165,6 +169,12 @@ export class CoverFetcher {
   private queue: Promise<void> = Promise.resolve();
   /** stop() 时自增。飞行中/排队中的任务回来发现代数变了就不碰窗口，直接放弃 */
   private generation = 0;
+  /** 已经发过多少个页面请求，`requestPace` 拿它算「该不该长休息」 */
+  private requestCount = 0;
+  /** 上一个页面请求的时刻。**按墙上时间算间隔**：距上次请求已经够久就不用等 */
+  private lastRequestAt = 0;
+  /** 隐藏窗口的 UA 只在创建 session 时设置一次 */
+  private uaConfigured = false;
 
   // ⚠️ 不能用 TS 参数属性简写（`constructor(private db: ...)`）：
   // 主进程没有构建步骤，Node 的类型剥离是 strip-only 模式，这个语法糖不支持，
@@ -178,7 +188,7 @@ export class CoverFetcher {
 
   /**
    * 撞到限流：把间隔翻倍并落库。**不知道对面的阈值就别猜一个常量**，
-   * 让它自己收敛；跨重启保留，否则每次开应用都从 3 秒重新撞一遍。
+   * 让它自己收敛；跨重启保留，否则每次开应用都从 3.5 秒重新撞一遍。
    */
   private slowDown(): void {
     this.gapMs = Math.min(this.gapMs * 2, MAX_GAP_MS);
@@ -190,6 +200,39 @@ export class CoverFetcher {
     if (this.gapMs <= GAP_START_MS) return;
     this.gapMs = Math.max(Math.round(this.gapMs / 2), GAP_START_MS);
     setSetting(this.db, 'cover.gapMs', String(this.gapMs));
+  }
+
+  /**
+   * 发一个页面请求之前先等一会儿（抖动间隔 + 每 15 个请求长休息一次，算法在
+   * `core/pacing.ts` 的 `requestPace`，测试也在那儿）。
+   *
+   * **按墙上时间算，不累积**：用户手动点一下「联网补全」时距上次请求早就过了间隔，
+   * 就不用再等；后台连着跑时才是真正拉开间距。让路/暂停期间没有请求，时间自然流过。
+   */
+  private async pace(): Promise<void> {
+    const { delayMs } = requestPace(this.gapMs, this.requestCount, Math.random);
+    this.requestCount++;
+    const wait = this.lastRequestAt + delayMs - Date.now();
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    this.lastRequestAt = Date.now();
+  }
+
+  /**
+   * 隐藏窗口的 UA 必须**看起来像普通 Chrome**。
+   *
+   * Electron 默认 UA 带 `Electron/45.6.1`（和 app 名），起点 probe.js 这类验证脚本会据此
+   * 把客户端带到验证页；验证页是一条没有候选、也不报错的正常响应，解析器只能说
+   * 「没搜到」，而这个结论会被写进库。那套工具能稳定跑下去靠的是真实 Chrome，我们换不了
+   * 内核，至少别在 UA 里自报家门（版本号取运行时真实的 Chromium，版本和行为对不上
+   * 同样是破绽）。
+   */
+  private configureUserAgent(win: BrowserWindow): void {
+    win.webContents.setUserAgent(BROWSER_UA);
+    if (this.uaConfigured) return;
+    this.uaConfigured = true;
+    // 第二个参数是语言列表，q 值由 Chromium 自己补；写成「zh-CN,zh;q=0.9」会变成
+    // 「zh-CN,zh;q=0.9;q=0.9」（实测）
+    win.webContents.session.setUserAgent(BROWSER_UA, 'zh-CN,zh');
   }
 
   /**
@@ -251,6 +294,14 @@ export class CoverFetcher {
     if (getSetting(this.db, 'cover.infoBackfill') !== '1') {
       resetForInfoBackfill(this.db);
       setSetting(this.db, 'cover.infoBackfill', '1');
+    }
+
+    // 老库一次性补封面：地址和简介都补上了、**封面却没下来**的那批（豆瓣图床 418 的
+    // 受害者，真实库 622 本）清回队列。标记落库就不再来，队列重跑一遍后行会重新落回。
+    // 见 cover-source.ts 的 resetForCoverBackfill。
+    if (getSetting(this.db, 'cover.coverBackfill') !== '1') {
+      resetForCoverBackfill(this.db);
+      setSetting(this.db, 'cover.coverBackfill', '1');
     }
     setSetting(this.db, 'cover.autofetch', '1');
     this.schedule(0);
@@ -616,7 +667,7 @@ export class CoverFetcher {
       fetchText: async (url) => {
         const res = await fetch(url, {
           headers: {
-            'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0 Safari/537.36',
+            'user-agent': BROWSER_UA,
             'accept-language': 'zh-CN,zh;q=0.9',
           },
           signal: AbortSignal.timeout(15_000),
@@ -669,10 +720,25 @@ export class CoverFetcher {
    */
   private async fetchDetailCandidate(url: string): Promise<Candidate | null> {
     const adapter = adapterForUrl(url);
-    const html = adapter?.needsBrowser
-      ? await this.loadInHiddenWindow(url)
-      : await this.getText(url, adapter?.label ?? '网页');
-    const cand = detailCandidateFromHtml(url, html);
+    /** 取一页并先问一句「这一页到底是不是站点正常给的」 */
+    const load = async (): Promise<string> => {
+      const html = adapter?.needsBrowser
+        ? await this.loadInHiddenWindow(url)
+        : await this.getText(url, adapter?.label ?? '网页');
+      // HTTP 200 的验证页/空壳页也是「没答」：认出来就抛，别把空页当成「这页不是书」，
+      // 更别让调用方据此退回按书名搜索、再拿一个假的「没匹配上」落库
+      const blocked = blockedPageReason(html);
+      if (blocked) throw new Error(`${adapter?.label ?? '这个站'}没正常给页面：${blocked}`);
+      return html;
+    };
+    let html = await load();
+    let cand = detailCandidateFromHtml(url, html);
+    // 要浏览器渲染的站（起点）偶发只渲染到一半：**再读一次**比「没认出→改按书名搜」
+    // 便宜，也比丢掉详情页的简介/分类强。普通 HTTP 的站读两遍没意义，不重试。
+    if (!cand && adapter?.needsBrowser) {
+      html = await load();
+      cand = detailCandidateFromHtml(url, html);
+    }
     if (!cand) return null;
     /*
      * **详情页上明写的连载状态也认一下**（认不出就算了，零额外请求）。
@@ -817,7 +883,8 @@ export class CoverFetcher {
         this.cleanRun = 0;
         this.speedUp();
       }
-      this.schedule(throttled ? MAX_GAP_MS : this.gapMs);
+      // 请求之间的等待已经由 `pace()` 管了，这里不再按「每本书」多睡一觉
+      this.schedule(throttled ? MAX_GAP_MS : 0);
     } catch (e) {
       if (e instanceof AbortedError) return; // 被 stop() 打断，不算失败，不落表，不重排
       if (gen !== this.generation) return; // 过期链的失败也不该算进新链的 fails/退避
@@ -846,9 +913,16 @@ export class CoverFetcher {
     let serial: SerialState | null = null;
     for (const ad of [qidianAdapter, shuqiAdapter]) {
       const url = ad.searchUrl!(book.title);
-      const html = ad.needsBrowser
-        ? await this.loadInHiddenWindow(url)
-        : await this.getText(url, ad.label);
+      let html: string;
+      if (!ad.needsBrowser) {
+        html = await this.getText(url, ad.label);
+      } else if (ad.id === 'qidian') {
+        // 起点这一页要问一句「真的是搜索结果页吗」：验证页/空壳页没有任何报错，
+        // 直接解析的结局是把「没问出来」写成「站上没有」，而 nomatch 会落库
+        html = await this.loadAnsweredInHiddenWindow(url, qidianAnswered, ad.label);
+      } else {
+        html = await this.loadInHiddenWindow(url);
+      }
       const cands = ad.parseCandidates?.(html) ?? [];
       // 空结果连击计数只看起点（它是每本必问的那个，见 EMPTY_SEARCH_LIMIT）
       if (ad.id === 'qidian') this.emptyStreak = cands.length === 0 ? this.emptyStreak + 1 : 0;
@@ -940,9 +1014,11 @@ export class CoverFetcher {
    * **429/403 必须抛出去**（理由见原注释：放过的话连败暂停永远不触发）。
    */
   private async getText(url: string, site: string): Promise<string> {
+    // 和隐藏窗口共用一个请求节拍：起点、书旗、豆瓣在同一个循环里，彼此不能抢
+    await this.pace();
     const res = await fetch(url, {
       headers: {
-        'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0 Safari/537.36',
+        'user-agent': BROWSER_UA,
         'accept-language': 'zh-CN,zh;q=0.9',
       },
       signal: AbortSignal.timeout(15_000),
@@ -951,6 +1027,32 @@ export class CoverFetcher {
     // 晋江/飞卢是 GBK——按响应头/页面 meta 声明解码，UTF-8 站行为不变（decodeWebPage）
     const buf = new Uint8Array(await res.arrayBuffer());
     return decodeWebPage(buf, res.headers.get('content-type'));
+  }
+
+  /**
+   * 取一页，并确认这次**真的是搜索结果页**（判据在 `qidianAnswered`）。
+   *
+   * 限流/验证页是一条 HTTP 正常、没有候选、也不报错的响应——直接交给解析器，
+   * 结局是把「没问出来」写成「站上没有」（`nomatch` 会落库，队列再也不回来）。
+   * 不答先重读一次（SPA 偶发只渲染到一半）；还是不答就抛：tick 会记 failed（下次
+   * 启动自动重试），连败会暂停，**不会刷一批假结论**。
+   */
+  private async loadAnsweredInHiddenWindow(
+    url: string,
+    answered: (html: string) => boolean,
+    label: string,
+  ): Promise<string> {
+    const attempt = async (): Promise<string> => {
+      const html = await this.loadInHiddenWindow(url);
+      const blocked = blockedPageReason(html);
+      if (blocked) throw new Error(`${label}没正常给页面：${blocked}`);
+      return html;
+    };
+    let html = await attempt();
+    if (answered(html)) return html;
+    html = await attempt();
+    if (answered(html)) return html;
+    throw new Error(`${label}返回的不是搜索结果页（改版？）`);
   }
 
   /**
@@ -973,6 +1075,9 @@ export class CoverFetcher {
   private async doLoad(url: string, gen: number): Promise<string> {
     // 排队排到一半 stop() 了：代数变了，窗口可能已经销毁，直接放弃，别去碰它
     if (gen !== this.generation) throw new AbortedError('封面抓取已停止');
+    // 真正的限速在这里：**每个页面请求之前**按抖动间隔等一会儿（不是每本书）
+    await this.pace();
+    if (gen !== this.generation) throw new AbortedError('封面抓取已停止');
     // 要复用这个窗口了：取消上一次排的闲置拆除，不然可能刚复用完就被拆掉
     if (this.idleTimer) { clearTimeout(this.idleTimer); this.idleTimer = null; }
 
@@ -994,6 +1099,8 @@ export class CoverFetcher {
       // （摄像头/麦克风/通知……），而这是个不可见窗口，用户完全看不到、也没法拒绝
       this.win.webContents.session.setPermissionRequestHandler((_wc, _permission, cb) => cb(false));
       this.win.webContents.session.setPermissionCheckHandler(() => false);
+      // UA 也在隔离清单里：Electron 默认 UA 自报家门，起点 probe.js 会据此给验证页
+      this.configureUserAgent(this.win);
     }
     // 之后一律用这个局部变量，不再读 this.win——stop() 可能在下面的 await
     // 期间把 this.win 置空，读 this.win.webContents 会直接 TypeError

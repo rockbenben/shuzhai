@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { launchStartDecision, makeProgressGate, recoveryDelay, uiYieldDecision } from './pacing.ts';
+import {
+  launchStartDecision, makeProgressGate, recoveryDelay, REQUEST_REST_EVERY,
+  requestPace, uiYieldDecision,
+} from './pacing.ts';
 
 /**
  * 这两组断言守的是**只在八千本的真实书库上才暴露**的两个问题。
@@ -75,4 +78,27 @@ test('暂停后的复检节奏：2/4/8 分钟翻倍，之后封顶 10 分钟', (
   // 不能无限翻倍，否则限流持续一晚上就变成几小时才探一次
   assert.equal(recoveryDelay(3), 600_000);
   assert.equal(recoveryDelay(99), 600_000);
+});
+test('每请求的间隔在基准上下抖动，不是固定值', () => {
+  assert.equal(requestPace(3_500, 0, () => 0).delayMs, 2_275);
+  assert.equal(requestPace(3_500, 0, () => 1).delayMs, 4_725);
+  // 基准被写成 0 也不会连成串
+  assert.ok(requestPace(0, 0, () => 0).delayMs >= 300);
+});
+
+test('每 15 个请求歇一次长的，其余请求不歇', () => {
+  for (const n of [1, 14, 16, 29]) {
+    assert.equal(requestPace(3_500, n, () => 0).resting, false, `第 ${n} 个请求不该长休息`);
+  }
+  for (const n of [REQUEST_REST_EVERY, REQUEST_REST_EVERY * 2]) {
+    const pace = requestPace(3_500, n, () => 0);
+    assert.equal(pace.resting, true, `第 ${n} 个请求该长休息`);
+    assert.ok(pace.delayMs >= 15_000, '长休息至少 15 秒');
+  }
+});
+
+test('第一个请求不算长休息（不然用户点一下「联网补全」先等 15 秒）', () => {
+  const pace = requestPace(3_500, 0, () => 0);
+  assert.equal(pace.resting, false);
+  assert.ok(pace.delayMs < 15_000);
 });

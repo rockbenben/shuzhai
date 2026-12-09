@@ -230,7 +230,7 @@ sed -n '1234,1300p' docs/lessons.md   # 读那一段
 
 ### `src/core/enrich.ts`
 
-补全元数据：**只管「找到之后怎么落库」**（支持主地址详情页优先、搜索链候选合并 `mergeCandidates`；带 `trustIdentity` 放行手动粘贴链接），去哪儿找是 cover-fetcher 的事（spec §3.1 §4）。⚠️ **候选里有的字段都要落**——连载状态原来**压根不在候选里**（书表里明明有这一列、网上也明写着），于是补全完「连载状态」永远是「未知」。⚠️ **一律「只补空缺」**：作者 / 简介 / 封面 / 分类本地有就不动；**来源站点原来是无条件覆盖**（用户自己填的会被抓来的顶掉）✗，现已一并按空缺才补；连载状态按「只补 unknown」办（`applySerialIfUnknown` —— **判据住这儿**，`site-adapters.ts` 从这里转出去一份，不另抄）
+补全元数据：**只管「找到之后怎么落库」**（支持主地址详情页优先、搜索链候选合并 `mergeCandidates`；带 `trustIdentity` 放行手动粘贴链接），去哪儿找是 cover-fetcher 的事（spec §3.1 §4）。⚠️ **候选里有的字段都要落**——连载状态原来**压根不在候选里**（书表里明明有这一列、网上也明写着），于是补全完「连载状态」永远是「未知」。⚠️ **一律「只补空缺」**：作者 / 简介 / 封面 / 分类本地有就不动；**来源站点原来是无条件覆盖**（用户自己填的会被抓来的顶掉）✗，现已一并按空缺才补；连载状态按「只补 unknown」办（`applySerialIfUnknown` —— **判据住这儿**，`site-adapters.ts` 从这里转出去一份，不另抄）。⚠️ **封面下载要带 Referer 和普通 UA**：豆瓣图床没有 Referer 直接回 HTTP 418，正文是 **14 字节**的假 JPEG（`res.ok` 为 false），封面被当成下载失败跳过、而这本书记的是 ok，**队列再也不会回来**——真实库 620 本豆瓣书**一本封面都没有**，就是这么静默成立的。`downloadCover` 的 `referer` 从候选那一页的 origin 取；`validateCoverBytes` 另拒一类「默认封面」（豆瓣没封面的条目给 `book-default-lpic.gif`，文件头和体积过得了旧校验）
 
 ### 书架上那几样**通知**（`App.tsx` 的 `.toasts`）
 
@@ -268,7 +268,7 @@ sed -n '1234,1300p' docs/lessons.md   # 读那一段
 
 ### `src/core/pacing.ts`
 
-**只在大库上才暴露的两条判据**：进度事件限流、封面抓取给界面让路
+**只在大库上才暴露的三条判据**：进度事件限流、封面抓取给界面让路、每请求的抓取节奏（`requestPace`：抖动 + 周期长休息；参数和理由见 `cover-fetcher.ts` 顶部）
 
 ### `src/core/rename.ts`
 
@@ -352,15 +352,19 @@ schema + 迁移（有几条就是 `SCHEMA_VERSION`，当场跑 `counts.mjs` 看�
 
 ### `src/core/cover-source.ts`
 
-封面抓取队列（nextPending / recordResult / fetchStats / reset* / dropResults）。站点解析已经搬到 `site-adapters.ts`（spec §3.1）
+封面抓取队列（nextPending / recordResult / fetchStats / reset* / dropResults）。站点解析已经搬到 `site-adapters.ts`（spec §3.1）。⚠️ **两个一次性回填**：`resetForInfoBackfill`（有地址没简介）和 `resetForCoverBackfill`（有地址没封面），标记是 `cover.infoBackfill` / `cover.coverBackfill`，各跑一次。清的都是 verdict 行、不碰铁律数据；处理完行重新落库就不再满足入队条件，所以自终止
 
 ### `src/core/site-adapters.ts`
 
-内置站点的「怎么认这个站」：搜索候选、健康探针、校验源、按域名认适配器。封面链和更新检查共用同一份规则，不再各抄一份（内置 8 站：起点、书旗、纵横、番茄、豆瓣、独阅读、晋江、飞卢）（spec §3.1 §4）。⚠️ **这里只「认」，不「写」**：`serialFromHtml` 只从页面认出连载状态（认不出就是认不出 ✗ 不猜），写进库走 `enrich.ts` 那一份判据——**认页面和落库分两处**，免得同一件事长出两份实现
+内置站点的「怎么认这个站」：搜索候选、健康探针、校验源、按域名认适配器。封面链和更新检查共用同一份规则，不再各抄一份（内置 8 站：起点、书旗、纵横、番茄、豆瓣、独阅读、晋江、飞卢）（spec §3.1 §4）。⚠️ **这里只「认」，不「写」**：`serialFromHtml` 只从页面认出连载状态（认不出就是认不出 ✗ 不猜），写进库走 `enrich.ts` 那一份判据——**认页面和落库分两处**，免得同一件事长出两份实现。⚠️ **HTTP 200 也可能是「没答」**：`qidianAnswered` 分「真的是搜索结果页」和「probe.js 空壳/验证页」，`blockedPageReason` 认验证提示词和空页——认出来就抛，**绝不把「没问出来」写成 nomatch**（nomatch 会落库，队列再也不回来）。⚠️ 判据只能看 `title` + 去掉 `script/style` 后的可见文本：起点每个正常页面都引用腾讯验证码 SDK，拿整页 HTML 搜 `captcha` 会把**所有**页面判成验证页（实测 4/4 本书当场全 failed）。⚠️ 起点详情页的连载状态在 `og:novel:status` 里：`parseSerial` 先找搜索页的 li 块，找不到再认它（详情页没有搜索块，原来这条路永远补不上）
 
 ### `src/core/cover-custom.ts`
 
 **自定义封面源**：搜索地址 + 正则（支持 `urlRe` 详情页，简介分类从详情页出），不跑 JS（spec §3.1）
+
+### `src/core/user-agent.ts`
+
+抓取用的浏览器身份，**唯一一份**：隐藏窗口、普通 HTTP、封面下载都从这里取。⚠️ Electron 默认 UA 带 `Electron/45.x` 和 app 名，起点 probe.js 这类验证脚本会据此把客户端带到验证页（真实 Chrome 躲开的就是这个指纹；我们换不了内核，至少别自报家门）。Chromium 版本取运行时真实值——版本和行为对不上同样是破绽。⚠️ 豆瓣图床按 Referer 放行，`imageHeaders` 就是封面下载的头（理由见 `enrich.ts` 那条）
 
 ### `src/core/fonts.ts`
 
@@ -376,7 +380,7 @@ schema + 迁移（有几条就是 `SCHEMA_VERSION`，当场跑 `counts.mjs` 看�
 
 ### `src/main/cover-fetcher.ts`
 
-封面抓取的 Electron 侧：隐藏窗口 + 后台循环（spec §3.1）
+封面抓取的 Electron 侧：隐藏窗口 + 后台循环（spec §3.1）。⚠️ **限速按「每个页面请求」算**（不是每本书）：一本书最多五个请求，按书间隔那一串是背靠背打出去的。基准存库里、撞限流翻倍（`cover.gapMs`，上限 20 秒），叠每请求 0.65–1.35 倍抖动和每 15 个请求一次 15–30 秒长休息，算法在 `core/pacing.ts` 的 `requestPace`（参数参照起点抓取工作台：3.5–15 秒 + 每 15 个请求一次长休息）。⚠️ **隐藏窗口的 UA 必须是普通 Chrome**（`user-agent.ts`）。⚠️ 起点搜索页走 `loadAnsweredInHiddenWindow`：不答先重读一次，还不答就抛（记 failed、下次自动重试），**不写 nomatch**
 
 ### `src/server/api.ts`
 

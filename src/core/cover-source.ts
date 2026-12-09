@@ -158,3 +158,28 @@ export function resetForInfoBackfill(db: DatabaseSync): number {
       .run().changes,
   );
 }
+
+/**
+ * 老库一次性补封面：**有在线地址却没有封面的书**，把 verdict 清掉让队列按「读已知地址」
+ * 那条路重新补一次。
+ *
+ * 存在的理由是一条静默的 bug：豆瓣图床没有 Referer 会回 418 + 14 字节的假图，封面
+ * 被跳过、但这本书记的是 ok（地址/简介都补上了），于是**永远不会再回来**。
+ * 真实库上量的：来自豆瓣的 **620 本书一本封面都没有**，连同 2 本别的源共 **622 本**
+ * 「有地址却没封面」。修好 Referer 之后这批书只要重跑一次就能拿回封面，不用人一本本点。
+ *
+ * 自终止同 `resetForInfoBackfill`：处理完行会重新落库，书就不再满足入队条件；标记
+ * （`cover.coverBackfill`）由 cover-fetcher 在 `start()` 里落，一次应用只跑一次。
+ */
+export function resetForCoverBackfill(db: DatabaseSync): number {
+  return Number(
+    db
+      .prepare(
+        `delete from cover_fetch where book_id in (
+            select b.id from book b
+             where (b.cover_path is null or b.cover_path = '')
+               and exists (select 1 from online_link l where l.book_id = b.id))`,
+      )
+      .run().changes,
+  );
+}

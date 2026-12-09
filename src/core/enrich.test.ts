@@ -467,3 +467,62 @@ test('mergeCandidates：详情页没给 tags 时用搜索候选的', () => {
   assert.deepEqual(m.tags, ['热血', '爽文']);
   assert.equal(m.intro, '详情页简介');
 });
+
+// ── 封面下载的身份与占位图 ────────────────────────────────
+
+test('封面下载带 Referer 和普通 Chrome UA', async () => {
+  // 豆瓣图床没有 Referer 直接回 HTTP 418，正文是 14 字节的假 JPEG；
+  // 不带的旧写法把 620 本豆瓣书里的 609 本封面静默丢掉了
+  const url = 'https://img3.doubanio.com/view/subject/l/public/s26355120.jpg';
+  let seen: Headers | undefined;
+  const capture = (async (_input: string | URL | Request, init?: RequestInit) => {
+    seen = new Headers(init?.headers);
+    return new Response(new Uint8Array(PNG), {
+      status: 200,
+      headers: { 'content-type': 'image/jpeg' },
+    });
+  }) as typeof globalThis.fetch;
+
+  const path = await downloadCover(userData, bookId, url, {
+    fetchImpl: capture,
+    referer: 'https://book.douban.com/',
+  });
+  assert.ok(existsSync(path));
+  assert.equal(seen!.get('referer'), 'https://book.douban.com/');
+  assert.match(seen!.get('user-agent') ?? '', /Chrome\//);
+  assert.doesNotMatch(seen!.get('user-agent') ?? '', /Electron/i);
+});
+
+test('applyCandidate 把候选那一页当封面 Referer', async () => {
+  let referer = '';
+  const capture = (async (_input: string | URL | Request, init?: RequestInit) => {
+    referer = new Headers(init?.headers).get('referer') ?? '';
+    return new Response(new Uint8Array(PNG), {
+      status: 200,
+      headers: { 'content-type': 'image/png' },
+    });
+  }) as typeof globalThis.fetch;
+
+  const r = await applyCandidate(
+    db,
+    userData,
+    bookId,
+    {
+      ...good,
+      url: 'https://book.douban.com/subject/36440795/',
+      coverUrl: 'https://img3.doubanio.com/view/subject/l/public/s34558522.jpg',
+    },
+    { fetchImpl: capture },
+  );
+  assert.ok(r.applied.includes('封面'));
+  assert.equal(referer, 'https://book.douban.com/', '图床要的是来源站，不是图片地址');
+});
+
+test('豆瓣默认封面 book-default-lpic.gif 不算封面', () => {
+  // 没有封面的豆瓣条目给的是这张灰底占位图，文件头/体积都过得了原来的三道校验
+  const r = validateCoverBytes(
+    JPEG,
+    'https://asset.doubanio.com/cuphead/book-static/pics/book-default-lpic.gif',
+  );
+  assert.equal(r.ok, false, '占位封面存下去就是书架上多一张灰底图');
+});

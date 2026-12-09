@@ -19,6 +19,7 @@ import { addLink } from './links.ts';
 import { tagBooks } from './library.ts';
 import { coverDir, collectCoverBytes } from './cover.ts';
 import { Readable } from 'node:stream';
+import { BROWSER_UA, imageHeaders } from './user-agent.ts';
 // **只取类型**（编译期擦掉）——`site-adapters.ts` 在运行时要引本文件，
 // 反过来再引它就成了环。连载状态这个类型住那边（它认页面），判据住这边（它管落库）。
 import type { SerialState } from './site-adapters.ts';
@@ -142,6 +143,9 @@ const MIME_EXT: Record<string, string> = {
 
 const MAX_REMOTE_COVER_BYTES = 5 * 1024 * 1024;
 
+/** 已知的默认/占位封面路径特征（见 validateCoverBytes） */
+const COVER_PLACEHOLDER_MARKERS = ['default_book', 'book-default', 'default-cover', 'default_cover', 'no-cover', 'placeholder'];
+
 /**
  * 下载回来的字节到底是不是一张能用的封面。三条，都是兜底
  * （主防线是提取时取 data-original 而不是 src）：
@@ -151,7 +155,13 @@ export function validateCoverBytes(
   buf: Uint8Array,
   url: string,
 ): { ok: true } | { ok: false; reason: string } {
-  if (url.includes('default_book')) return { ok: false, reason: '这是站点的懒加载占位图' };
+  // 站点的默认封面（不只是懒加载占位图）：豆瓣没有封面的书给的是
+  // asset.doubanio.com/cuphead/book-static/pics/book-default-lpic.gif——
+  // 文件头合法、体积也过 2KB，只靠字节校验拦不住，存下去就是一张灰底占位图。
+  const lowerUrl = url.toLowerCase();
+  if (COVER_PLACEHOLDER_MARKERS.some((m) => lowerUrl.includes(m))) {
+    return { ok: false, reason: '这是站点的默认/占位封面' };
+  }
   if (buf.length < 2048) return { ok: false, reason: `只有 ${buf.length} 字节，不像封面` };
   if (buf.length > MAX_REMOTE_COVER_BYTES) return { ok: false, reason: '超过 5MB，不像封面' };
   const isJpeg = buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
@@ -170,15 +180,23 @@ export function validateCoverBytes(
  * 把远端封面下下来存进 userData。
  * **按 Content-Type 定扩展名**，不信 URL 里的后缀——很多站点的封面地址没有后缀，
  * 或者后缀和真实格式对不上。
+ *
+ * `referer` 不是可选的礼貌头：**豆瓣图床没有它直接回 HTTP 418**，正文是一张
+ * 14 字节的 JPEG——`res.ok` 为 false，封面被当作下载失败跳过，而这本书照样记 ok
+ * （地址和简介都补上了），于是队列再也不会回来。真实库上 620 本豆瓣书**一本封面都没有**，
+ * 就是这么静默成立的。UA 同理，图床也在看。
  */
 export async function downloadCover(
   userDataDir: string,
   bookId: number,
   url: string,
-  opts: { fetchImpl?: FetchLike } = {},
+  opts: { fetchImpl?: FetchLike; referer?: string } = {},
 ): Promise<string> {
   const f = opts.fetchImpl ?? globalThis.fetch;
-  const res = await f(url, { signal: AbortSignal.timeout(20_000) });
+  const res = await f(url, {
+    headers: imageHeaders(opts.referer),
+    signal: AbortSignal.timeout(20_000),
+  });
   if (!res.ok) throw new Error(`封面下载失败：HTTP ${res.status}`);
 
   const type = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
@@ -202,6 +220,18 @@ export async function downloadCover(
   const target = join(dir, `${bookId}-${Date.now()}${ext}`);
   await writeFile(target, buf);
   return target;
+}
+
+/** 从候选的书页地址取一个 Referer（只取 origin）；取不出就不带，别造一个假的 */
+function pageOrigin(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return undefined;
+    return `${u.origin}/`;
+  } catch {
+    return undefined;
+  }
 }
 
 export interface EnrichResult {
@@ -320,7 +350,11 @@ export async function applyCandidate(
       skipped.push('封面（本地已有）');
     } else {
       try {
-        const path = await downloadCover(userDataDir, bookId, candidate.coverUrl, opts);
+        // 图床看 Referer：豆瓣没有它直接回 418。候选那一页就是这张图的来源。
+        const path = await downloadCover(userDataDir, bookId, candidate.coverUrl, {
+          ...opts,
+          referer: pageOrigin(candidate.url),
+        });
         db.prepare('update book set cover_path = ? where id = ?').run(path, bookId);
         applied.push('封面');
       } catch (e) {
@@ -367,9 +401,7 @@ export async function searchSource(
 
   const res = await f(url, {
     headers: {
-      'user-agent':
-        opts.ua ??
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36',
+      'user-agent': opts.ua ?? BROWSER_UA,
       'accept-language': 'zh-CN,zh;q=0.9',
     },
     signal: AbortSignal.timeout(15_000),

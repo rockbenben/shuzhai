@@ -4,7 +4,8 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   adapterForUrl, qidianAdapter, shuqiAdapter, doubanAdapter, zonghengAdapter, fanqieAdapter,
   duyueduAdapter, jjwxcAdapter, falooAdapter,
-  adapterById, matchWithAliases, probeSaysHealthy, doubanAnswered, HEALTH_PROBE,
+  adapterById, matchWithAliases, probeSaysHealthy, doubanAnswered, qidianAnswered,
+  blockedPageReason, HEALTH_PROBE,
   applySerialIfUnknown, serialFromHtml, parseOpenGraph, detailCandidateFromHtml,
 } from './site-adapters.ts';
 import type { Candidate } from './enrich.ts';
@@ -843,4 +844,61 @@ test('飞卢详情页：og 通用解析取齐书名/作者/分类/封面/简介'
   assert.equal(c!.coverUrl, 'http://img.faloo.com/Novel/498x705/1/1595/001595957.jpg');
   assert.equal(c!.intro, '天幕降临诸天，开局盘点万界战力量级。');
   assert.equal(c!.site, 'faloo');
+});
+
+// ── 封面抓取这条路遇到过的两个「200 但不是我们要的页」─────────────────
+
+test('豆瓣详情页：作者后面跟着「出版时间/统一书号」时不许吃进作者', () => {
+  // 真实页（book.douban.com/subject/36440795/）的 #info 就是作者链接后面直接接这两个字段。
+  // 截止词清单里原来没有它们，作者被读成「亲吻指尖 出版时间: 2010 统一书号: …」，
+  // 精确匹配当场判成「作者不一致」，这本书以 failed 永久出队（真实库里有这一条）。
+  const html = '<span property="v:itemreviewed">示例书甲</span>'
+    + '<meta property="og:image" content="https://img3.doubanio.com/view/subject/l/public/s34558522.jpg" />'
+    + '<div id="info"><span class="pl"> 作者</span>: <a href="/search/x">示例作者甲</a><br/>'
+    + '<span class="pl">出版时间:</span> 2010<br/><span class="pl">统一书号:</span> 10000-0041<br/></div>';
+  const c = doubanAdapter.parseDetail!(html, 'https://book.douban.com/subject/36440795/');
+  assert.equal(c!.author, '示例作者甲');
+});
+
+test('豆瓣详情页：作者不是链接时按截止词截断', () => {
+  const html = '<span property="v:itemreviewed">某书</span>'
+    + '<div id="info"><span class="pl">作者</span>: 某作者 出版时间: 2010 统一书号: 10000-0041<br/></div>';
+  const c = doubanAdapter.parseDetail!(html, 'https://book.douban.com/subject/2/');
+  assert.equal(c!.author, '某作者');
+});
+
+test('起点详情页：og:novel:status 也能认连载状态（详情页没有搜索块）', () => {
+  // 「直接读主地址」那条路走的是详情页，原来 parseSerial 只认搜索页的 li 块，
+  // 于是这批书的连载状态永远是「未知」——而页面上明明写着
+  const finished = '<meta property="og:novel:status" content="完本" />'
+    + '<meta property="og:novel:book_name" content="某书" /><title>某书</title>';
+  assert.equal(qidianAdapter.parseSerial!(finished, '某书'), 'finished');
+  assert.equal(qidianAdapter.parseSerial!(finished.replace('完本', '连载'), '某书'), 'ongoing');
+  assert.equal(qidianAdapter.parseSerial!('<html>没有状态</html>', '某书'), null, '认不出就不猜');
+});
+
+test('起点：空壳验证页不算「答了」，相关结果页和空搜索结果都算', () => {
+  // 限流时 probe.js 给的是 209 字节空壳（HTTP 202）；而真的没搜到时页面照样完整
+  assert.equal(qidianAnswered(QIDIAN_SEARCH_FIXTURE), true);
+  assert.equal(qidianAnswered('<html><body><p>没有找到相关作品</p></body></html>'), true);
+  assert.equal(qidianAnswered('<html><body><p>本书的相关作品</p></body></html>'), true);
+  assert.equal(qidianAnswered('<html><script src="/x/probe.js"></script><body></body></html>'), false);
+  assert.equal(qidianAnswered(''), false);
+});
+
+test('验证页/空壳页要能认出来（HTTP 200 也可能是「没答」）', () => {
+  const blank = '<!DOCTYPE html><html><head><meta charset="UTF-8">'
+    + '<script src="/C2WF946J0/probe.js?v=x"></script></head><body></body></html>';
+  assert.match(blockedPageReason(blank)!, /空/);
+  assert.ok(blockedPageReason(''), '空字符串也得当成空壳页');
+  const verifyPage = '<html><title>安全验证</title><body>请完成验证' + ' '.repeat(600) + '</body></html>';
+  assert.match(blockedPageReason(verifyPage)!, /安全验证|请完成验证/);
+  assert.match(blockedPageReason('<html><title>请完成 captcha</title><body>' + 'x'.repeat(800) + '</body></html>')!, /captcha/);
+  assert.equal(blockedPageReason(QIDIAN_SEARCH_FIXTURE), null, '正常搜索结果页不许误报');
+  // 回归：起点每个正常页面都引用腾讯验证码 SDK，"captcha" 只出现在 script 里。
+  // 拿整页 HTML 搜字曾把所有页面都判成验证页（实测四本书全 failed）。
+  const withCaptchaSdk = '<html><head><title>某书_小说免费阅读-起点中文网</title>'
+    + '<script async src="https://turing.captcha.qcloud.com/TCaptcha.js"></script></head>'
+    + '<body>' + '正常正文 '.repeat(200) + '</body></html>';
+  assert.equal(blockedPageReason(withCaptchaSdk), null, 'script 里的 captcha 不算');
 });

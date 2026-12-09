@@ -143,6 +143,46 @@ export function doubanAnswered(html: string): boolean {
   return /window\.__DATA__\s*=/.test(html);
 }
 
+/**
+ * 起点**答没答**这次搜索。
+ *
+ * 限流/验证时 probe.js 给的是一个 209 字节的空壳页（HTTP 202），里面没有任何搜索结果；
+ * 而真的没搜到时页面照样是完整的搜索结果页（带「相关作品」或「没有找到」）。这两者
+ * 在 `parseCandidates` 眼里都是「0 条命中」——**分不开就会把限流写成 nomatch**，
+ * 而那个结论会落进 `cover_fetch`，队列再也不会回来问第二次。
+ */
+export function qidianAnswered(html: string): boolean {
+  return /class="res-book-item/.test(html) || html.includes('相关作品') || html.includes('没有找到');
+}
+
+const BLOCK_MARKERS = ['安全验证', '验证码', '滑动验证', '人机验证', '访问受限', '请完成验证', '请输入验证码'];
+
+/**
+ * 这一页是不是站点拦下来的（验证页 / 空壳页）？返回一句人能读的原因，不是就返回 null。
+ *
+ * 和 `doubanAnswered` 同一条判据：**HTTP 200 也可能是「没答」**。辨认依据是起点抓取工作台里实测
+ * 有效的特征——验证提示词和「正文短得不像一个页面」。认出来就抛，
+ * **绝不把「没问出来」写成「站上没有」**。
+ */
+export function blockedPageReason(html: string): string | null {
+  if (html.length < 500) return `页面几乎是空的（${html.length} 字节）`;
+  // ⚠️ **只看 title 和去掉 script/style 之后的可见文本。** 拿整页 HTML 搜字会全误报：
+  // 起点每个正常页面都引用腾讯验证码 SDK（turing.captcha.qcloud.com），"captcha"
+  // 就写在 <script src> 里。真实页验证过：可见文本里一个都没有。
+  const sample = html.length > 200_000 ? html.slice(0, 200_000) : html;
+  const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(sample)?.[1] ?? '';
+  const visible = sample
+    .replace(/<script\b[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .slice(0, 4000);
+  const haystack = `${title} ${visible}`;
+  for (const m of BLOCK_MARKERS) if (haystack.includes(m)) return `页面提示「${m}」`;
+  if (/captcha/i.test(haystack)) return '页面出现 captcha 验证';
+  return null;
+}
+
 function parseDoubanCandidates(html: string): Candidate[] {
   // 找 window.__DATA__ = 后面的 JSON 对象。
   // 不能用懒惰匹配 (\{[\s\S]*?\})，因为 abstract 字段里可能含有 };，
@@ -302,14 +342,26 @@ function parseDoubanDetail(html: string, url: string): Candidate | null {
     /property="v:itemreviewed"[^>]*>([^<]+)</.exec(html)?.[1]?.trim()
     ?? metaContent(html, 'og:title');
   const cover = metaContent(html, 'og:image');
-  // #info 剥标签后形如「作者 : [法] 圣埃克苏佩里 译者 : 马振骋 出版社: …」。
-  // 去 [国籍]，多个作者（/ 分隔）取第一个，截到下一个字段标签。
-  const infoText = cleanText(/id="info"[\s\S]*?<\/div>/.exec(html)?.[0] ?? '');
+  // #info 里作者是链接（「作者</span>: <a>人名</a>」），优先取锚文本；取不到时退到
+  // 剥标签后的文本，去 [国籍]、多个作者（/ 分隔）取第一个、截到下一个字段标签。
+  const infoHtml = /id="info"[\s\S]*?<\/div>/.exec(html)?.[0] ?? '';
+  const infoText = cleanText(infoHtml);
   let author: string | null = null;
-  // 冒号前后都可能有空白（真实页是「作者</span>: 」，剥标签后冒号贴脸；留余量）
-  const am = /作者\s*[：:]\s*([\s\S]*?)(?:\s+(?:译者|出版社|出版年|ISBN|页数|装帧|定价|原作名|副标题|丛书)\s*[：:]|$)/.exec(infoText);
-  if (am) {
-    author = am[1].replace(/\[[^\]]*\]/g, '').split(/[/／]/)[0].trim() || null;
+  // 作者优先取「作者 … <a>」的锚文本：真实页的 #info 里作者是链接，
+  // 比在剥光标签的一长串字段里猜边界稳得多。
+  const authorLink = /作者[\s\S]{0,80}?<a[^>]*>([\s\S]*?)<\/a>/.exec(infoHtml)?.[1];
+  if (authorLink) {
+    author = cleanText(authorLink).replace(/\[[^\]]*\]/g, '').split(/[/／]/)[0].trim() || null;
+  }
+  if (!author) {
+    // 冒号前后都可能有空白（真实页是「作者</span>: 」，剥标签后冒号贴脸；留余量）。
+    // ⚠️ 截止词要覆盖**所有**可能跟在作者后面的字段：真实页有「出版时间」「统一书号」
+    // 而原来的清单里没有它们，于是作者被读成「示例作者甲 出版时间: 2010 统一书号: …」，
+    // 精确匹配当场判成「作者不一致」，这本书以 failed 永久出队（真实库里有这一条）。
+    const am = /作者\s*[：:]\s*([\s\S]*?)(?:\s+(?:译者|出版社|出版年|出版时间|ISBN|统一书号|页数|装帧|定价|原作名|副标题|丛书|出品方|标签|介质|字数)\s*[：:]|$)/.exec(infoText);
+    if (am) {
+      author = am[1].replace(/\[[^\]]*\]/g, '').split(/[/／]/)[0].trim() || null;
+    }
   }
   // 页面里有好几个 .intro：书的简介、作者简介、还有空块——取第一个有正文的
   let intro: string | null = null;
@@ -422,6 +474,15 @@ function qidianSerialFromBlock(block: string): SerialState | null {
   return m[1] === '连载' ? 'ongoing' : 'finished';
 }
 
+/** 「完本/完结/已完结」→ finished，「连载/连载中」→ ongoing；认不出不猜 */
+function serialFromStatusText(raw: string | null): SerialState | null {
+  const s = (raw ?? '').trim();
+  if (!s) return null;
+  if (s.includes('完本') || s.includes('完结')) return 'finished';
+  if (s.includes('连载')) return 'ongoing';
+  return null;
+}
+
 // 在搜索结果 HTML 里找命中的 li 块；优先按 bid，bid 为空/没中再按书名（含别名）
 function qidianFindBlock(html: string, bid: string | null, bookTitle: string): string | null {
   const blocks = [...html.matchAll(/<li[^>]*class="res-book-item[^"]*"[\s\S]*?<\/li>/g)].map((m) => m[0]);
@@ -466,7 +527,11 @@ export const qidianAdapter: SiteAdapter = {
   parseDetail: (html) => parseOpenGraph(html, 'qidian'),
   parseSerial(html, bookTitle) {
     const block = qidianFindBlock(html, null, bookTitle);
-    return block ? qidianSerialFromBlock(block) : null;
+    if (block) return qidianSerialFromBlock(block);
+    // 详情页没有搜索块，但它把状态写在 og:novel:status 里（服务端直出，隐藏窗口渲染后
+    // 就在 <head>）。原来这条路只认搜索页，于是「直接读主地址」的书永远补不上连载状态。
+    // **只认页面上明写的，认不出就是 null，不猜。**
+    return serialFromStatusText(metaContent(html, 'og:novel:status'));
   },
   latestRequest(book) {
     return { url: qidianAdapter.searchUrl!(book.title), needsBrowser: true };

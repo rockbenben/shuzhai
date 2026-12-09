@@ -7,7 +7,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { openDb } from './db.ts';
 import {
   nextPending, recordResult, fetchStats, resetMisses, resetFailed, dropResults,
-  resetForInfoBackfill,
+  resetForInfoBackfill, resetForCoverBackfill,
 } from './cover-source.ts';
 import { addLink } from './links.ts';
 
@@ -172,4 +172,26 @@ test('resetForInfoBackfill：只删「有链接没简介」的 verdict 行', () 
   const left = db.prepare('select book_id from cover_fetch order by book_id').all().map((r) => ({ ...r }));
   assert.deepEqual(left, [{ book_id: b }, { book_id: c }]);
   assert.equal(nextPending(db)!.id, a, '删掉的书被队列捞回来走详情页那条路');
+});
+
+test('resetForCoverBackfill：只把「有地址却没封面」的 verdict 清回队列', () => {
+  const a = addBook('甲', '某人'); // 有地址没封面：豆瓣图床 418 的受害者
+  addLink(db, a, 'https://book.douban.com/subject/1/');
+  recordResult(db, a, 'ok', 'douban');
+
+  const b = addBook('乙', '某人'); // 没地址，清回去也没法补
+  recordResult(db, b, 'nomatch', 'qidian');
+
+  const c = addBook('丙', '某人', 'C:/covers/c.jpg'); // 已经有封面，不该动
+  addLink(db, c, 'https://www.qidian.com/book/3/');
+  recordResult(db, c, 'ok', 'qidian');
+
+  const d = addBook('丁', '某人'); // 有地址、上一轮记的是 nomatch：同样该重试一次
+  addLink(db, d, 'https://www.shuqi.com/book/4.html');
+  recordResult(db, d, 'nomatch', 'shuqi');
+
+  assert.equal(resetForCoverBackfill(db), 2);
+  const left = db.prepare('select book_id from cover_fetch order by book_id').all().map((row) => ({ ...row }));
+  assert.deepEqual(left, [{ book_id: b }, { book_id: c }]);
+  assert.equal(nextPending(db)!.id, a, '清掉的那两本重新进队列');
 });
