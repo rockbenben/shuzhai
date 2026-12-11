@@ -1038,3 +1038,34 @@ test('缩进写、但前后空行隔开的行不算正文句——形状优先�
   const r = parseChapters(Buffer.from(lines.join('\n'), 'utf8'), 'utf-8', BUILTIN_RULES);
   assert.equal(r.chapters.filter((c) => c.title.includes('说得半截就收了')).length, 6, '空行隔开的行被当正文吞了');
 });
+
+test('「正文：」是正文里的字段标签，不是章节标题', () => {
+  // 一本 1660 万字节的书里 47 处信函/通稿模板是「标题：…／正文：…」，
+  // 每一行「正文：」都被 standard 收成了章节；真实库里另有 20 本也存着这一章。
+  // 判据：正文紧跟冒号就是字段名；真标题是「正文」单独成行，或「正文 第N章」。
+  const 正文 = '他把信折好，放回抽屉里。'.repeat(60);
+  const lines = [
+    '第1章 起', 正文,
+    '标题：告一段落',
+    '正文：',
+    '他说，算了。', 正文,
+    '第2章 承', 正文,
+    '正文: 附件三点', 正文,
+    '第3章 转', 正文,
+  ];
+  const r = parseChapters(Buffer.from(lines.join('\n'), 'utf8'), 'utf-8', BUILTIN_RULES);
+  assert.equal(r.ruleName, 'standard');
+  assert.deepEqual(r.chapters.map((c) => c.title), ['第1章 起', '第2章 承', '第3章 转']);
+
+  // 「正文」单独成行、「正文 第三章 …」这种还是标题——别把真标题一起挡掉
+  const kept = parseChapters(
+    Buffer.from(
+      ['第1章 起', 正文, '正文', 正文, '第2章 承', 正文, '正文 第三章 龙虎旗牌', 正文].join('\n'),
+      'utf8',
+    ),
+    'utf-8',
+    BUILTIN_RULES,
+  );
+  assert.ok(kept.chapters.some((c) => c.title === '正文'), '单独一行的「正文」是真标题');
+  assert.ok(kept.chapters.some((c) => c.title === '正文 第三章 龙虎旗牌'), '「正文 第N章」是真标题');
+});
