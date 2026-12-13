@@ -616,6 +616,27 @@ test('归类：shelf.forBook / addBooks / removeBooks 三个 rpc 都接上了', 
   await rpc['shelf.remove']!({ id });
 });
 
+/*
+ * **「改了几本」数的是真的改了几行，不是「传进来几个 id」。**
+ * 同 `applyExtract` / `tagBooks` / `createdTags` 那几处（`num()` 顶上那段记着
+ * `tag.delete` 的形状）：外部工具传一个不存在的 book id 时，
+ * `updated: N` 会让调用方以为 N 本都归好了，而库里一行都没动。
+ */
+test('category.assign 数的是真的改了几行，不是传进来几个 id', async () => {
+  const cat = Number(db.prepare("insert into category(name) values('RPC 分类')").run().lastInsertRowid);
+  const book = Number(db.prepare("insert into book(title) values('RPC 归类书')").run().lastInsertRowid);
+  const assign = async (bookIds: number[]) =>
+    (await rpc['category.assign']!({ bookIds, categoryId: cat })) as { updated: number };
+
+  assert.equal((await assign([book])).updated, 1);
+  assert.equal((await assign([book, 999999])).updated, 1, '不存在的 id 一行都没改，不能算进 updated');
+  assert.equal((await assign([999998, 999999])).updated, 0, '一本都不存在时要说 0，不能说「改好了」');
+  assert.equal(
+    (db.prepare('select count(*) n from book where category_id = ?').get(cat) as { n: number }).n,
+    1,
+  );
+});
+
 test('shelf.forBook 缺 bookId 要抛，不能拿 NaN 去查库', async () => {
   await assert.rejects(async () => rpc['shelf.forBook']!({}), /bookId/);
 });

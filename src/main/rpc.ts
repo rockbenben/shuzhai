@@ -1244,13 +1244,20 @@ export function createRpc(
     'category.assign': (params) => {
       const { bookIds, categoryId } = asRecord(params);
       const ids = nums(params, 'bookIds');
+      /*
+       * **数的是真的改了几行，不是「传进来几个 id」。**
+       * 和 `applyExtract` / `tagBooks` 同一个判据（本文件 `num()` 顶上那段记着
+       * `tag.delete` 那次事故的形状）：外部工具传一个不存在的 book id 进来时，
+       * 返回 `updated: N` 会让调用方以为 N 本都归好了，而库里一行都没动。
+       */
+      let updated = 0;
       for (const id of ids) {
-        db.prepare("update book set category_id = ?, updated_at = datetime('now') where id = ?").run(
+        updated += db.prepare("update book set category_id = ?, updated_at = datetime('now') where id = ?").run(
           categoryId === null || categoryId === undefined ? null : Number(categoryId),
           id,
-        );
+        ).changes as number;
       }
-      return { updated: ids.length };
+      return { updated };
     },
 
     /** 只读。从书名里挖出的高频词，给「批量打标签」当起手式。
