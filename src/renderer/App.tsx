@@ -355,7 +355,9 @@ export function App() {
    */
   const [cats, setCats] = useState<SmartShelf[]>([]);
   const [pickedCat, setPickedCat] = useState<number | null>(null);
-  const [editCat, setEditCat] = useState<SmartShelf | null>(null);
+  //  `新建` 只在「＋ 新建分类」那个入口置位：三个入口共用一个编辑器，
+  //  标题和主键得知道这一趟是来干什么的（见 CategoryDialog 的 `新建`）
+  const [editCat, setEditCat] = useState<(SmartShelf & { 新建?: boolean }) | null>(null);
   /**
    * 默认按文件时间——`book.updated_at` 在全库扫描后成千上万本是同一个值，排了等于没排。
    *
@@ -1513,6 +1515,7 @@ export function App() {
           seed={editCat.id ? undefined : editCat.filter}
           dirs={tops}
           tags={allTags}
+          新建={!!editCat.新建}
           onClose={(changed) => {
             setEditCat(null);
             if (changed) void refresh().catch(() => {});
@@ -2141,7 +2144,7 @@ export function App() {
             ))}
             <button
               className="chip"
-              onClick={() => setEditCat({ id: 0, name: '', filter: {} })}
+              onClick={() => setEditCat({ id: 0, name: '', filter: {}, 新建: true })}
               title={筛选提示}
             >
               ＋ 新建分类
@@ -2394,10 +2397,15 @@ export function App() {
               *
               * 只列前几种、按数量排：一个下载目录里几十种扩展名是常事，
               * 而有意义的永远是最多的那两三种。
+              *
+              * ⚠️ **开头那个词是「其中」不是「另有」。** 上面那行已经报过
+              * 「跳过 格式不收的 2」——otherExts 就是那 2 个的扩展名明细
+              * （scan.ts 里同一个分支同时加这两处）。写「另有」等于说
+              * 还有两个，而一个文件夹里只跳过了两个。
               */}
             {Object.keys(report.otherExts ?? {}).length > 0 && (
               <div className="muted" style={{ fontSize: '0.82rem', marginTop: '.2rem' }}>
-                另有{' '}
+                其中{' '}
                 {Object.entries(report.otherExts)
                   .sort((a, b) => b[1] - a[1])
                   .slice(0, 5)

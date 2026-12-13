@@ -73,7 +73,7 @@ function 字数条件(key: 'minWords' | 'maxWords', 填的: string): Filter {
  * 三个点了必然圈中 0 本的芯片。
  */
 export default function CategoryDialog(
-  { editing, seed, dirs, tags, closeButtonRef, onClose, onApply }:
+  { editing, seed, dirs, tags, closeButtonRef, onClose, onApply, 新建 }:
   {
     editing: SmartShelf | null;
     /**
@@ -95,6 +95,16 @@ export default function CategoryDialog(
      * 不另做一条常驻筛选条的理由写在 `App.tsx` 那个「筛选」键上。
      */
     onApply?: (f: Filter) => void;
+    /**
+     * 从「＋ 新建分类」进来的。
+     *
+     * 同一个编辑器三个入口：改分类、「筛选」、「＋ 新建分类」。前两个都是
+     * **先挑条件**，只有这一个的正事是**留下一个分类**——所以标题和主键
+     * 都得跟着入口走。原来三个入口共用「筛选」+ 主键「就这么筛」，于是
+     * 从「新建分类」进来的人起了名字、点亮的却是「就这么筛」：分类没建，
+     * 名字连同这一趟一起没了，屏幕上还一句话都不说。
+     */
+    新建?: boolean;
   },
 ) {
   /** 初值：改分类时是它自己的规则，新建/临时筛选时是调用方喂进来的那条 */
@@ -316,7 +326,7 @@ export default function CategoryDialog(
           * 分成两处的话，「按评分筛」会有两份实现、两套手势，
           * 而这个仓库被「同一份判据抄第二份」咬过好几次。
           */}
-        <h2>{editing ? '改这个分类' : '筛选'}</h2>
+        <h2>{editing ? '改这个分类' : 新建 ? '新建分类' : '筛选'}</h2>
         <p className="muted" style={{ fontSize: '0.85rem', marginTop: 0 }}>
           挑几个条件，右边随时看圈中了谁。
           {editing
@@ -569,14 +579,22 @@ export default function CategoryDialog(
                 *
                 * 名字空着时「存成分类」不可点——那是它唯一的硬要求，
                 * 而「就这么筛」不需要名字。
+                *
+                * ⚠️ **「＋ 新建分类」是例外**：那个入口的正事就是留下一个分类，
+                * 主键归「存成分类」（见上面那个「新建」）。只换主键、不换位置：
+                * 从「筛选」进来的人手不会挪、键也不会跳。
                 */}
               {onApply && !editing && (
-                <button className="primary" onClick={() => onApply(filter)} disabled={空规则 || 批量忙}>
+                <button
+                  className={新建 ? undefined : 'primary'}
+                  onClick={() => onApply(filter)}
+                  disabled={空规则 || 批量忙}
+                >
                   就这么筛
                 </button>
               )}
               <button
-                className={onApply && !editing ? undefined : 'primary'}
+                className={onApply && !editing && !新建 ? undefined : 'primary'}
                 onClick={() => void save()}
                 disabled={批量忙 || !name.trim()}
                 title={!name.trim() ? '存成分类要先起个名字' : undefined}
