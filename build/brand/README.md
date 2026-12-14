@@ -7,7 +7,7 @@
 | 在哪 | 改了会怎样 |
 |---|---|
 | `package.json` 的 `name` | 它决定 `app.getPath('userData')`，也就是 `%APPDATA%\shuzhai\library.db`。改名 = 应用在一个空目录里重新开张，**阅读进度和书签全没**（铁律 3，重扫恢复不了）。上一次搬迁是**写了迁移**才做的，见 AGENTS.md 开头 |
-| `builtin-themes.ts` 的 `shuzhai-day` / `shuzhai-night` | 那是用户选中主题存进 localStorage 的**键**。改了等于所有人的主题静默失效，`builtin-themes.test.ts` 有一条钉着这四个 id |
+| `builtin-themes.ts` 的 `shuzhai-day` / `shuzhai-night` | 那是用户选中主题存进 localStorage 的**键**。改了等于所有人的主题静默失效，`builtin-themes.test.ts` 有一条逐个 deepEqual 钉着这十个 id |
 
 所以显示名换成别的（`读过`、`藏书印`、`翻过` 这类）**买不到任何东西**：数据目录和主题键仍然叫 shuzhai，只会重新造出「应用叫 X、目录叫 shuzhai」那种文档陷阱——那正是刚花力气修掉的一个。
 

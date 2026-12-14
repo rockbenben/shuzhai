@@ -101,7 +101,7 @@ function isValidUtf8(buf: Uint8Array): boolean {
 }
 
 /**
- * 按 spec §2.1 的顺序探测：BOM → UTF-8 校验 → GB18030 → Big5 → UTF-16。
+ * 按 spec §2.1 探测：BOM 优先；没有 BOM 时 UTF-8 校验通过才参赛，和 GB18030 / Big5 / UTF-16 一起打分。
  *
  * 除 BOM 外全部走同一场打分竞赛，**没有为 UTF-16 单开启发式**。
  * 一度写过「数 0x00 字节」那种判据，它只对 ASCII 为主的 UTF-16 成立：

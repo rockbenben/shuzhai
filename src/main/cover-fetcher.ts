@@ -140,7 +140,7 @@ export class CoverFetcher {
   /** 探针说站点不好时挂起，下一跳先探针再取书——别拿书去试一个已知在限流的站 */
   private throttleHold = false;
   private badProbes = 0;
-  /** 每本之间的间隔，见 GAP_START_MS。存库里，撞限流翻倍、顺利跑一段减半，跨重启保留 */
+  /** 每个页面请求之间的间隔基准，见 GAP_START_MS。存库里，撞限流翻倍、顺利跑一段减半，跨重启保留 */
   private gapMs = GAP_START_MS;
   /** 连续多少本没撞限流，见 SPEEDUP_AFTER */
   private cleanRun = 0;
@@ -629,7 +629,8 @@ export class CoverFetcher {
    * 一本书的联网补全，**tick() 和单本「联网补全」走的同一条链**：
    *
    *   ① 这本书有主在线地址 → 读那个详情页（trustIdentity：身份由用户存的链接
-   *      负责），封面/简介/作者/分类/标签「只补空缺」。**页读成功了就停**——
+   *      负责），封面/简介/作者/分类/标签按 `core/book-fields.ts` 的字段归属只补空缺
+   *      （标签只在本书还没有标签时补）。**页读成功了就停**——
    *      地址就是目标，书大部分只在一个地址出现，详情页比搜索页可信，
    *      那一页真没图也不换站搜。
    *   ② 没地址、或那页彻底没认出来（抛错/认不出）→ 搜书源链（`searchAndEnrich`）：
@@ -877,7 +878,7 @@ export class CoverFetcher {
        * **一段限流只翻一倍，不是每本翻一倍。**
        *
        * `throttled` 在整段限流里每本都为真（`emptyStreak` 一直 ≥ 阈值），
-       * 无脑调 `slowDown()` 会在一段里翻十几次，一次就顶到 60 秒上限——
+       * 无脑调 `slowDown()` 会在一段里翻十几次，一次就顶到 20 秒上限——
        * 那不是「收敛到跑得下去的速率」，是直接跳到最慢。所以只在**跨过阈值那一下**
        * 翻一倍。
        */
@@ -886,7 +887,7 @@ export class CoverFetcher {
         this.cleanRun = 0;
       } else if (++this.cleanRun >= SPEEDUP_AFTER) {
         // 顺利跑了这么多本，说明现在的速率是够慢的，试着提回来一点。
-        // **只涨不落的话，一次偶发限流就把剩下几千本永久钉在 60 秒/本**
+        // **只涨不落的话，一次偶发限流就把剩下几千本永久钉在 20 秒/请求**
         this.cleanRun = 0;
         this.speedUp();
       }
