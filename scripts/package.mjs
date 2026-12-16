@@ -63,11 +63,11 @@ rmSync(暂存, { recursive: true, force: true });
 mkdirSync(暂存, { recursive: true });
 
 // ---- 2. 渲染进程先打包（electron-builder 只吃 `dist/`）----
-console.log('\n[1/3] vite build');
+console.log('\n[1/4] vite build');
 跑(join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js'), ['build']);
 
 // ---- 3. electron-builder，输出到暂存目录 ----
-console.log('\n[2/3] electron-builder');
+console.log('\n[2/4] electron-builder');
 const builderArgs = [
   `--config.directories.output=${暂存}`,
   '--publish',
@@ -76,9 +76,28 @@ const builderArgs = [
 ];
 跑(join(ROOT, 'node_modules', 'electron-builder', 'cli.js'), builderArgs);
 
+// ---- 4. 校验包里的源码和磁盘逐个对得上 ----
+/*
+ * **这一步以前没有，而它守的是一个会悄悄坏掉的东西。**
+ *
+ * 少了它：包里少一份新加的 `.ts` → 运行时才崩（用户装上之后第一次打开）；
+ * 多一份旧的 `.js` → **两份实现同时在**，而 `require` 优先命中编译产物——
+ * 改了 `.ts`、跑的是旧 `.js`，**没有一条报错**。那是这个仓库最怕的一类症状。
+ *
+ * ⚠️ **放在暂存目录还在的时候验**：暂存目录最后一步会被删掉（它带 app.asar，
+ * 留着只会又被挂住），那时候再想验就验不了了。
+ */
+console.log('\n[3/4] 校验包里的源码');
+const asar = join(暂存, 'win-unpacked', 'resources', 'app.asar');
+if (existsSync(asar)) {
+  跑(join(ROOT, 'scripts', 'verify-asar.mjs'), [asar]);
+} else {
+  console.warn(`   ⚠️ 没找到 ${asar}——跳过源码校验（electron-builder 是不是换了输出结构？）`);
+}
+
 if (只要解包版) {
   const app = join(暂存, 'win-unpacked');
-  console.log(`\n[3/3] 解包版在暂存目录里（**没搬进 release/**）`);
+  console.log(`\n[4/4] 解包版在暂存目录里（**没搬进 release/**）`);
   if (existsSync(app)) {
     console.log(`     启动它：${join(app, '书斋.exe')}`);
   } else {
@@ -87,8 +106,8 @@ if (只要解包版) {
   process.exit(0);
 }
 
-// ---- 4. 成品搬进 `release/` ----
-console.log('\n[3/3] 成品搬进 release/');
+// ---- 5. 成品搬进 `release/` ----
+console.log('\n[4/4] 成品搬进 release/');
 const 成品 = readdirSync(暂存, { withFileTypes: true }).filter((e) => e.isFile());
 if (!成品.length) {
   console.error(`❌ 暂存目录里一个文件都没有：${暂存}`);

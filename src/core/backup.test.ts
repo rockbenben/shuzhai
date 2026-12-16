@@ -12,6 +12,7 @@ import { tagBooks, saveShelf, listShelves, listBooks } from './library.ts';
 import { addManualBook } from './manual.ts';
 import { addHighlight, highlightPalette, listHighlights, saveHighlightPalette, tagHighlights, tagsOfHighlights } from './highlight.ts';
 import { setBookConvertMode, bookConvertMode } from './convert.ts';
+import { writeOutline, readOutline } from './outline.ts';
 import { addLink, listLinks } from './links.ts';
 
 let dir: string;
@@ -351,6 +352,60 @@ test('PDF / EPUB 读到哪儿也要备份，而且要跟着新的 book id 走', 
     );
     assert.equal(
       (fresh.prepare('select count(*) n from app_setting where key = ?').get(`viewer.${id}`) as { n: number }).n,
+      0,
+      '别按备份里那个旧 id 写——那个 id 在新库里是别的书',
+    );
+  } finally {
+    fresh.close();
+  }
+});
+
+test('自建目录也要备份，而且要跟着新的 book id 走', async () => {
+  /*
+   * **这是「按 id 命名的设置」里第二个栽过的那一个**（第一个是 `viewer.<bookId>`，
+   * 铁律 3 在它身上栓过一次）。
+   *
+   * ⚠️ **为什么这条要有测试**：`backup.ts` 里**早就实现了**——导出时
+   * `readOutline(db, id)` 带上、恢复时 `writeOutline(db, 新 bookId, ...)` 写回去。
+   * 而**没有一条测试碰过它**：`viewer.<bookId>` 有、`convert.book.<bookId>` 有、
+   * 连 `rename_log` 都在 `backup.test.ts` 里被断言过，**只有 `outline.<bookId>` 没有**。
+   * 「实现了」和「验过」是两件事——实现是几行代码，验过才敢在文档里写它「备份得带」。
+   *
+   * ⚠️ **照搬旧 id 写回去比不备份更糟**：`book.id` 会被复用，
+   * 漏清一行就悄悄贴到另一本书上，而且不报错（和 `viewer.<bookId>` 同一个病）。
+   */
+  const id = await seed();
+  writeOutline(db, id, [
+    { page: 12, title: '第三章' },
+    { page: 40, title: '第四章' },
+  ]);
+  const bk = exportBackup(db);
+
+  const 那本 = bk.books.find((b) => b.title === '示例书甲乙');
+  assert.deepEqual(
+    那本?.outline,
+    [{ page: 12, title: '第三章' }, { page: 40, title: '第四章' }],
+    '备份里要带上自建目录——用户手加的目录重扫恢复不了',
+  );
+
+  // 换一个库恢复，先塞两本占位书把自增顶掉
+  const fresh = openDb(join(dir, 'fresh-outline.db'));
+  try {
+    fresh.prepare("insert into book(title, author) values('占位用的', '某某')").run();
+    fresh.prepare("insert into book(title, author) values('也是占位', '某某')").run();
+    const r2 = Number(fresh.prepare('insert into library_root(path) values(?)').run(lib).lastInsertRowid);
+    await scanRoot(fresh, { id: r2, path: lib });
+    importBackup(fresh, bk);
+
+    const 新 = (fresh.prepare("select id from book where title='示例书甲乙'").get() as { id: number }).id;
+    assert.notEqual(新, id, '夹具没造出差值——id 一样的话这条测试什么都没验');
+    assert.deepEqual(
+      readOutline(fresh, 新),
+      [{ page: 12, title: '第三章' }, { page: 40, title: '第四章' }],
+      '目录要落在恢复之后那本书的 id 上',
+    );
+    assert.equal(
+      (fresh.prepare('select count(*) n from app_setting where key = ?').get(`outline.${id}`) as { n: number }).n,
       0,
       '别按备份里那个旧 id 写——那个 id 在新库里是别的书',
     );
