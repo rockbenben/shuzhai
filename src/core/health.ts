@@ -1,4 +1,4 @@
-// 章节切分体检（纯 SQL，**不读一个字节的正文**）。
+// 章节切分体检。优先查询文件摘要，旧库和补建期间保留分块明细查询。
 //
 // 起因：内置规则改好了，而库里的书还是当初扫描时算出来的旧结果——
 // 重新解析要用户自己一本本去点，而他根本无从知道哪几本该点。
@@ -6,24 +6,16 @@
 // **判据只用已经存进库的数据**（`chapter.length` 和 `chapter.title`），
 // 所以不用读一个字节的正文；真正读文件只发生在用户挑中要重解析的那几本上。
 //
-// ⚠️ **必须分块、异步、块间让出事件循环。** 它原来就是下面两条查询各扫一遍
-// 章节表（真实库 7537 候选 / 660 万章实测 4.4 秒），而且是**一条同步 RPC**——
-// 主进程这 4–5 秒里不回任何别的请求：扫描完成通知刚弹出来，体检立刻开跑，
-// 用户点「去处理」的那串切换 RPC 全部排队，界面像死机（2026-09-14 实测：
-// 体检在飞时，毫秒级的 stats 请求实等 5.0 秒）。
-// 拆成 100 本一块之后：**总耗时反而降到 1.9 秒**（IN 列表让规划器走
-// book → idx_book_file_book → idx_chapter_file 的索引嵌套循环，不必全表扫），
-// 单块最长 56ms，块间 `setImmediate`，前台 RPC 最多等一个块、无感。
-// 同 `scan.ts` 那条「每本书之间有 await，事件循环有喘息」的取舍：不挪线程，
-// 但绝不在一条同步调用里扫完整张章节表。
+// 明细回退必须分块让出事件循环，见 docs/lessons.md「扫描通知点」。
 
 import type { DatabaseSync } from 'node:sqlite';
 // **从 chapter.ts 引，不要在这里再写一个 200。** 这个体检全部的意义是
 // 「解析器现在会拒绝的切法，库里还留着」——两边的阈值一旦分家，
 // 它就会去唠叨解析器已经接受的书，或者漏掉它现在会拒绝的书，而且不报错。
 import { MIN_MEDIAN_CHAPTER_BYTES } from './chapter.ts';
+import { HEALTH_VERSION } from './chapter-health.ts';
 
-/** 一块查多少本：真实库实测单块 ≤56ms。块越小让路越勤、总往返越多 */
+/** 块越小让路越勤、总往返越多 */
 const SPLIT_CHECK_CHUNK = 100;
 
 
@@ -38,6 +30,8 @@ export interface SplitIssue {
 }
 
 export interface SuspiciousOptions {
+  /** 对照实验强制使用章节明细 */
+  fullScan?: boolean;
   /** 注入每块之后的让出动作（测试用它数让路次数）。默认 setImmediate */
   yield?: () => void | Promise<void>;
   /** 一块几本（测试用 1 强制跨块） */
@@ -54,13 +48,17 @@ export interface SuspiciousOptions {
  *   - 一本书理论上可能有两个 is_primary 的文件（几处「提升为主文件」的路径
  *     没有先清掉旧的），所以下面都 `group by b.id`，同一本不会报两遍。
  */
+const eligible = "f.is_primary = 1 and f.status = 'ok' and ifnull(f.excluded, 0) = 0";
+const tinyCondition = 'chapterCount >= 5 and small * 2 > chapterCount';
+const repeatedCondition = 'dups >= 3 and dups * 10 > f.chapter_count';
+
 function eligibleBookIds(db: DatabaseSync): number[] {
   return (db
     .prepare(
       `select b.id as id
          from book b
          join book_file f on f.book_id = b.id
-        where f.is_primary = 1 and f.status = 'ok' and ifnull(f.excluded, 0) = 0
+        where ${eligible}
         order by b.id`,
     )
     .all() as Array<{ id: number }>).map((r) => r.id);
@@ -78,10 +76,10 @@ function scanTinyChunk(db: DatabaseSync, ids: number[]): Array<{
          from chapter c
          join book_file f on f.id = c.file_id
          join book b on b.id = f.book_id
-        where f.is_primary = 1 and f.status = 'ok' and ifnull(f.excluded, 0) = 0
+        where ${eligible}
           and b.id in (${slots})
         group by b.id
-       having chapterCount >= 5 and small * 2 > chapterCount
+       having ${tinyCondition}
         order by small desc`,
     )
     // 阈值参数在 IN 占位符**前面**（按 SQL 文本顺序绑定）
@@ -102,11 +100,11 @@ function scanRepeatedChunk(db: DatabaseSync, ids: number[]): Array<{
          join chapter p on p.file_id = c.file_id and p.idx = c.idx - 1
          join book_file f on f.id = c.file_id
          join book b on b.id = f.book_id
-        where f.is_primary = 1 and f.status = 'ok' and ifnull(f.excluded, 0) = 0
+        where ${eligible}
           and c.title = p.title and p.length < ?
           and b.id in (${slots})
         group by b.id
-       having dups >= 3 and dups * 10 > f.chapter_count
+       having ${repeatedCondition}
         order by dups desc`,
     )
     .all(MIN_MEDIAN_CHAPTER_BYTES, ...ids) as Array<{
@@ -123,12 +121,50 @@ function scanRepeatedChunk(db: DatabaseSync, ids: number[]): Array<{
  *    点开前一个是二三十字节的空壳。《示例书甲》597 章里 291 处这样。
  * 两条都**只看库里的数据**，不读正文。
  *
- * 这是**异步**的：按 `chunkSize` 分批，每批之后让出事件循环（默认
- * `setImmediate`），所以它在主进程上跑着的时候，前台 IPC 最长只等一个块
- * （真实库 ≤56ms）。判据的 SQL 一条都没变，只是执行方式从「一条全表查询」
- * 改成「按候选书 id 分批」——见文件头的实测数。
+ * 明细回退按 chunkSize 分批，批间让出事件循环。
  */
 export async function suspiciousSplits(
+  db: DatabaseSync,
+  opts: SuspiciousOptions = {},
+): Promise<SplitIssue[]> {
+  if (!opts.fullScan) {
+    const result = fromSummary(db);
+    if (result) return result;
+  }
+  return fromChapters(db, opts);
+}
+
+type TinyRow = { bookId: number; title: string; chapterCount: number; small: number };
+type RepRow = { bookId: number; title: string; chapterCount: number; dups: number };
+
+function fromSummary(db: DatabaseSync): SplitIssue[] | null {
+  // 旧只读库不能迁移。多主文件时旧查询的 repeated 分母取自组内文件，交回原 SQL。
+  if (!db.prepare("select 1 from sqlite_master where type='table' and name='chapter_health'").get()) return null;
+  const rows = db.prepare(`
+    with hits as (
+    select f.book_id bookId, h.chapter_count chapterCount, h.small_count small,
+           h.duplicate_count dups, f.chapter_count stored, count(*) files, h.rule_version version
+      from book_file f
+      left join chapter_health h on h.file_id = f.id
+     where ${eligible}
+     group by f.book_id
+    having files > 1 or version is not ?
+        or (${tinyCondition}) or (${repeatedCondition})
+    )
+    select hits.*, b.title, (${tinyCondition}) as tiny
+      from hits join book b on b.id = hits.bookId order by hits.bookId`).all(HEALTH_VERSION) as Array<TinyRow & RepRow & {
+       files: number; version: string | null; stored: number; tiny: number;
+     }>;
+  const tiny: TinyRow[] = [], repeated: RepRow[] = [];
+  for (const row of rows) {
+    if (row.files > 1 || row.version !== HEALTH_VERSION) return null;
+    if (row.tiny) tiny.push(row);
+    else repeated.push({ ...row, chapterCount: row.stored });
+  }
+  return formatIssues(tiny, repeated);
+}
+
+async function fromChapters(
   db: DatabaseSync,
   opts: SuspiciousOptions = {},
 ): Promise<SplitIssue[]> {
@@ -136,8 +172,6 @@ export async function suspiciousSplits(
   const chunkSize = opts.chunkSize ?? SPLIT_CHECK_CHUNK;
   const ids = eligibleBookIds(db);
 
-  type TinyRow = { bookId: number; title: string; chapterCount: number; small: number };
-  type RepRow = { bookId: number; title: string; chapterCount: number; dups: number };
   const tinyHits: TinyRow[] = [];
   const repRaw: RepRow[] = [];
 
@@ -149,6 +183,10 @@ export async function suspiciousSplits(
     if (i + chunkSize < ids.length) await wait();
   }
 
+  return formatIssues(tinyHits, repRaw);
+}
+
+function formatIssues(tinyHits: TinyRow[], repRaw: RepRow[]): SplitIssue[] {
   // 同一本书两类都中时只报前一类：**报两条只会让人以为有两个问题**，
   // 重新解析一次就都处理了。必须用**全部分块**收齐后的 tiny 集合去重——
   // 按块边收边去的话，后一块才中 tiny 的书会带着前一块收到的 repeated 漏过来

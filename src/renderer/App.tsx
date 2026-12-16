@@ -1118,9 +1118,6 @@ export function App() {
       setReport(report);
       await refresh();
       // 第一次加目录**恰恰是最容易切坏的时候**（整库刚解析完），不能漏；
-      // 但只在后台跑、不挡在 busy 里——体检是分块异步的（约 2 秒、块间让路），
-      // 名单算完自己刷进版面。await 在这儿的话，通知已经弹出而状态栏还转着，
-      // 点「去处理」的 RPC 会排在体检后面（旧实现整表查询时这一堵就是 5 秒）
       void checkSplits();
       // 新章收进来后「网上有更新」角标该消掉
       void loadHints();
@@ -1130,27 +1127,9 @@ export function App() {
    * 章节切分体检。**三条「扫描完成」的路都要走它**——手动扫描、加目录、
    * 以及定期扫描/文件监听那条 IPC。漏掉后两条的后果不只是「没体检」：
    * `badSplits` 是留着的，于是新报告会配上一份**过期的名单**。
-   * 失败就清空，宁可不提示也不要报一份对不上的。
+   * 启动先展示上次成功的名单，补建期间可能走较慢的分块查询，旧请求不能覆盖新结果。
    */
-  /*
-   * **体检结果要留下来，不能跟着扫描报告一起消失。**
-   *
-   * 那份名单原来只活在 `report` 那一块里：扫完看得见，一刷新就没了。
-   * 体检是扫 660 万章的纯 SQL，**开机跑不起**（第 94 轮那个 830ms 的
-   * 自动备份就是这么卡住首屏的），所以也不能「用户想看就现算一次」。
-   *
-   * 于是：算完存进 `app_setting`，之后随时读得到。用户不常扫描，
-   * 而切错的书是**真的读不了**——名单不该只在那一刻出现。
-   *
-   * ⚠️ **跑的时候不能挡前台**：旧实现是一条同步大查询（真实库实测 5 秒），
-   * 扫描通知刚弹出它就开跑，点「去处理」像死机。现在 `health.ts` 分块异步、
-   * 块间让路（约 2 秒、单块 ≤56ms），三条扫描完成的路全都**不 await** 它，
-   * 名单算完自己刷进版面。
-   */
-  /*
-   * 开机读一次上次的体检结果。**只读不算**：那句查询要 9–14 秒，
-   * 开机跑会把首屏卡住（同第 94 轮那个 830ms 的自动备份）。
-   */
+  const splitRequest = useRef(0);
   /*
    * 迁移 17 会把「扫描留下的默认『想读』」清成「未标记」——真实库上那是 8165 本，
    * **整整一档书架当场清空**。迁移在窗口出来之前跑，不说一句的话，用户看到的只是
@@ -1188,7 +1167,7 @@ export function App() {
   useEffect(() => {
     void (async () => {
       const raw = await rpc<string>('setting.get', { key: SPLIT_CHECK_KEY }).catch(() => '');
-      if (!raw) return;
+      if (!raw || splitRequest.current) return;
       try {
         const saved = JSON.parse(raw) as { at: string; list: typeof badSplits };
         setBadSplits(saved.list ?? []);
@@ -1198,24 +1177,27 @@ export function App() {
   }, []);
 
   const checkSplits = useCallback(async () => {
+    const request = ++splitRequest.current;
     setSplitMsg(null);
-    const list = await rpc<BadSplit[]>('library.badSplits')
-      .catch(() => []);
+    const list = await rpc<BadSplit[]>('library.badSplits').catch((e: Error) => {
+      if (request === splitRequest.current) setError('章节体检失败，未更新名单。' + e.message);
+      return null;
+    });
+    if (!list || request !== splitRequest.current) return null;
+    const at = new Date().toISOString();
     setBadSplits(list);
-    // 存的是结果本身加一个时间戳——下次开机直接读，不重算
+    setSplitCheckedAt(at);
     await rpc('setting.set', {
       key: SPLIT_CHECK_KEY,
-      value: JSON.stringify({ at: new Date().toISOString(), list }),
+      value: JSON.stringify({ at, list }),
     }).catch(() => {});
-  }, []);
+    return request === splitRequest.current ? list : null;
+  }, [setError]);
 
   const scan = () =>
     run('正在扫描书库…', async () => {
       setReport(await rpc<ScanReport>('library.scan'));
       await refresh();
-      // 后台算、不 await：通知弹出＝扫描这件事结束了，状态栏该立刻收起来。
-      // 体检本身已分块异步（真实库约 2 秒、每块 ≤56ms 让路），不会再堵住
-      // 用户点「去处理」的切换请求——旧实现一条整表查询堵主进程 5 秒
       void checkSplits();
       // 新章收进来后「网上有更新」角标该消掉
       void loadHints();
@@ -2523,7 +2505,7 @@ export function App() {
               >
                 收起
               </button>
-              {/* **说清这份名单是什么时候的**：它不是实时的（那句查询在真实库上要 9–14 秒），
+              {/* **说清这份名单是什么时候的**：它不是实时的，
                   不说的话用户会以为刚修好的书还挂在名单里。
                   ⚠️ 原来写的是「N 小时前**扫描时**查的」——而这条记录**不一定来自扫描**
                   （维护接口也能写它，我就从外面补写过一次），那时候那句话是假的。
@@ -2550,7 +2532,8 @@ export function App() {
                   const r = await rpc<{ ok: number; failed: Array<{ error: string }> }>(
                     'book.reparse', { bookIds: batch.map((b) => b.bookId) },
                   );
-                  const left = await rpc<BadSplit[]>('library.badSplits').catch(() => []);
+                  const left = await checkSplits();
+                  if (!left) return refresh();
                   // 结果要说出来。**只把名单刷新一遍是不够的**：有的书重解析之后
                   // 切法不变（用户自己设过规则的会照旧），名单纹丝不动，
                   // 而用户不知道到底跑了没有
@@ -2559,7 +2542,6 @@ export function App() {
                     + (r.failed.length ? `，${r.failed.length} 本失败：${r.failed[0].error}` : '')
                     + (left.length ? `；还剩 ${left.length} 本可疑` : '；都处理完了'),
                   );
-                  setBadSplits(left);
                   await refresh();
                 })}
               >

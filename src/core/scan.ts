@@ -29,6 +29,7 @@ import {
   type ParseRule,
   type Progress,
 } from './chapter.ts';
+import { healthCounter, saveHealth } from './chapter-health.ts';
 import { parseFilename, countWords } from './filename.ts';
 import { claimFileless, filelessIndex } from './manual.ts';
 import { DEFAULT_IGNORE } from './ignore.ts';
@@ -417,8 +418,10 @@ export function replaceChapterIndex(
     const insert = db.prepare(
       'insert into chapter(file_id, idx, volume, title, offset, length) values(?,?,?,?,?,?)',
     );
+    const health = healthCounter();
     for (const c of chapters) {
       insert.run(fileId, c.index, c.volume ?? null, c.title, c.offset, c.length);
+      health.add(c);
     }
 
     // 内容变了要保住阅读进度（spec §2.3）
@@ -545,6 +548,7 @@ export function replaceChapterIndex(
               encoding_locked = coalesce(?, encoding_locked), status = 'ok',
               parse_error = null, failed_at = null, parsed_at = datetime('now') where id = ?`,
     ).run(chapters.length, words, encoding, encodingLocked === undefined ? null : Number(encodingLocked), fileId);
+    saveHealth(db, fileId, health);
     saveRule?.();
     db.exec('commit');
   } catch (e) {

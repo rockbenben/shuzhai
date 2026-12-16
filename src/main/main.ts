@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { openDb, openReadonly, getSetting } from '../core/db.ts';
+import { backfillHealth } from '../core/chapter-health.ts';
 import { 清理暂存区, QUARANTINE_DIR } from '../core/deletion.ts';
 import {
   nextRunDelay,
@@ -341,6 +342,9 @@ app.whenReady().then(async () => {
 
   setupMenu();
   const win = createWindow();
+  win.webContents.once('did-finish-load', () => {
+    void backfillHealth(db).catch(e => console.warn('章节体检摘要补建失败，将使用分块查询', e));
+  });
 
   /**
    * 扫描完成后要立刻检查一次自动备份。**先声明成空函数**：`createRpc` 在这一行

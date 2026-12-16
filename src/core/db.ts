@@ -685,6 +685,23 @@ const MIGRATIONS: Array<(db: DatabaseSync) => void> = [
       db.exec('alter table rename_log add column undo_fingerprint text');
     }
   },
+  // 只建空表。旧库的章节在首屏之后分批补算，不能在迁移事务里扫全库。
+  (db) => db.exec(`
+    create table if not exists chapter_health(
+      file_id integer primary key references book_file(id) on delete cascade,
+      chapter_count integer not null check(chapter_count >= 0),
+      small_count integer not null check(small_count between 0 and chapter_count),
+      duplicate_count integer not null check(duplicate_count >= 0),
+      rule_version text not null
+    );
+    create index if not exists idx_health_candidates on book_file(book_id, chapter_count)
+      where is_primary = 1 and status = 'ok' and ifnull(excluded, 0) = 0;
+    -- 旧版也会在换目录后写 parsed_at（同一秒可能值相同）。新版在这之后写摘要。
+    create trigger if not exists invalidate_chapter_health after update of parsed_at on book_file
+    begin
+      delete from chapter_health where file_id = new.id;
+    end;
+  `),
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

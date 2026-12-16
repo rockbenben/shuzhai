@@ -117,6 +117,7 @@ test('首次扫描：建书、建文件、切章节', async () => {
 
   const file = db.prepare('select * from book_file').get() as Record<string, unknown>;
   assert.equal(file.chapter_count, 3);
+  assert.equal(db.prepare('select chapter_count from chapter_health where file_id=?').get(file.id as number)?.chapter_count, 3);
   assert.equal(file.encoding, 'utf-8');
   assert.equal(file.status, 'ok');
   assert.ok((file.word_count as number) > 0);
@@ -176,6 +177,7 @@ test('内容追更后重新解析，进度按标题落回同一章', async () =>
   const r = await scanRoot(db, root);
   assert.equal(r.updated, 1);
   assert.equal((db.prepare('select chapter_count c from book_file').get() as { c: number }).c, 4);
+  assert.equal(db.prepare('select chapter_count from chapter_health').get()?.chapter_count, 4);
 
   assert.ok(r.grew.some((g) => g.title.includes('连载中') && g.to > g.from), '章数变多要上报 grew');
 
