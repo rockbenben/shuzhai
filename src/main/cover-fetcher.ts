@@ -220,7 +220,7 @@ export class CoverFetcher {
   /**
    * 隐藏窗口的 UA 必须**看起来像普通 Chrome**。
    *
-   * Electron 默认 UA 带 `Electron/45.6.1`（和 app 名），起点 probe.js 这类验证脚本会据此
+   * Electron 默认 UA 带 `Electron/45.7.0`（和 app 名），起点 probe.js 这类验证脚本会据此
    * 把客户端带到验证页；验证页是一条没有候选、也不报错的正常响应，解析器只能说
    * 「没搜到」，而这个结论会被写进库。那套工具能稳定跑下去靠的是真实 Chrome，我们换不了
    * 内核，至少别在 UA 里自报家门（版本号取运行时真实的 Chromium，版本和行为对不上

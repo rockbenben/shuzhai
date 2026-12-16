@@ -1,6 +1,6 @@
 // Electron 主进程。所有文件 I/O、SQLite、扫描、重命名都在这里（spec §12）。
 //
-// **不需要构建步骤**：Electron 自带 Node 24 线（45.6.1 里是 24.23.0，
+// **不需要构建步骤**：Electron 自带 Node 24 线（45.7.0 里是 24.23.0，
 // `process.versions.node` 一问就知道），`.ts` 由 Node 原生剥类型直接跑，
 // `node:sqlite` 也在（都实测过，见 AGENTS.md）。渲染进程那半才需要 Vite。
 
