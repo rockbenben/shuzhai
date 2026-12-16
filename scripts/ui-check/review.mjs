@@ -1346,7 +1346,8 @@ const cardOf2 = (id) => `document.querySelector('.book[data-book-id="${id}"]')`;
       const arts = [...b.querySelectorAll('article[data-chapter]')];
       const ps = [...b.querySelectorAll('article[data-chapter] p[data-offset]')];
       if (!ps.length) return JSON.stringify({ 锚: null, 窗: arts.map(x => Number(x.dataset.chapter)) });
-      const p = ps.find(x => x.offsetTop - b.offsetTop >= b.scrollTop - 2) || ps[ps.length - 1];
+      const top = b.getBoundingClientRect().top + b.clientTop;
+      const p = ps.find(x => x.getBoundingClientRect().top >= top - 2) || ps[ps.length - 1];
       return JSON.stringify({
         锚: p.closest('article').dataset.chapter + ':' + p.dataset.offset,
         距顶: Math.round(p.getBoundingClientRect().top - b.getBoundingClientRect().top),
@@ -1526,6 +1527,22 @@ const cardOf2 = (id) => `document.querySelector('.book[data-book-id="${id}"]')`;
       return !!target && Math.abs(target.getBoundingClientRect().top - box.getBoundingClientRect().top) < 20;
     })()`);
     step('无限下滑：续读准确落到首批正文之后的段落', restored, `段落偏移 ${offset}`);
+
+    // 离开自动对齐期后跨过正文块，直接按视口核对最终写入的位置。
+    if (restored) {
+      await wait(800);
+      await ev("document.querySelector('.reader-body').scrollTop += 9000");
+      await wait(1000);
+      const expected = await ev(`(() => {
+        const box = document.querySelector('.reader-body');
+        const top = box.getBoundingClientRect().top + box.clientTop + 4;
+        const ps = box.querySelectorAll('article[data-chapter="0"] p[data-offset]');
+        return Number([...ps].findLast(p => p.getBoundingClientRect().top <= top)?.dataset.offset);
+      })()`);
+      const saved = (await rpc('reading.last', {})).r;
+      step('长章滚动后保存视口顶部段落', expected > offset && saved?.bookId === fixture.id
+        && saved.chapterIdx === 0 && saved.charOffset === expected, `视口 ${expected}，保存 ${saved?.charOffset}`);
+    }
 
     await ev(`(() => {
       const k = 'novel.read-settings';

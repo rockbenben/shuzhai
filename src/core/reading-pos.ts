@@ -38,7 +38,7 @@ export const ANCHOR_SLACK_PX = 4;
 export const DROP_CLEAR_PX = 400;
 
 /**
- * 视口顶上那一段的字节偏移。
+ * 视口顶上那一段的字符偏移。
  *
  * `paras` 要按版面顺序给（DOM 顺序天然就是），`pos` 是这一段在**当前模式下的
  * 位置度量**：滚动模式是「距容器顶多少像素」，翻页模式是「它在第几页」。
@@ -50,12 +50,24 @@ export const DROP_CLEAR_PX = 400;
  * 要么写进库一个 null（`numOpt` 那轮的坑），要么整段不存。
  */
 export function anchorOffset(paras: Array<{ offset: number; pos: number }>, cutoff: number): number {
+  // 块内还包含图文混排的嵌套锚点，按 DOM 顺序遇到第一个越界位置即停。
   let offset = 0;
   for (const p of paras) {
     if (p.pos > cutoff) break;
     offset = p.offset;
   }
   return offset;
+}
+
+/** 对按位置升序排列的段落或正文块按需取值。同一页有多个起点时取最后一个。 */
+export function anchorIndex(length: number, cutoff: number, position: (index: number) => number): number {
+  let lo = 0, hi = length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (position(mid) <= cutoff) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - 1;
 }
 
 /** 滚动模式：这一章到底了吗 */

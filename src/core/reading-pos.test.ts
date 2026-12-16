@@ -7,7 +7,16 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { anchorOffset, atEndScrolling, atEndPaging, END_SLACK_PX, 点到哪边, 该卸几章 } from './reading-pos.ts';
+import { anchorIndex, anchorOffset, atEndScrolling, atEndPaging, END_SLACK_PX, 点到哪边, 该卸几章 } from './reading-pos.ts';
+
+test('长章按需量位置，跨块同页取最后一个起点', () => {
+  for (const cutoff of [-1, 0, 1, 1337, 4095, 4096]) {
+    let reads = 0;
+    const i = anchorIndex(40960, cutoff, n => { reads++; return Math.floor(n / 10); });
+    assert.equal(i, Math.min(40959, (cutoff + 1) * 10 - 1));
+    assert.ok(reads <= 16);
+  }
+});
 
 /** 四段正文，分别落在 0 / 100 / 200 / 300 像素处 */
 const 段 = [

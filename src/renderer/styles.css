@@ -2209,21 +2209,14 @@ button.toc-more:hover {
   }
 }
 
-/*
- * 屏幕外的段落交给浏览器跳过布局和绘制。
- *
- * 起因：解析再准，也总有个别章特别大（这个库里 78 章超过 1MB，最大的一章
- * 171 万字 / 4.3 万段）。一次性铺进 DOM 实测**卡死 20 秒**——不是慢，是整个界面冻住。
- * `content-visibility: auto` 让浏览器只对进入视口附近的段落做布局和绘制，
- * DOM 节点照建（几万个 <p> 只要几百毫秒），省掉的是那 20 秒的排版和栅格化。
- *
- * `contain-intrinsic-size` 给未布局的段落一个高度估值，没有它滚动条会疯狂跳动。
- * **只在滚动模式下开**：左右翻页靠 CSS 多列分页，而多列必须先把整章排完才知道有几列，
- * 跳过布局会让页数算不出来。
- */
-.reader-body:not(.page-mode) .reader-text p {
+/* 滚动档按块跳过屏外排版，避免为数万段分别跟踪可见性。
+   翻页档保留连续的 CSS 多列排版，块本身不能参与分栏。 */
+.reader-block {
   content-visibility: auto;
-  contain-intrinsic-size: auto 3em;
+  contain-intrinsic-block-size: auto calc(var(--paragraphs) * (3em + var(--read-para)));
+}
+.page-mode .reader-block {
+  display: contents;
 }
 
 .reader-text {

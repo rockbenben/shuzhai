@@ -1,5 +1,5 @@
 import type { OriginalLocation } from '../core/open.ts';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ICO } from './icons.tsx';
 import { ReviewCard, useReview } from './ReviewCard.tsx';
 import { useAnchored, use浮层焦点 } from './anchor.ts';
@@ -12,7 +12,7 @@ import type { HighlightColor } from '../core/highlight-data.ts';
    而 `bookmark.list` 返回的是整行——`dup-decls.mjs` 当场报
    「同一个 rpc 两种返回类型」（查看器那半也要用它，两份必然分叉） */
 import type { Bookmark } from '../core/status.ts';
-import { anchorOffset, atEndScrolling, atEndPaging, 点到哪边, 该卸几章, ANCHOR_SLACK_PX } from '../core/reading-pos.ts';
+import { anchorIndex, anchorOffset, atEndScrolling, atEndPaging, 点到哪边, 该卸几章, ANCHOR_SLACK_PX } from '../core/reading-pos.ts';
 import type { Detail } from './BookEditor.tsx';
 import type { FontFile } from './Settings.tsx';
 import { rpc } from './rpc.ts';
@@ -69,6 +69,11 @@ function bodyOf(text: string, title: string): string {
   return text.startsWith(title) ? text.slice(title.length) : text;
 }
 
+async function loadChapter(bookId: number, idx: number) {
+  const { marks, ...chapter } = await rpc<ChapterText & { marks: Mark[] }>('chapter.read', { bookId, idx, withMarks: true });
+  return { chapter, marks };
+}
+
 function prepareChapter(chapter: ChapterText) {
   return { ...chapter, renderKey: Symbol(), paras: splitParagraphs(bodyOf(chapter.text, chapter.title)) };
 }
@@ -89,14 +94,22 @@ function topChapter(box: HTMLElement): HTMLElement | null {
     ?? articles[0] ?? null;
 }
 
+function visibleOffset(article: HTMLElement, cutoff: number, stride?: number): number {
+  const blocks = article.querySelectorAll<HTMLElement>('.reader-block');
+  // 滚动档只量块的外框。读取屏外子元素的几何信息会迫使 Chromium 排版整章。
+  const position = (el: HTMLElement) => stride ? Math.floor(el.offsetLeft / stride) : el.getBoundingClientRect().top;
+  const index = anchorIndex(blocks.length, cutoff, i =>
+    position(stride ? blocks[i].firstElementChild as HTMLElement : blocks[i]));
+  if (index < 0) return 0;
+  const anchors = blocks[index].querySelectorAll<HTMLElement>('[data-offset]');
+  return anchorOffset(Array.from(anchors, el => ({
+    offset: Number(el.dataset.offset),
+    pos: position(el),
+  })), cutoff);
+}
+
 function scrollCharacterOffset(box: HTMLElement, article: HTMLElement, inset = 0): number {
-  return anchorOffset(
-    [...article.querySelectorAll<HTMLElement>('[data-offset]')].map((el) => ({
-      offset: Number(el.dataset.offset),
-      pos: el.getBoundingClientRect().top,
-    })),
-    box.getBoundingClientRect().top + box.clientTop + inset + ANCHOR_SLACK_PX,
-  );
+  return visibleOffset(article, box.getBoundingClientRect().top + box.clientTop + inset + ANCHOR_SLACK_PX);
 }
 
 // 量一列宽加列间隙，避免把滚动容器的 padding 算进每次翻页的位移。
@@ -105,15 +118,18 @@ function pageStride(article: HTMLElement): number {
   return article.offsetWidth + (Number.isFinite(gap) ? gap : 64);
 }
 
+function positionPage(article: HTMLElement, page: number, stride: number, animate: boolean) {
+  // 深处续读可能一次跨过几千列。只给相邻页做过渡，跳转和重排直接落在目标列。
+  if (!animate) article.style.transition = 'none';
+  article.style.transform = `translateX(-${page * stride}px)`;
+  if (!animate) {
+    void article.offsetWidth;
+    article.style.transition = '';
+  }
+}
+
 function pageCharacterOffset(article: HTMLElement, page: number): number {
-  const stride = pageStride(article);
-  return anchorOffset(
-    [...article.querySelectorAll<HTMLElement>('[data-offset]')].map((el) => ({
-      offset: Number(el.dataset.offset),
-      pos: Math.floor(el.offsetLeft / stride),
-    })),
-    page,
-  );
+  return visibleOffset(article, page, pageStride(article));
 }
 
 function pageAtTextOffset(article: HTMLElement, target: HTMLElement, offset: number, stride: number): number {
@@ -222,6 +238,96 @@ function BodyImage({ src }: { src: string }) {
     />
   );
 }
+
+// 追加正文、翻页和开关浮层时，已铺出的整块可直接复用。跟读只更新新旧高亮所在块。
+const BLOCK_SIZE = 60;
+const NO_MARKS: Mark[] = [];
+const ParagraphBlock = memo(function ParagraphBlock({ f, from, to, mine, speakingOffset, 色板, 摆笔记 }: {
+  f: ReaderChapter; from: number; to: number; mine: Mark[]; speakingOffset: number | null;
+  色板: ReturnType<typeof use划线色板>;
+  摆笔记: (mark: Mark, chapterIdx: number, el: HTMLElement) => void;
+}) {
+  return (
+    <div className="reader-block" style={{ '--paragraphs': to - from } as CSSProperties}>
+      {f.paras.slice(from, to).map((para) => {
+        const renderPieces = (target: { text: string; offset: number }) =>
+          sliceByMarks(target, mine).map((piece, i) =>
+            piece.mark ? (
+              <mark
+                key={i}
+                title="点一下：看笔记、写笔记、换颜色或删掉"
+                onClick={(e) => 摆笔记(piece.mark!, f.idx, e.currentTarget)}
+                style={{
+                  background: 底色(piece.mark.color, 色板),
+                  color: 'inherit',
+                  borderBottom: piece.mark.note ? '2px solid var(--accent)' : 'none',
+                  cursor: 'pointer',
+                }}
+              >
+                {piece.text}
+              </mark>
+            ) : (
+              <span key={i}>{piece.text}</span>
+            ),
+          );
+
+        /*
+         * 整段只有图走 `.para-img`；图文混在同一段（例如彩蛋章里
+         * `彩蛋章 某某<img …>点击图片`）时，用 `splitImages().segments`
+         * 把每段纯文字挂上各自的原文 `data-offset`，这样图渲染出来、
+         * 划线与笔记偏移也还和原文对齐（铁律 3）。
+         *
+         * ⚠️ 判据在 `splitImages().imageOnly`，别在这儿退回 `!text.trim()`：
+         * 扒站工具会在标签前粘 `U+0002` 这类看不见的控制字符，trim 不掉，
+         * 真踩过（判据旁注释记着是哪本书哪一章）。
+         */
+        if (!mine.length && !para.text.includes('<')) {
+          return <p key={para.offset} data-offset={para.offset}
+            className={para.offset === speakingOffset ? 'speaking' : undefined}>{para.text}</p>;
+        }
+        const 图 = splitImages(para.text);
+        if (图.imageOnly) {
+          return (
+            <p key={para.offset} data-offset={para.offset} className="para-img">
+              {图.images.map((src, i) => <BodyImage key={i} src={src} />)}
+            </p>
+          );
+        }
+        const isSpeaking = para.offset === speakingOffset;
+        if (图.images.length > 0) {
+          return (
+            <p
+              key={para.offset}
+              data-offset={para.offset}
+              className={isSpeaking ? 'speaking' : undefined}
+            >
+              {图.segments.map((seg, i) =>
+                seg.kind === 'img' ? (
+                  <span key={i} className="body-img-block">
+                    <BodyImage src={seg.src} />
+                  </span>
+                ) : (
+                  <span key={i} data-offset={para.offset + seg.offset}>
+                    {renderPieces({ text: seg.text, offset: para.offset + seg.offset })}
+                  </span>
+                ),
+              )}
+            </p>
+          );
+        }
+        return (
+          <p
+            key={para.offset}
+            data-offset={para.offset}
+            className={isSpeaking ? 'speaking' : undefined}
+          >
+            {renderPieces(para)}
+          </p>
+        );
+      })}
+    </div>
+  );
+});
 
 export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOpenBook, onEdit, onChapters, modalOpen = false, onExit }: Props) {
   const 色板 = use划线色板();
@@ -516,13 +622,17 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
    *
    * 同下面 `book.refreshFile` 那条：它写了守卫，这三条原来没写。
    */
+  // 先让当前章上屏，避免万章目录的全量查询和 IPC 复制排在正文之前。
+  // 正文读取失败时仍能打开目录跳到其他章。
+  const canLoadToc = chapters[0]?.bookId === bookId || tocOpen || showHl || !!error;
   useEffect(() => {
+    if (!canLoadToc) { setToc([]); return; }
     let alive = true;
     rpc<TocEntry[]>('book.chapters', { bookId })
       .then((t) => { if (alive) setToc(t); })
       .catch((e: Error) => { if (alive) setError(e.message); });
     return () => { alive = false; };
-  }, [bookId]);
+  }, [bookId, canLoadToc]);
 
   // 打开书时 stat 一下：文件比库里新（追更覆盖写）就挂刷新条。
   // 失败静默——PDF/EPUB 或文件没了都不该影响读书。
@@ -581,12 +691,12 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
     if (chapters.some((c) => c.idx === idx)) return;
 
     let alive = true;
-    rpc<ChapterText>('chapter.read', { bookId, idx })
-      .then((c) => {
+    loadChapter(bookId, idx)
+      .then(({ chapter: c, marks }) => {
         if (!alive) return;
         setChapters([prepareChapter(c)]);
         marksRequests.current.clear();
-        setMarks({});
+        setMarks({ [idx]: marks });
         setError(null);
         setNotice(null);
         // 只有「刚进这本书」才回到上次读到的位置；之后自己翻章一律从头看。
@@ -752,20 +862,29 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
     appending.current = context;
     if (retry) setFailedTail(null);
     try {
-      const c = await rpc<ChapterText>('chapter.read', { bookId: context.bookId, idx: tail.idx + 1 });
+      const { chapter: c, marks } = await loadChapter(context.bookId, tail.idx + 1);
       if (contextRef.current !== context) return;
       const prepared = prepareChapter(c);
       const box = bodyRef.current;
       const drop = box ? 窗口该卸几章(box, chapters.length + 1 - MAX_WINDOW) : 0;
       if (drop > 0 && box) anchorRef.current = 当前锚点(box);
       setChapters((cs) => (cs[cs.length - 1] === tail ? [...cs.slice(drop), prepared] : cs));
+      const first = chapters[drop]?.idx ?? c.idx;
+      for (const ci of marksRequests.current.keys()) {
+        if (ci < first || ci === c.idx) marksRequests.current.delete(ci);
+      }
+      setMarks(previous => {
+        const next = { ...previous, [c.idx]: marks };
+        for (const ci of Object.keys(next)) if (Number(ci) < first) delete next[Number(ci)];
+        return next;
+      });
     } catch {
       if (contextRef.current === context) {
         setFailedTail(tail.renderKey);
         appending.current = null;
       }
     }
-  }, [chapters.length, flowFailed, hasNext, shownParas, tail, tailParas]);
+  }, [chapters, flowFailed, hasNext, shownParas, tail, tailParas]);
 
   /**
    * 无限下滑接下一章有**两条**触发路径，缺一条都读不下去：
@@ -834,7 +953,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
       setPendingScroll(null);
       return;
     }
-    const targetIndex = Math.max(0, paragraphs.findLastIndex((p) => p.offset <= pendingScroll));
+    const targetIndex = Math.max(0, anchorIndex(paragraphs.length, pendingScroll, i => paragraphs[i].offset));
     if (chapter === tail && targetIndex >= shownParas) {
       setShownParas(Math.min(paragraphs.length, targetIndex + PARA_BATCH));
       return;
@@ -1271,19 +1390,6 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
   }, [pending, bookId, reloadMarks, readingActivity]);
 
   /**
-   * 窗口里每一章都要把划线核对一遍（`highlight.resolve` 会说它漂没漂）。
-   *
-   * ⚠️ 依赖里**故意没有 `marks`**：它一变这个 effect 就重跑，而这个 effect 自己在改它。
-   * 窗口重置时 `marks` 会被清空（取章那处），所以重新解析过的书也会重新核对。
-   */
-  useEffect(() => {
-    for (const c of chapters) {
-      if (marks[c.idx] || marksRequests.current.has(c.idx)) continue;
-      void reloadMarks(c.idx).catch(() => {});
-    }
-  }, [chapters, bookId]);
-
-  /**
    * 把 DOM 选区换算成章内字符偏移。
    * 每个 <p> 上挂了 data-offset，就是它在 body 里的起点——
    * 渲染时扔掉了空行和缩进，光靠 DOM 顺序累加会越算越偏。
@@ -1380,11 +1486,16 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
     else setPage((p) => Math.min(p, n - 1));
   }, [settings.mode, settings.size, settings.line, chapter, shownParas]);
 
-  useEffect(() => {
-    if (settings.mode !== 'page') return;
+  const lastColumn = useRef<{ key: symbol; page: number } | null>(null);
+  useLayoutEffect(() => {
     const el = textRef.current;
-    const box = bodyRef.current;
-    if (el && box) el.style.transform = `translateX(-${page * pageStride(el)}px)`;
+    if (settings.mode !== 'page' || !el || !chapter) {
+      lastColumn.current = null;
+      return;
+    }
+    const prev = lastColumn.current;
+    positionPage(el, page, pageStride(el), prev?.key === chapter.renderKey && Math.abs(prev.page - page) === 1);
+    lastColumn.current = { key: chapter.renderKey, page };
   }, [page, settings.mode, chapter]);
 
   useLayoutEffect(() => {
@@ -1397,11 +1508,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
       .findLast((el) => Number(el.dataset.offset) <= anchor.offset);
     const next = target ? Math.min(count - 1, pageAtTextOffset(article, target, anchor.offset, stride)) : 0;
     anchor.page = next;
-    // 列宽变了，重排时直接对齐。普通翻页仍然用位移动画。
-    article.style.transition = 'none';
-    article.style.transform = `translateX(-${next * stride}px)`;
-    void article.offsetWidth;
-    article.style.transition = '';
+    positionPage(article, next, stride, false);
     setPages(count);
     setPage(next);
   }, [纯净, chapter, settings.mode]);
@@ -2115,7 +2222,10 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
                   // 恢复位置那个 effect；这条路不是换章，是同一章换个字体转换，
                   // 落到 `setPage(p => Math.min(p, n-1))` 保住当前页正是想要的。
                   // 再加 setChapter 的地方要想清楚落哪一页，别默认照抄这一处。
-                  setChapters([prepareChapter(await rpc<ChapterText>('chapter.read', { bookId, idx }))]);
+                  const loaded = await loadChapter(bookId, idx);
+                  marksRequests.current.clear();
+                  setMarks({ [idx]: loaded.marks });
+                  setChapters([prepareChapter(loaded.chapter)]);
                 },
               }}
             />
@@ -2259,9 +2369,9 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
           {/* 一章一张纸。「按章」和「左右翻」永远只有一张，DOM 和以前一样；
               「无限下滑」滚到底就在后面再接一张 */}
           {chapters.map((f, fi) => {
-            const mine = marks[f.idx] ?? [];
+            const mine = marks[f.idx] ?? NO_MARKS;
             // **只有最后一张是分批铺的**，上面那几张你已经滚过去了，一定铺全了
-            const shown = fi === chapters.length - 1 && shownParas < tailParas ? f.paras.slice(0, shownParas) : f.paras;
+            const visible = fi === chapters.length - 1 ? Math.min(shownParas, f.paras.length) : f.paras.length;
             return (
             <article
               key={f.idx}
@@ -2334,101 +2444,13 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
               {对完 && (
                 <p className="muted" style={{ fontSize: '0.8rem', textAlign: 'center' }}>{对完}</p>
               )}
-              {shown.map((para) => {
-                const renderPieces = (target: { text: string; offset: number }) =>
-                  sliceByMarks(target, mine).map((piece, i) =>
-                    piece.mark ? (
-                      /*
-                       * **带笔记的划线不能点一下就没。**
-                       *
-                       * 原来一律「点击即删」，而带笔记的那条 title 显示的是笔记本身，
-                       * 一个字都没提点下去会删——在划过的字上点一下是再自然不过的动作
-                       * （想看看写了什么），代价却是笔记直接消失、没有撤销。
-                       * 现在：没笔记的照旧一点就撤（那本来就是一个颜色而已），
-                       * 带笔记的要确认一次。
-                       */
-                      <mark
-                        key={i}
-                        /* ⚠️ **这句话原来是假的**：写着「点击可删掉这条划线和笔记」，
-                           而点击早就改成「先把笔记摆出来」了（删是笔记卡里那个键）。
-                           笔记本身也不用再在 tooltip 里抄一遍——点一下它就贴着这句话开。 */
-                        title="点一下：看笔记、写笔记、换颜色或删掉"
-                        /*
-                         * ⚠️ **不管有没有笔记，一律先把卡摆出来。**
-                         *
-                         * 原来是「没笔记的一点就删」，理由写着「那本来就是一个颜色而已」。
-                         * 那句话现在不成立了：**颜色代表用途**（黄＝好句、蓝＝待查），
-                         * 一条没写笔记的划线也是一条分好类的东西，一点就没、还没有撤销。
-                         * 而且反过来那条路一直是缺的——**给已经划好的线补一句笔记**，
-                         * 在阅读界面里根本没有入口，得开笔记面板去几十条里找。
-                         *
-                         * 顺带把两个阅读界面对齐了：`FileViewer` 那边一直是「都开卡」，
-                         * 它那段注释还写着「判据和 txt 阅读器那张卡一样」——那句话当时是假的。
-                         */
-                        onClick={(e) => 摆笔记(piece.mark!, f.idx, e.currentTarget)}
-                        style={{
-                          background: 底色(piece.mark.color, 色板),
-                          color: 'inherit',
-                          borderBottom: piece.mark.note ? '2px solid var(--accent)' : 'none',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        {piece.text}
-                      </mark>
-                    ) : (
-                      <span key={i}>{piece.text}</span>
-                    ),
-                  );
-
-                /*
-                 * 整段只有图走 `.para-img`；图文混在同一段（例如彩蛋章里
-                 * `彩蛋章 某某<img …>点击图片`）时，用 `splitImages().segments`
-                 * 把每段纯文字挂上各自的原文 `data-offset`，这样图渲染出来、
-                 * 划线与笔记偏移也还和原文对齐（铁律 3）。
-                 *
-                 * ⚠️ 判据在 `splitImages().imageOnly`，别在这儿退回 `!text.trim()`：
-                 * 扒站工具会在标签前粘 `U+0002` 这类看不见的控制字符，trim 不掉，
-                 * 真踩过（判据旁注释记着是哪本书哪一章）。
-                 */
-                const 图 = splitImages(para.text);
-                if (图.imageOnly) {
-                  return (
-                    <p key={para.offset} data-offset={para.offset} className="para-img">
-                      {图.images.map((src, i) => <BodyImage key={i} src={src} />)}
-                    </p>
-                  );
-                }
-                const isSpeaking = f.idx === idx && para.offset === speakingOffset;
-                if (图.images.length > 0) {
-                  return (
-                    <p
-                      key={para.offset}
-                      data-offset={para.offset}
-                      className={isSpeaking ? 'speaking' : undefined}
-                    >
-                      {图.segments.map((seg, i) =>
-                        seg.kind === 'img' ? (
-                          <span key={i} className="body-img-block">
-                            <BodyImage src={seg.src} />
-                          </span>
-                        ) : (
-                          <span key={i} data-offset={para.offset + seg.offset}>
-                            {renderPieces({ text: seg.text, offset: para.offset + seg.offset })}
-                          </span>
-                        ),
-                      )}
-                    </p>
-                  );
-                }
-                return (
-                <p
-                  key={para.offset}
-                  data-offset={para.offset}
-                  className={isSpeaking ? 'speaking' : undefined}
-                >
-                  {renderPieces(para)}
-                </p>
-                );
+              {Array.from({ length: Math.ceil(visible / BLOCK_SIZE) }, (_, block) => {
+                const from = block * BLOCK_SIZE;
+                const to = Math.min(visible, from + BLOCK_SIZE);
+                const speaking = f.idx === idx && speakingOffset !== null
+                  && speakingOffset >= f.paras[from].offset && speakingOffset <= f.paras[to - 1].offset;
+                return <ParagraphBlock key={from} f={f} from={from} to={to} mine={mine}
+                  speakingOffset={speaking ? speakingOffset : null} 色板={色板} 摆笔记={摆笔记} />;
               })}
             </article>
             );

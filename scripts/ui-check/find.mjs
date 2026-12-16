@@ -139,8 +139,9 @@ const 读落点 = (词, 第几) => ev(`(() => {
   }
   if (!目标) return { 章: Number(art.dataset.chapter), 差: null, 段: '数不到这一处' };
   const 最大 = box.scrollHeight - box.clientHeight;
-  const 该 = Math.max(0, Math.min(最大, 目标.offsetTop - box.offsetTop - 8));
-  const 顶 = 目标.offsetTop - box.offsetTop;
+  // 段落的 offsetParent 可能是正文块，统一量它相对阅读视口的位置。
+  const 顶 = 目标.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientTop + box.scrollTop;
+  const 该 = Math.max(0, Math.min(最大, 顶 - 8));
   const 可见 = 顶 >= box.scrollTop - 2 && 顶 + 目标.offsetHeight <= box.scrollTop + box.clientHeight + 2;
   return {
     章: Number(art.dataset.chapter),

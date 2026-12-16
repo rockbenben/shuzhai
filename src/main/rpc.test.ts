@@ -120,9 +120,15 @@ test('章首书签忽略开头空白，正文改动和非章首错位仍可识�
   const methods = createRpc(local, cache, dir);
   await methods['root.add']({ path: books });
   const bookId = Number(local.prepare('select id from book').get()!.id);
-  const chapter = await methods['chapter.read']({ bookId, idx: 0 }) as { title: string };
+  const chapter = await methods['chapter.read']({ bookId, idx: 0 }) as { title: string; text: string };
   assert.equal(chapter.title, '第一章 庭树');
   const excerpt = '庭院里有一棵树。';
+  assert.ok(!('marks' in chapter), '普通读取不附带个人划线');
+  const charOffset = chapter.text.indexOf(excerpt) - chapter.title.length;
+  await methods['highlight.add']({ bookId, chapterIdx: 0, charOffset, length: excerpt.length, excerpt });
+  const withMarks = await methods['chapter.read']({ bookId, idx: 0, withMarks: true }) as { marks: { intact: boolean }[] };
+  assert.deepEqual(withMarks.marks, await methods['highlight.resolve']({ bookId, chapterIdx: 0 }));
+  assert.equal(withMarks.marks[0].intact, true);
   await methods['bookmark.add']({ bookId, chapterIdx: 0, charOffset: 0, excerpt });
   await methods['bookmark.add']({ bookId, chapterIdx: 0, charOffset: 1, excerpt });
   const resolve = async () => await methods['bookmark.resolve']({ bookId }) as Array<{ char_offset: number; intact: boolean }>;

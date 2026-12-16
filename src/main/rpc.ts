@@ -469,8 +469,11 @@ export function createRpc(
      * 只读。读一章正文——按字节偏移定点读，不加载整本书。
      * 返回的 text 是解码后的文本，原文件一个字节都没改。
      */
-    'chapter.read': (params) => {
-      return readChapter(db, cache, num(params, 'bookId'), num(params, 'idx'));
+    'chapter.read': async (params) => {
+      const ch = await readChapter(db, cache, num(params, 'bookId'), num(params, 'idx'));
+      // 只让阅读器随章取划线，按屏幕上同一份净化、繁简转换后的正文核对。
+      if (asRecord(params).withMarks !== true) return ch;
+      return { ...ch, marks: resolveForChapter(db, ch.bookId, ch.idx, chapterBody(ch)) };
     },
 
     'reading.stats': (params) => {
