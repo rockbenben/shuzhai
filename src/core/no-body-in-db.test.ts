@@ -155,7 +155,12 @@ test('全文索引是唯一的例外，而它是派生数据——删掉索引�
    * 它之所以能当例外，是因为它是**派生数据**：原文件还在，随时能重建。
    * 而「能重建」这件事得被验出来，否则「它是派生数据」只是一句自我安慰。
    */
-  await buildIndex(db, new FileCache(), undefined, undefined);
+  const cache = new FileCache();
+  try {
+    await buildIndex(db, cache, undefined, undefined);
+  } finally {
+    await cache.releaseAll();
+  }
   const 行数 = (db.prepare('select count(*) n from chapter_fts').get() as { n: number }).n;
   assert.equal(行数, 2, '索引没建起来——夹具有问题，不是判据有问题');
   assert.ok(

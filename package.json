@@ -9,7 +9,7 @@
   },
   "main": "src/main/main.ts",
   "scripts": {
-    "test": "node --test \"src/**/*.test.ts\"",
+    "test": "node --test \"src/**/!(process-recovery).test.ts\" && node --test src/core/process-recovery.test.ts",
     "typecheck": "tsc --noEmit",
     "font:scale": "node scripts/font-scale.mjs",
     "lint:ui": "node scripts/dead-fields.mjs && node scripts/dead-mounts.mjs && node scripts/dead-exports.mjs && node scripts/stale-refs.mjs && node scripts/dup-decls.mjs && node scripts/hardcoded-keys.mjs && node scripts/cond-groups.mjs && node scripts/cjk-join.mjs && node scripts/key-actions.mjs && node scripts/lessons-refs.mjs && node scripts/lessons-format.mjs && node scripts/desktop-policy.mjs && node scripts/spec-schema.mjs && node scripts/no-direct-writes.mjs && node scripts/no-stray-build-output.mjs && node scripts/no-stale-counts.mjs",

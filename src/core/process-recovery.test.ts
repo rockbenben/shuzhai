@@ -12,6 +12,7 @@ import { WindowsFileMover } from './rename.ts';
 
 // 只在依赖调用完成的边界暂停真实业务函数，父进程随后强制终止子进程。
 // 没有生产代码故障开关，也不依赖默认档案路径。
+// npm test 把本文件独立运行，避免其他测试并发拉起的子进程挤占故障注入的等待窗口。
 const childConfig = process.env.SHUZHAI_RECOVERY_CHILD;
 if (childConfig) {
   const { root, point, action } = JSON.parse(childConfig) as { root: string; point: string; action: string };
@@ -39,7 +40,9 @@ if (childConfig) {
     const move = WindowsFileMover.prototype.move;
     let moved = 0;
     WindowsFileMover.prototype.move = async function (from, to) {
+      process.send?.('等待 Windows 文件移动返回');
       await move.call(this, from, to);
+      process.send?.('Windows 文件移动已返回');
       moved++;
       if (point === 'replace-source') fs.writeFileSync(from, 'replacement bytes', { flag: 'wx' });
       if ((point === 'first-move' && moved === 1) || (point === 'second-move' && moved === 2) ||
@@ -105,12 +108,14 @@ if (childConfig) {
     });
     const exited = once(child, 'exit');
     let error = '';
+    let stage = '启动子进程';
+    child.on('message', message => { if (typeof message === 'string') stage = message; });
     child.stderr!.on('data', chunk => { error += String(chunk); });
     try {
       const deadline = Date.now() + 15_000;
       while (!fs.existsSync(join(root, 'paused'))) {
         assert.equal(child.exitCode, null, error);
-        assert.ok(Date.now() < deadline, `未到达 ${point} ${error}`);
+        assert.ok(Date.now() < deadline, `未到达 ${point}（最后阶段：${stage}） ${error}`);
         await new Promise(resolve => setTimeout(resolve, 20));
       }
       child.kill('SIGKILL');
