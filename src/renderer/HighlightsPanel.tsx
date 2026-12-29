@@ -1,5 +1,6 @@
+import { ToolTitle } from './ToolTitle.tsx';
 import type { OriginalLocation } from '../core/open.ts';
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 /* ⚠️ **引 core 那一份，别手抄。** 这儿原来是个手抄的 `Row`，
    而它已经掉了 `cfi` 这一列——`dup-decls.mjs` 当场报「同一个 rpc 两种返回类型」 */
 import { type Highlight, type HighlightColor, type HighlightSwatch } from '../core/highlight-data.ts';
@@ -98,7 +99,8 @@ interface Props {
    * 光有一个 `charOffset` 还原不出位置。给了 id，那边能把这条划线的 Range
    * 现算出来、滚过去、闪一下。书签没有 id，那时候不传。
    */
-  onJump?: (chapterIdx: number, charOffset: number, 划线id?: number) => void;
+  onReturn?: () => void;
+  onJump?: (chapterIdx: number, charOffset: number, 划线id: number | undefined, first: boolean) => void;
   onClose: () => void;
   onHighlightRemoved?: (id: number, bookId: number, chapterIdx: number) => void;
   /**
@@ -120,7 +122,7 @@ interface Props {
  * 划线笔记的回看（spec §5.1「可在笔记面板中汇总查看」——一直没还的欠账）。
  * 「本书」按章节列出划线；「全库」汇总所有划线和带笔记的书签。
  */
-export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, onHighlightRemoved, 跳到别的书, 兜底位置名 }: Props) {
+export function HighlightsPanel({ bookId, chapters = [], onJump, onReturn, onClose, onHighlightRemoved, 跳到别的书, 兜底位置名 }: Props) {
   /**
    * 从书架直接开的那一份：只有「全库笔记」这一档，没有「当前这本书」。
    * 判据用 `bookId === undefined` 而不是另加一个布尔 prop——
@@ -229,8 +231,9 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, onHigh
    */
   useEffect(() => { set只看(null); set加标签行(null); }, [tab]);
 
+  const titles = useMemo(() => new Map(chapters.map(c => [c.idx, c.title])), [chapters]);
   const titleOf = (idx: number) =>
-    chapters.find((c) => c.idx === idx)?.title ?? 兜底位置名?.(idx) ?? `第 ${idx + 1} 章`;
+    titles.get(idx) ?? 兜底位置名?.(idx) ?? `第 ${idx + 1} 章`;
 
   const saveNote = async (类: '划线' | '书签', id: number) => {
     await rpc(类 === '划线' ? 'highlight.setNote' : 'bookmark.setNote', { id, note: draft.trim() || null });
@@ -369,6 +372,12 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, onHigh
    * 记笔记的人记得住的往往是自己写的那句话，不是原文。
    */
   const [找, set找] = useState('');
+  const [section, setSection] = useState('');
+  const [annotated, setAnnotated] = useState(false);
+  const [recent, setRecent] = useState(false);
+  const [selected, setSelected] = useState('');
+  const [compact, setCompact] = useState(false);
+  const jumped = useRef(false);
   const 词 = 找.trim().toLowerCase();
   const 中 = (...段: Array<string | null | undefined>) =>
     !词 || 段.some((x) => (x ?? '').toLowerCase().includes(词));
@@ -495,11 +504,38 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, onHigh
   useEffect(() => {
     set铺(一屏);
     scroller.current?.scrollTo({ top: 0 });
-  }, [tab, 排序, 只看, 只看标签, 找]);
-  const 显示的划线 = rows
-    .filter((r) => !只看 || r.color === 只看)
-    .filter((r) => 中(r.excerpt, r.note, titleOf(r.chapter_idx)));
-  const 显示的书签 = marks.filter((m) => 中(m.excerpt, m.note, titleOf(m.chapter_idx)));
+  }, [tab, 排序, 只看, 只看标签, 找, section, annotated, recent]);
+  useEffect(() => { setSection(''); }, [tab]);
+  const source = tab === 'marks' ? marks : rows;
+  const sections = useMemo(() => [...new Set(source.map(r => r.chapter_idx))].sort((a, b) => a - b), [source]);
+  const filtered = !!(词 || 只看 || section || annotated);
+  const localRows = <T extends BookmarkRow | Highlight,>(items: T[]) => items
+    .filter(r => (!section || String(r.chapter_idx) === section)
+      && (!annotated || r.note?.trim())
+      && (!只看 || ('color' in r && r.color === 只看))
+      && 中(r.excerpt, r.note, titleOf(r.chapter_idx)))
+    .sort((a, b) => (recent ? (sqlTime(b.created_at) ?? 0) - (sqlTime(a.created_at) ?? 0) || b.id - a.id : 0)
+      || a.chapter_idx - b.chapter_idx || a.char_offset - b.char_offset);
+  const 显示的划线 = tab === 'book' ? localRows(rows) : [];
+  const 显示的书签 = tab === 'marks' ? localRows(marks) : [];
+  const local = tab === 'book' ? 显示的划线 : 显示的书签;
+  const index = local.findIndex(r => selected === tab + ':' + r.id);
+  const jump = (i: number) => {
+    const row = local[i];
+    if (!row || !onJump) return;
+    onJump(row.chapter_idx, row.char_offset, tab === 'book' ? row.id : undefined, !jumped.current);
+    jumped.current = true;
+    setSelected(tab + ':' + row.id);
+    setCompact(true);
+  };
+  useEffect(() => {
+    if (compact || !selected) return;
+    scroller.current?.querySelector('[aria-current="location"]')?.scrollIntoView({ block: 'center' });
+  }, [compact, selected]);
+  const matched = (text: string) => {
+    const at = 词 ? text.toLowerCase().indexOf(词) : -1;
+    return at < 0 ? text : <>{text.slice(0, at)}<mark>{text.slice(at, at + 词.length)}</mark>{text.slice(at + 词.length)}</>;
+  };
   // 全库那档多搜一个书名：跨书回看时「哪本书里那句」是最自然的入口
   const 显示的全库 = all
     .filter((n) => !只看 || n.color === 只看)
@@ -595,7 +631,27 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, onHigh
     </button>
   );
 
-  const 显示搜索框 = tab === 'all' ? all.length > 0 || !!找 : rows.length + marks.length > 5;
+  const 显示搜索框 = tab !== 'all' || all.length > 0 || !!找;
+  const total = tab === 'all' ? 显示的全库.length : local.length;
+  const back = jumped.current && onReturn && (
+    <button className="mini quiet find-return" onClick={() => { onReturn(); onClose(); }}>返回原处</button>
+  );
+  if (compact && index >= 0) return (
+    <div className="reader-pop find-panel find-compact notes-nav" aria-label="书签与划线导航"
+      onClick={e => e.stopPropagation()}>
+      <div className="find-nav">
+        <button className="quiet mini find-expand" autoFocus onClick={() => {
+          set铺(n => Math.max(n, index + 一屏));
+          setCompact(false);
+        }}>{tab === 'book' ? '划线' : '书签'}列表</button>
+        <button className="quiet mini" disabled={!index} onClick={() => jump(index - 1)}>上一条</button>
+        <span className="find-count" role="status">{index + 1} / {total}</span>
+        <button className="quiet mini" disabled={index + 1 >= total} onClick={() => jump(index + 1)}>下一条</button>
+        {back}
+        <button className="quiet mini" onClick={onClose}>收起</button>
+      </div>
+    </div>
+  );
 
   return (
     <div className={全库模式 ? 'modal-backdrop' : 'modal-backdrop notes-drawer-backdrop'} onClick={onClose}>
@@ -613,7 +669,8 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, onHigh
         {/* 固定顶栏：标题、页签、搜索与归组筛选 */}
         <div className="notes-head">
           <div className="row notes-title">
-            <h2 style={{ margin: 0, fontSize: '1.05rem' }}>{全库模式 ? '我的笔记' : '书签与划线'}</h2>
+            {全库模式 ? <ToolTitle icon="pen">我的笔记</ToolTitle> : <h2 style={{ margin: 0, fontSize: '1.05rem' }}>书签与划线</h2>}
+            {全库模式 && !all.length && <span style={{ marginLeft: 'auto' }}>{颜色设置键}</span>}
             {tab === 'all' && all.length > 0 && (
               <span className="muted notes-count" role="status">
                 {显示的全库.length === all.length ? `${all.length} 条笔记` : `匹配 ${显示的全库.length} / ${all.length} 条`}
@@ -638,10 +695,20 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, onHigh
                   type="search"
                   value={找}
                   onChange={(e) => set找(e.target.value)}
+                  onKeyDown={e => {
+                    if (tab !== 'all' && e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      jump(0);
+                    }
+                  }}
                   placeholder={tab === 'all' ? '搜笔记 / 摘录 / 书名 / 标签' : '搜摘录、笔记、章名'}
                   aria-label="在笔记里搜"
                 />
               )}
+              {tab !== 'all' && <select aria-label="本书排序" value={recent ? 'recent' : 'position'}
+                onChange={e => setRecent(e.target.value === 'recent')}>
+                <option value="position">原文顺序</option><option value="recent">最近添加</option>
+              </select>}
               {tab === 'all' && all.length > 0 && (
                 <button
                   className="chip"
@@ -701,9 +768,22 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, onHigh
             </div>
           )}
 
+          {tab !== 'all' && (
+            <div className="notes-local-filter">
+              <select aria-label="按位置筛选" value={section} onChange={e => setSection(e.target.value)}>
+                <option value="">全部位置</option>
+                {sections.map(n => <option key={n} value={n}>{titleOf(n)}</option>)}
+              </select>
+              <button className="chip" aria-pressed={annotated} onClick={() => setAnnotated(!annotated)}>有笔记</button>
+              <span className="muted" role="status">{local.length} / {source.length}</span>
+              {filtered && <button className="quiet mini" onClick={() => {
+                set找(''); setSection(''); setAnnotated(false); set只看(null);
+              }}>清除筛选</button>}
+            </div>
+          )}
           {tab === 'all' && 颜色筛选条}
 
-          {(tab === 'book' || (全库模式 && all.length === 0)) && (
+          {tab === 'book' && (
             <div className="notes-book-bar">
               {颜色筛选条}
               <span style={{ marginLeft: 'auto' }}>{颜色设置键}</span>
@@ -831,11 +911,11 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, onHigh
         {tab === 'book' ? (
           显示的划线.length === 0 ? (
             <p className="muted">
-              {词 || 只看 ? '没有符合的划线。' : '这本书还没划过线。阅读时选中一段文字就能划。'}
+              {filtered ? '没有符合的划线。' : '这本书还没划过线。阅读时选中一段文字就能划。'}
             </p>
           ) : (
-            显示的划线.map((r) => (
-              <div key={r.id} className="note-item">
+            显示的划线.slice(0, 铺).map((r, i) => (
+              <div key={r.id} className="note-item" aria-current={index === i ? "location" : undefined}>
                 <div style={{ flexShrink: 0, marginTop: '.25rem' }}>
                   <button
                     className="hl-dot"
@@ -864,19 +944,19 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, onHigh
                   {editing?.类 === '划线' && editing.id === r.id ? (
                     笔记框('划线', r.id)
                   ) : r.note ? (
-                    <div className="note-result-text">{r.note}</div>
+                    <div className="note-result-text">{matched(r.note)}</div>
                   ) : null}
-                  <div className="note-quote" style={{ '--quote-bar': 实色(r.color, 色板) } as CSSProperties}>
+                  <button className="note-quote" title="跳转到原文" onClick={() => jump(i)} style={{ '--quote-bar': 实色(r.color, 色板) } as CSSProperties}>
                     {r.rect && 框选记号}
-                    {r.excerpt}
-                  </div>
+                    {matched(r.excerpt)}
+                  </button>
                   <div className="note-result-meta muted">
-                    <span>{titleOf(r.chapter_idx)}</span>
+                    <span>{matched(titleOf(r.chapter_idx))}</span>
                     <span> · {色名.get(r.color) ?? r.color}</span>
                   </div>
                 </div>
                 <div className="note-result-actions">
-                  <button className="mini" onClick={() => { onJump?.(r.chapter_idx, r.char_offset, r.id); onClose(); }}>
+                  <button className="mini" onClick={() => jump(i)}>
                     跳转
                   </button>
                   <button
@@ -896,34 +976,34 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, onHigh
           )
         ) : tab === 'marks' ? (
           显示的书签.length === 0 ? (
-            <p className="muted">{词 ? '没有匹配的书签。' : '这本书还没有书签。打开阅读器，点右轨那颗「加书签」。'}</p>
+            <p className="muted">{filtered ? '没有匹配的书签。' : '这本书还没有书签。打开阅读器，点右轨那颗「加书签」。'}</p>
           ) : (
-            显示的书签.map((m) => (
-              <div key={m.id} className="note-item">
+            显示的书签.slice(0, 铺).map((m, i) => (
+              <div key={m.id} className="note-item" aria-current={index === i ? "location" : undefined}>
                 <div className="note-result-content">
                   {editing?.类 === '书签' && editing.id === m.id ? (
                     笔记框('书签', m.id)
                   ) : m.note ? (
-                    <div className="note-result-text">{m.note}</div>
+                    <div className="note-result-text">{matched(m.note)}</div>
                   ) : null}
-                  <div className="note-quote" style={{ '--quote-bar': 'var(--accent)' } as CSSProperties}>
+                  <button className="note-quote" title="跳转到原文" onClick={() => jump(i)} style={{ '--quote-bar': 'var(--accent)' } as CSSProperties}>
                     <span aria-hidden style={{ marginRight: '.3rem' }}>🔖</span>
-                    {m.excerpt ?? '（没有摘录）'}
-                  </div>
+                    {matched(m.excerpt ?? '（没有摘录）')}
+                  </button>
                   {m.intact === false && (
                     <div className="danger" style={{ fontSize: '0.78rem', marginTop: '.25rem' }}>
                       正文变过，这条书签对不上原文了——跳过去多半不是原来那个位置。上面这段摘录还是当初存下来的，可以拿它去「书内搜索」。
                     </div>
                   )}
                   <div className="note-result-meta muted">
-                    <span>{titleOf(m.chapter_idx)}</span>
+                    <span>{matched(titleOf(m.chapter_idx))}</span>
                     {whenAgo(m.created_at) && (
                       <span title={whenAgo(m.created_at)!.title}> · {whenAgo(m.created_at)!.text}</span>
                     )}
                   </div>
                 </div>
                 <div className="note-result-actions">
-                  <button className="mini" onClick={() => { onJump?.(m.chapter_idx, m.char_offset); onClose(); }}>
+                  <button className="mini" onClick={() => jump(i)}>
                     跳转
                   </button>
                   <button
@@ -949,6 +1029,12 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, onHigh
               </div>
             ))
           )
+        ) : 全库模式 && !all.length && !词 && !只看 && !只看标签 ? (
+          <div className="tool-empty">
+            <strong>还没有划线或笔记</strong>
+            <p>阅读时选中文字即可划线或写笔记，也可以给书签添加笔记。</p>
+            <p>记下的内容会汇集在这里，方便按书、颜色或标签查找。</p>
+          </div>
         ) : 显示的全库.length === 0 ? (
           /*
            * ⚠️ **比的是 `显示的全库`，不是 `all`。**
@@ -1153,13 +1239,13 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, onHigh
           })
         )}
 
-        {tab === 'all' && 显示的全库.length > 铺 && (
+        {total > 铺 && (
           <button
             className="mini"
             style={{ width: '100%', marginTop: '.5rem' }}
             onClick={() => set铺((n) => n + 一屏)}
           >
-            还有 {显示的全库.length - 铺} 条没显示，再显示 {Math.min(一屏, 显示的全库.length - 铺)} 条
+            还有 {total - 铺} 条没显示，再显示 {Math.min(一屏, total - 铺)} 条
           </button>
         )}
         </div>
@@ -1196,6 +1282,7 @@ export function HighlightsPanel({ bookId, chapters = [], onJump, onClose, onHigh
           {导出到 && (
             <span className="muted" style={{ fontSize: '0.78rem', marginRight: 'auto' }}>{导出到}</span>
           )}
+          {back}
           <button className="primary" onClick={onClose}>关闭</button>
         </div>
       </div>

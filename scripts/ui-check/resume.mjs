@@ -1,20 +1,4 @@
-/**
- * 端到端走一遍**「继续阅读」浮钮**：
- * 悬停才展开书名/章号/时间 → 进度弧等于真实百分比 → 点开落在保存的章节
- * → 换成 PDF 后不报假章号、不画弧、点开进查看器 → 通知给浮钮让位。
- *
- *   node scripts/ui-check/resume.mjs
- *
- * ── 为什么单开一条 ──────────────────────────────────
- *
- * 浮钮的判据全是 DOM/CSS：悬停展开、提示层不挡指针、通知抬到它上面、
- * 进度弧只认 txt 的真实 `percent`、PDF 不报「第 1 章」。`resume.ts` 的纯函数
- * 有单测，但**单元测试盖不到「提示有没有真的弹出来」**——那一段断了，
- * 界面上只是「鼠标放上去没反应」，一句错都不报。
- *
- * ⚠️ **会写 `reading_state`**（last_read_at / chapter_idx，还会把查看器那本
- * 改回「在读」）——和 `find.mjs` 同一类，只在测试档案上跑，由 `guardTestLibrary()` 把关。
- */
+/** 侧栏续读会改写阅读进度，只在隔离测试库运行。 */
 import { connect, guardTestLibrary, rpc } from './cdp.mjs';
 
 await guardTestLibrary();
@@ -42,24 +26,17 @@ const until = async (expr, ms = 12000) => {
   }
   return false;
 };
-/** 把指针移到浮钮中心（真鼠标事件，`:hover` 才会成立） */
-const hover = async () => {
-  const b = JSON.parse(await ev(
-    "(() => { const f=document.querySelector('.resume-fab');"
-    + ' const r=f.getBoundingClientRect();'
-    + ' return JSON.stringify({x:r.left+r.width/2,y:r.top+r.height/2}); })()',
-  ));
-  await send('Input.dispatchMouseEvent', {
-    type: 'mouseMoved', x: Math.round(b.x), y: Math.round(b.y),
-  });
-  await wait(350);
-};
-const tipState = () => ev(
-  "(() => { const t=document.querySelector('.resume-fab-tip');"
-  + ' return t ? getComputedStyle(t).visibility + "/" + getComputedStyle(t).opacity : null; })()',
-);
+async function clickResume() {
+  const { x, y } = await ev(`(() => {
+    const r = document.querySelector('.nav-resume').getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`);
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+  }
+}
 
-const books = (await rpc('book.list', { filter: {}, limit: 50 })).r ?? [];
+const books = (await rpc('book.list', { filter: { excludeReadingStatus: ['dropped'] }, limit: 50 })).r ?? [];
 const text = books.find((b) => b.path && /\.(txt|md)$/i.test(b.path) && (b.chapter_count ?? 0) > 3);
 const viewerBook = books.find((b) => /\.(pdf|epub)$/i.test(b.path ?? ''));
 step('测试库里有一本可用的 txt（>3 章）', !!text);
@@ -70,34 +47,23 @@ if (!text || !viewerBook) {
   process.exit(1);
 }
 
-// 让这本 txt 成为最近在读；百分比由 core 按章数算，浮钮的弧必须和它一致
+// 走查可能接在已读完的样本上；续读只选在读书籍，不能指望保存进度改变手工状态。
+if (text.reading_status !== 'reading') {
+  await rpc('reading.setStatus', { bookId: text.id, status: 'reading' });
+}
 await rpc('reading.save', { bookId: text.id, chapterIdx: 1, charOffset: 0 });
 const chapters = (await rpc('book.chapters', { bookId: text.id })).r ?? [];
 await reload();
-await wait(800);
-
-step('侧栏不再有旧的那张「继续阅读」卡片',
-  (await ev("document.querySelectorAll('.nav-resume').length")) === 0);
-const fabThere = await ev("!!document.querySelector('.resume-fab')");
-step('浮钮出现', fabThere);
-if (!fabThere) {
-  console.log('\n✗ 浮钮都没出现，后面的悬停/落点无从量起');
+const ready = await until("!!document.querySelector('.nav .nav-resume')");
+step('侧栏显示继续阅读', ready);
+if (!ready) {
   close();
   process.exit(1);
 }
-step('提示默认收起', String(await tipState()).startsWith('hidden'));
-const aria = String(await ev("document.querySelector('.resume-fab')?.getAttribute('aria-label') ?? ''"));
-step('浮钮有可及名称（带书名）', aria.includes(text.title), aria);
-
-await hover();
-const shown = await until(
-  "getComputedStyle(document.querySelector('.resume-fab-tip')).visibility === 'visible'", 5000,
-);
-step('悬停展开提示', shown);
-const tipText = String(await ev(
-  "document.querySelector('.resume-fab-tip')?.innerText?.replace(/\\s+/g, ' ') ?? ''",
-));
-step('提示带书名、章号、上次读多久前',
+const aria = String(await ev("document.querySelector('.nav-resume').getAttribute('aria-label') ?? ''"));
+step('续读按钮的可及名称包含书名', aria.includes(text.title), aria);
+const tipText = String(await ev("document.querySelector('.nav-resume').innerText"));
+step('无需悬停即可看到书名、章号和上次阅读时间',
   tipText.includes(text.title) && /第\s*2\s*章/.test(tipText)
   && /(分钟|小时|天|月|年)前|此刻/.test(tipText),
   tipText);
@@ -106,30 +72,22 @@ const recent = (await rpc('reading.recent', { limit: 10 })).r ?? [];
 const me = recent.find((r) => r.bookId === text.id);
 const pct = me?.percent;
 const dash = await ev(
-  "document.querySelector('.resume-fab-ring-bar')?.getAttribute('stroke-dasharray') ?? null",
+  "document.querySelector('.nav-resume-ring-bar')?.getAttribute('stroke-dasharray') ?? null",
 );
 step('进度弧等于真实百分比',
   dash != null && typeof pct === 'number' && Math.abs(parseFloat(dash) - pct) < 0.01,
   `弧 ${dash} / 库里 ${pct}`);
 
-const rootFont = Number(await ev("parseFloat(getComputedStyle(document.documentElement).fontSize)"));
-const toastBottom = Number(await ev("parseFloat(getComputedStyle(document.querySelector('.toasts')).bottom)"));
-step('通知给浮钮让位（5rem）', Math.abs(toastBottom - rootFont * 5) <= 1,
-  `${toastBottom}px / 5rem=${rootFont * 5}px`);
-
-await ev("document.querySelector('.resume-fab').click()");
+await clickResume();
 const 第一章选择器 = JSON.stringify('.reader-text[data-chapter="1"]');
 const opened = await until(`!!document.querySelector(${第一章选择器})`, 15000);
 const h2 = String(await ev(`document.querySelector(${JSON.stringify('.reader-text[data-chapter="1"] h2')})?.textContent ?? ''`));
 step('点开落在保存的那一章', opened && h2 === (chapters[1]?.title ?? ''),
   `读到「${h2}」，应为「${chapters[1]?.title ?? ''}」`);
 await ev("[...document.querySelectorAll('.reader-rail button')].find((b) => b.textContent.includes('书架'))?.click()");
-await until("!!document.querySelector('.resume-fab')", 12000);
+await until("!!document.querySelector('.nav-resume')", 12000);
 
 /*
- * PDF / EPUB：同一个浮钮，换一本只编目的。**它绝不能报「第 1 章」**——
- * `reading_state.chapter_idx` 对这两种格式恒为 0；也没有总页数画进度弧。
- *
  * ⚠️ `markOpened` 只提升 none/want/shelved 三档状态；一本已经读完/弃坑的
  * PDF 被打开后**仍是读完/弃坑**，`选续读` 不会选它。先把状态放回在读。
  */
@@ -140,17 +98,16 @@ if (viewerBook.reading_status !== 'reading') {
 await rpc('reading.markOpened', { bookId: viewerBook.id });
 await wait(1200);
 await reload();
-await wait(700);
-await hover();
+await until("!!document.querySelector('.nav-resume-meta')");
 const viewerMeta = String(await ev(
-  "document.querySelector('.resume-fab-meta')?.textContent ?? ''",
+  "document.querySelector('.nav-resume-meta')?.textContent ?? ''",
 ));
 step('PDF / EPUB 不报假章号',
   /PDF|EPUB/.test(viewerMeta) && !/第\s*\d+\s*章/.test(viewerMeta), viewerMeta);
 step('PDF / EPUB 不画进度弧',
-  (await ev("document.querySelectorAll('.resume-fab-ring-bar').length")) === 0);
+  (await ev("document.querySelectorAll('.nav-resume-ring-bar').length")) === 0);
 
-await ev("document.querySelector('.resume-fab').click()");
+await clickResume();
 const viewerOpened = await until("!!document.querySelector('.viewer-body')", 25000);
 step('PDF / EPUB 点开进查看器', viewerOpened);
 if (viewerOpened) {
@@ -159,6 +116,6 @@ if (viewerOpened) {
 
 console.log(fail.length
   ? `\n✗ ${fail.length} 条没过：\n  - ${fail.join('\n  - ')}`
-  : '\n✔ 继续阅读浮钮这一条线全过');
+  : '\n✔ 继续阅读按钮这一条线全过');
 close();
 process.exit(fail.length ? 1 : 0);

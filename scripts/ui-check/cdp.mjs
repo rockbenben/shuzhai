@@ -10,12 +10,32 @@
  *     node scripts/ui-check/launch.mjs <已存在的测试档案目录>
  */
 
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 // 仓库根**只此一份**，别在这儿再算一遍（那个文件顶上记着抄三份的下场）
 import { ROOT } from '../repo-root.mjs';
 
-export const CDP_PORT = 9876;
+export function cdpPort(value = '') {
+  if (!value) return 9876;
+  if (!/^\d+$/.test(value) || +value < 1 || +value > 65535) {
+    throw new Error('SHUZHAI_CDP_PORT 必须是有效的端口号');
+  }
+  return Number(value);
+}
+export const CDP_PORT = cdpPort(process.env.SHUZHAI_CDP_PORT);
+
+/** Chromium can use literal ~ where pathToFileURL uses %7E (Windows TEMP often uses an 8.3 alias).
+ * Compare decoded local paths, not URL spellings. Do not follow symlinks or accept a different checkout. */
+export function sameBuildFile(actual, expected) {
+  try {
+    const a = new URL(actual);
+    const b = new URL(expected);
+    if (a.protocol !== 'file:' || b.protocol !== 'file:' || a.search || a.hash || b.search || b.hash) return false;
+    const first = fileURLToPath(a);
+    const second = fileURLToPath(b);
+    return process.platform === 'win32' ? first.toLowerCase() === second.toLowerCase() : first === second;
+  } catch { return false; }
+}
 /**
  * 维护接口的地址。**跟主进程读同一个环境变量**（`SHUZHAI_API_PORT`）。
  *
@@ -242,7 +262,7 @@ export async function connect() {
    * `repo-root.mjs` 顶上记着同一个坑（那三个脚本当年一起 ENOENT）。
    */
   const 我这份 = pathToFileURL(join(ROOT, 'dist', 'index.html')).href;
-  if (page.url.toLowerCase() !== 我这份.toLowerCase()) {
+  if (!sameBuildFile(page.url, 我这份)) {
     console.error('✗ 拒绝运行：调试端口 ' + CDP_PORT + ' 那头连的不是这个目录的构建。');
     console.error('  它加载的是：' + page.url);
     console.error('  这里期望的：' + 我这份);

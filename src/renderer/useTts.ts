@@ -48,11 +48,13 @@ export interface TtsState {
   fellBack: string | null;
 }
 
-export function useTts(settings: ReadSettings, onChapterEnd?: () => boolean) {
+export function useTts(settings: ReadSettings, onChapterEnd?: (continuous: boolean) => boolean) {
   const [state, setState] = useState<TtsState>(
     { speaking: false, paused: false, at: null, seg: null, fellBack: null },
   );
 
+  const [previewing, setPreviewing] = useState(false);
+  const [follow, setFollow] = useState(true);
   const queue = useRef<TtsChunk[]>([]);
   const idx = useRef(0);
   const audio = useRef<HTMLAudioElement | null>(null);
@@ -63,6 +65,7 @@ export function useTts(settings: ReadSettings, onChapterEnd?: () => boolean) {
   cfg.current = settings;
 
   const stop = useCallback(() => {
+    setPreviewing(false);
     run.current++;
     window.speechSynthesis?.cancel();
     if (audio.current) { audio.current.pause(); audio.current = null; }
@@ -73,6 +76,7 @@ export function useTts(settings: ReadSettings, onChapterEnd?: () => boolean) {
 
   /** 掐掉正在响的那一下，**队列不动**。暂停和跳段都要先做这件事 */
   const 掐声 = useCallback(() => {
+    setPreviewing(false);
     run.current++;
     window.speechSynthesis?.cancel();
     if (audio.current) { audio.current.pause(); audio.current = null; }
@@ -82,16 +86,17 @@ export function useTts(settings: ReadSettings, onChapterEnd?: () => boolean) {
   useEffect(() => stop, [stop]);
 
   const speakOne = useCallback(
-    async (my: number): Promise<void> => {
-      const chunk = queue.current[idx.current];
+    async (my: number, preview = false): Promise<void> => {
+      if (run.current !== my) return;
+      // 试听共用播放路径，绝不覆盖暂停中的正文队列，也不触发自动翻章。
+      const chunk = preview ? { at: 0, text: 试听句子 } : queue.current[idx.current];
       if (!chunk) {
         // 这一章念完了。要不要接着念下一章由调用方决定（它才知道有没有下一章）
-        if (cfg.current.ttsContinuous && onChapterEnd?.()) return;
+        if (onChapterEnd?.(cfg.current.ttsContinuous)) return;
         if (run.current === my) setState((s) => ({ ...s, speaking: false, paused: false, at: null, seg: null }));
         return;
       }
-      if (run.current !== my) return;
-      setState((s) => ({
+      if (!preview) setState((s) => ({
         ...s,
         at: { from: chunk.at, to: chunk.at + chunk.text.length, text: chunk.text },
         seg: { i: idx.current, n: queue.current.length },
@@ -99,6 +104,7 @@ export function useTts(settings: ReadSettings, onChapterEnd?: () => boolean) {
 
       const next = () => {
         if (run.current !== my) return;
+        if (preview) { setPreviewing(false); return; }
         idx.current++;
         void speakOne(my);
       };
@@ -126,7 +132,7 @@ export function useTts(settings: ReadSettings, onChapterEnd?: () => boolean) {
       }
 
       const synth = window.speechSynthesis;
-      if (!synth) { next(); return; }
+      if (!synth) { setPreviewing(false); setState(s => ({ ...s, speaking: false, paused: !!s.at })); return; }
       const u = new SpeechSynthesisUtterance(chunk.text);
       u.lang = 'zh-CN';
       u.rate = cfg.current.ttsRate;
@@ -144,6 +150,7 @@ export function useTts(settings: ReadSettings, onChapterEnd?: () => boolean) {
   /** 从头念一段文字（一整章）。`from` 是起始字符位置，用来「从这里接着念」 */
   const speak = useCallback(
     (text: string, from = 0) => {
+      setPreviewing(false);
       run.current++;
       const my = run.current;
       window.speechSynthesis?.cancel();
@@ -184,8 +191,40 @@ export function useTts(settings: ReadSettings, onChapterEnd?: () => boolean) {
   const skip = useCallback((d: number) => {
     if (!queue.current.length) return;
     idx.current = Math.max(0, Math.min(queue.current.length - 1, idx.current + d));
-    接着念();
-  }, [接着念]);
+    if (!state.paused) { 接着念(); return; }
+    掐声();
+    const chunk = queue.current[idx.current];
+    const seg = { i: idx.current, n: queue.current.length };
+    const at = { from: chunk.at, to: chunk.at + chunk.text.length, text: chunk.text };
+    setState(s => ({ ...s, at, seg }));
+  }, [接着念, 掐声, state.paused]);
 
-  return { ...state, speak, stop, pause, resume: 接着念, skip };
+  const preview = useCallback(() => {
+    掐声();
+    if (!previewing) {
+      setPreviewing(true);
+      void speakOne(run.current, true);
+    }
+  }, [previewing, 掐声, speakOne]);
+
+  // 系统语音不能修改在播的 utterance。连续拖动时只重读一次当前段。
+  const lastEngine = useRef(settings.ttsEngine);
+  useEffect(() => {
+    const switched = lastEngine.current !== settings.ttsEngine;
+    lastEngine.current = settings.ttsEngine;
+    if (!state.speaking || !state.at) return;
+    if (!switched && audio.current && settings.ttsEngine !== 'system') {
+      audio.current.playbackRate = settings.ttsRate;
+      audio.current.volume = settings.ttsVolume;
+      return;
+    }
+    const generation = run.current;
+    const segment = idx.current;
+    const t = setTimeout(() => {
+      if (run.current === generation && idx.current === segment) 接着念();
+    }, 200);
+    return () => clearTimeout(t);
+  }, [settings.ttsRate, settings.ttsVoice, settings.ttsEngine, settings.ttsPitch, settings.ttsVolume, 接着念]);
+
+  return { ...state, speak, stop, pause, resume: 接着念, skip, preview, previewing, follow, setFollow };
 }

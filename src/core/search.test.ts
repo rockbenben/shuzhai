@@ -261,23 +261,25 @@ test('书内搜索只在这一本里找', async () => {
 test('书内搜索跳过插图属性，保留图后命中的原文偏移', async () => {
   const lib = join(dir, 'books');
   const tag = '<img src="https://example.invalid/暗号/藏图.png">';
-  const mixed = `图前有暗号。${tag}图后也有暗号。`;
+  const mixed = `图前有暗号。${tag}图后也有暗号，另一个暗号。`;
   const line = `前半${tag}后半`;
   writeFileSync(join(lib, '示例书插图.txt'), `第一章 开篇\n${mixed}\n${line}\n${filler}`, 'utf8');
   const rootId = Number(db.prepare('select id from library_root').get()!.id);
   await scanRoot(db, { id: rootId, path: lib });
   const bookId = Number(db.prepare("select id from book where title='示例书插图'").get()!.id);
   const hits = await searchInBook(db, cache, bookId, '暗号');
-  assert.deepEqual(hits.map(({ ordinal }) => ordinal), [1, 2]);
-  assert.deepEqual(hits.map(({ snippet }) => snippet), ['图前有【暗号】。', '图后也有【暗号】。']);
+  assert.deepEqual(hits.map(({ ordinal }) => ordinal), [1, 2, 3]);
+  assert.deepEqual(hits.map(({ snippet }) => snippet), ['图前有【暗号】。', '图后也有【暗号】，另一个暗号。', '图后也有暗号，另一个【暗号】。']);
   assert.deepEqual(await searchInBook(db, cache, bookId, '藏图'), []);
   assert.deepEqual(await searchInBook(db, cache, bookId, '前半后半'), []);
 
   const chapter = await readChapter(db, cache, bookId, 0);
   const body = chapterBody(chapter);
   const paras = splitParagraphs(body);
-  assert.equal(第n处(chapter.title, paras, '暗号', 1), body.indexOf('图前'));
-  assert.equal(第n处(chapter.title, paras, '暗号', 2), body.indexOf('图后'));
+  assert.equal(第n处(chapter.title, paras, '暗号', 1)?.offset, body.indexOf('图前'));
+  assert.equal(第n处(chapter.title, paras, '暗号', 2)?.offset, body.indexOf('图后'));
+  const last = 第n处(chapter.title, paras, '暗号', 3)!;
+  assert.equal(last.offset + last.within, body.indexOf('另一个暗号') + '另一个'.length);
 });
 
 test('索引存的是清洗后的正文，搜到的片段和阅读器里看到的一致', async () => {
@@ -462,6 +464,11 @@ test('全库搜索能按短评和弃坑原因找到书', () => {
   const byReasonHits = searchMeta(db, '主角太蠢') as Array<{ title: string; comment: string | null }>;
   assert.deepEqual(byReasonHits.map((x) => x.title), ['另一本'], '弃坑原因同理');
   assert.equal(byReasonHits[0].comment, '主角太蠢', '弃坑原因作为短评回传供展示');
+
+  db.prepare("update book set aliases = '旧名孤舟' where id = ?").run(b);
+  db.prepare("update reading_state set comment = '不想再读' where book_id = ?").run(b);
+  assert.equal((searchMeta(db, '孤舟')[0] as { aliases: string }).aliases, '旧名孤舟');
+  assert.equal((searchMeta(db, '主角太蠢')[0] as { dropReason: string }).dropReason, '主角太蠢');
 
   // 顺带确认没有把书架那个框也改宽：批量操作靠的是它
   assert.equal(countBooks(db, { keyword: '烂尾' }), 0, 'buildFilter 不该按短评匹配');

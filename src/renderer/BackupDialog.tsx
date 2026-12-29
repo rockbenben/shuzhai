@@ -1,3 +1,4 @@
+import { ToolTitle, ToolJump } from './ToolTitle.tsx';
 import { useCallback, useEffect, useState } from 'react';
 import { rpc } from './rpc.ts';
 
@@ -158,10 +159,14 @@ export function BackupDialog({ onClose }: { onClose: (changed: boolean) => void 
 
   return (
     <div className="modal-backdrop" onClick={() => !busy && onClose(changed)}>
-      <div className="modal" style={{ width: 'min(44rem, 100%)' }} onClick={(e) => e.stopPropagation()}>
-        <h2>备份与恢复</h2>
+      <div className="modal tool-modal shelf-form" style={{ width: 'min(44rem, 100%)' }} onClick={(e) => e.stopPropagation()}>
+        <header className="tool-head">
+          <ToolTitle icon="archive">备份与恢复</ToolTitle>
+          <ToolJump />
+        </header>
+        <div className="tool-body">
         <p className="muted" style={{ margin: '0 0 0.85rem', fontSize: '0.85rem' }}>
-          备份的是<strong>重新扫描恢复不了</strong>的东西：阅读进度、书签、评分短评、标签分类、各种规则。txt 文件本身不在备份里，也不需要。
+          保存阅读进度、书签、评分、短评、标签、分类和规则。<strong>不包含书籍原文件。</strong>
         </p>
 
         <section className="panel-section">
@@ -456,7 +461,7 @@ export function BackupDialog({ onClose }: { onClose: (changed: boolean) => void 
           * 这个能力一直都有，只是界面上**一个字都没提**，等于没有。
           */}
         <p className="muted" style={{ fontSize: '0.82rem', marginTop: '.4rem' }}>
-          选一个<strong>正在同步的文件夹</strong>（OneDrive、坚果云、网盘客户端的文件夹都行），备份就跟着上了云——默认位置和书库在同一块盘上，盘坏了两份一起没。
+          建议将备份放在其他磁盘或同步文件夹中，避免书库和备份同时丢失。
         </p>
         <p className="muted" style={{ fontSize: '0.82rem', marginTop: '.4rem', marginBottom: 0 }}>
           {/* 原来是 `slice(0, 16).replace('T', ' ')`——那串是 `toISOString()` 的 **UTC**，
@@ -464,7 +469,7 @@ export function BackupDialog({ onClose }: { onClose: (changed: boolean) => void 
           {cfg.lastAt
             ? <span title={whenAgo(cfg.lastAt)?.title}>上次备份：{whenAgo(cfg.lastAt)?.text}</span>
             : '还没有备份过'}
-          。开启定期备份后，每次打开程序都会看一眼该不该备；之后开着的时候再隔一段时间备一次。
+          。开启后，应用在启动时及运行期间定期检查是否需要备份。
         </p>
         {cfg.lastError && (
           <p className="danger" style={{ fontSize: '0.82rem', marginTop: '.4rem', marginBottom: 0, overflowWrap: 'anywhere' }}>
@@ -473,7 +478,8 @@ export function BackupDialog({ onClose }: { onClose: (changed: boolean) => void 
         )}
         </section>
 
-        <div className="row modal-actions" style={{ marginTop: '.9rem', justifyContent: 'flex-end' }}>
+        </div>
+        <div className="row modal-actions tool-foot" style={{ justifyContent: 'flex-end' }}>
           <button onClick={() => onClose(changed)} disabled={busy !== null}>关闭</button>
         </div>
       </div>

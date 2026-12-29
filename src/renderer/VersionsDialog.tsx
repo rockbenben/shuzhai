@@ -1,3 +1,4 @@
+import { ToolTitle } from './ToolTitle.tsx';
 import { useCallback, useEffect, useState } from 'react';
 import { rpc } from './rpc.ts';
 
@@ -200,10 +201,10 @@ export function VersionsDialog({ onClose }: { onClose: (changed: boolean) => voi
     <div className="modal-backdrop" onClick={() => onClose(changed)}>
       <div className="modal tool-modal" style={{ width: 'min(56rem, 100%)' }} onClick={(e) => e.stopPropagation()}>
         <div className="tool-head">
-          <h2>重复的书</h2>
+          <ToolTitle icon="copy">重复的书</ToolTitle>
           {groups.length > 0 && (
             <p className="muted tool-head-sub">
-              同名同作者的多个文件算一组。<strong>选中要留的那一份，其余移入系统回收站</strong>（不是真删，删错了能拖回来）。<br />标<span className="danger">「完全重复」</span>的删了等于没删；没标的是<strong>内容不一样的另一个版本</strong>（比如校对版 / 精校版），<strong>删掉那份内容就真的没了</strong>——先点「定位」比对一下再决定。
+              共 {groups.length} 组同名同作者的文件。勾选要保留的版本，其余文件将移入系统回收站。<br /><strong>未标「完全重复」的版本内容可能不同</strong>，请先点「定位」核对。
             </p>
           )}
         </div>

@@ -1,3 +1,4 @@
+import { ToolTitle } from './ToolTitle.tsx';
 import { useEffect, useState } from 'react';
 import { rpc } from './rpc.ts';
 import type { Tag } from '../core/library.ts';
@@ -46,15 +47,16 @@ export function KeywordTags({ onPick, onClose }: Props) {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h2>按书名打标签</h2>
+      <div className="modal tool-modal shelf-form" onClick={(e) => e.stopPropagation()}>
+        <header className="tool-head">
+          <ToolTitle icon="tag">按书名打标签</ToolTitle>
+        </header>
+        <div className="tool-body">
         {error && <p className="danger">{error}</p>}
         {words === null && <p className="muted">正在统计…</p>}
 
         {words && words.length === 0 && (
-          <p className="muted" style={{ margin: '0.2rem 0 0' }}>
-            书名里没有反复出现的词，这一步帮不上忙。关掉这个窗口，在书架顶上的搜索框里按关键词找，再点「批量打标签」。
-          </p>
+          <div className="tool-empty"><strong>没有重复出现的关键词</strong><p>也可以在书架按书名搜索，再为结果批量打标签。</p></div>
         )}
 
         {/* 说明和词表**同一个条件**，所以在同一个块里。一个词都没数出来时
@@ -64,9 +66,7 @@ export function KeywordTags({ onPick, onClose }: Props) {
         {words && words.length > 0 && (
           <>
           <p className="muted" style={{ margin: '0 0 0.8rem', fontSize: '0.85rem' }}>
-            书名里反复出现的词，按有几本书的书名里有它排。<strong>点一个词</strong>会搜出这些书，并把这个词填进「批量打标签」——你在那一步还能改标签名、也能反悔。
-            <br />
-            已经建过同名标签的会标灰，方便你知道哪些已经建过了。
+            按匹配书籍数量排序。选择关键词后，可核对书单并修改标签名。灰色表示已有同名标签。
           </p>
           <section className="panel-section">
           <div className="kw-grid">
@@ -86,7 +86,8 @@ export function KeywordTags({ onPick, onClose }: Props) {
           </>
         )}
 
-        <div className="row modal-actions" style={{ marginTop: '.9rem', justifyContent: 'flex-end' }}>
+        </div>
+        <div className="row modal-actions tool-foot" style={{ justifyContent: 'flex-end' }}>
           <button onClick={onClose}>关闭</button>
         </div>
       </div>

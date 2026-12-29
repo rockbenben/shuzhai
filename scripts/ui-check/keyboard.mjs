@@ -115,6 +115,27 @@ const TRAP = [
 ];
 const leak = [];
 const landed = [];
+// 用真实的 End 键验证小节切换后焦点跟随，长内容的关闭按钮仍在滚动区外。
+for (const name of ['书库文件夹', '备份', '设置']) {
+  const selector = "document.querySelector('.tool-jump select')";
+  if (await 开工具了(name) && await until(selector + '?.options.length > 2')) {
+    const target = await ev(selector + '.lastElementChild.textContent');
+    await ev(selector + '.focus()');
+    await key('End', 'End', 35);
+    const ok = await until(`(() => {
+      const h = document.activeElement;
+      const foot = document.querySelector('.modal-actions');
+      const box = h.closest('.settings-body, .tool-body');
+      return h.matches('h3') && h.textContent === ${JSON.stringify(target)}
+        && box && h.getBoundingClientRect().top >= box.getBoundingClientRect().top - 1
+        && h.getBoundingClientRect().bottom < foot.getBoundingClientRect().top
+        && foot.getBoundingClientRect().bottom <= innerHeight;
+    })()`, 1500);
+    if (!ok) leak.push({ 界面: name, 问题: '跳到末节后焦点、标题或底栏不可见' });
+  } else leak.push({ 界面: name, 问题: '找不到跳转小节的入口' });
+  await key('Escape', 'Escape', 27);
+  await until("!document.querySelector('.modal')");
+}
 // autoFocus 在遮罩观察器之前发生，合上弹窗后应回到书架的入口。
 if (await ev(`(() => {
   const more = [...document.querySelectorAll('.nav-tool')].find((b) => b.textContent.trim() === '更多工具');

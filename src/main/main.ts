@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { Readable } from 'node:stream';
-import { openDb, openReadonly, getSetting } from '../core/db.ts';
+import { openDb, openReadonly, getSetting, setSetting } from '../core/db.ts';
 import { backfillHealth } from '../core/chapter-health.ts';
 import { 清理暂存区, QUARANTINE_DIR } from '../core/deletion.ts';
 import {
@@ -35,6 +35,7 @@ import { closeOpenSessions } from '../core/status.ts';
 import { applyIgnoreToLibrary } from '../core/ignore.ts';
 import { UPDATE_CHECK_KEY } from '../core/update.ts';
 import { assertRenderer, externalUrl } from './renderer-policy.ts';
+import { revealWindow, toggleWindow, windowShortcut } from './window-activation.ts';
 import { isBookFile } from '../core/book-format.ts';
 import { ISOLATED_PROFILE_SWITCH, requireIsolatedProfile } from './isolated-profile.ts';
 
@@ -240,13 +241,6 @@ app.whenReady().then(async () => {
     app.quit();
     return;
   }
-  app.on('second-instance', () => {
-    const [win] = BrowserWindow.getAllWindows();
-    if (!win) return;
-    if (win.isMinimized()) win.restore();
-    win.focus();
-  });
-
   // 改名「小说管理器 → 书斋」把数据目录也换了（novel-manager → shuzhai）。
   // **必须在 openDb 之前搬**，否则会在空目录里建一个新库，而用户看到的是书库消失
   const migrated = !isolatedProfile && migrateUserData(
@@ -342,6 +336,8 @@ app.whenReady().then(async () => {
 
   setupMenu();
   const win = createWindow();
+  // Relaunch targets the reading window, never the hidden cover-fetching window.
+  app.on('second-instance', () => revealWindow(win));
   win.webContents.once('did-finish-load', () => {
     void backfillHealth(db).catch(e => console.warn('章节体检摘要补建失败，将使用分块查询', e));
   });
@@ -602,30 +598,10 @@ app.whenReady().then(async () => {
   );
 
 
-  // 老板键（spec §6）：一键把窗口藏起来/叫回来。
-  // **注册失败不报错**——这个组合键很可能被别的软件占了，
-  // 而为了一个可有可无的快捷键让应用起不来是本末倒置。
-  //
-  // ⚠️ **抽成函数而不是就地注册一次**：设置里那栏改了要能当场换过去。
-  // 原来这里只在启动时 `register` 一次，而界面上写的是「改动即时生效」——
-  // 那句因此是假的（`docs/lessons.md`「设置里那句即时生效」那一节记着 A/B 读数）。
-  let 老板键当前: string | null = null;
-  const registerBossKey = () => {
-    if (老板键当前) globalShortcut.unregister(老板键当前);
-    const key = getSetting(db, 'reader.bossKey') || 'CommandOrControl+Shift+H';
-    const registered = globalShortcut.register(key, () => {
-      if (win.isVisible()) win.hide();
-      else {
-        win.show();
-        win.focus();
-      }
-    });
-    // 注册上了才记下这个名字，否则下次 unregister 的是一个没占着的键
-    老板键当前 = registered ? key : null;
-    if (!registered) console.warn(`[hotkey] 老板键 ${key} 注册失败，可能被别的程序占用`);
-    return registered;
-  };
-  registerBossKey();
+  const defaultBossKey = 'CommandOrControl+Shift+H';
+  const applyBossKey = windowShortcut(globalShortcut, () => toggleWindow(win));
+  const storedBossKey = getSetting(db, 'reader.bossKey') || defaultBossKey;
+  if (!applyBossKey(storedBossKey).ok) console.warn('[hotkey] 老板键注册失败：' + storedBossKey);
 
   // ── 定期扫描（spec §1.2）────────────────────────────────────────
   //
@@ -759,11 +735,16 @@ app.whenReady().then(async () => {
    * 判据是：**渲染进程只需要记一个动作**（「我刚改了设置」），
    * 而不是记一张「哪一栏改完该调哪条」的表。那张表正是漏掉这一处的地方。
    */
-  ipcMain.handle('applyLiveSettings', (event) => {
+  ipcMain.handle('applyLiveSettings', (event, bossKey?: unknown) => {
     assertRenderer(event, win.webContents, rendererEntry);
+    if (bossKey !== undefined) {
+      if (typeof bossKey !== 'string' || bossKey.length > 128) throw new Error('无效的老板键');
+      const key = bossKey.trim() || defaultBossKey;
+      return applyBossKey(key, () => setSetting(db, 'reader.bossKey', key));
+    }
     schedule();
     startWatching();
-    return { ok: true, bossKeyOk: registerBossKey() };
+    return { ok: true };
   });
 
   app.on('before-quit', () => {

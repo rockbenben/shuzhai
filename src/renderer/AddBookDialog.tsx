@@ -1,3 +1,4 @@
+import { ToolTitle } from './ToolTitle.tsx';
 import { useState } from 'react';
 import { rpc } from './rpc.ts';
 // 类型从 core 引：这个仓库栽在「渲染进程手抄一份」上已经五次了
@@ -81,39 +82,37 @@ export function AddBookDialog({ onAdded, onClose }: Props) {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h2>添一本读过的书</h2>
+      <div className="modal tool-modal shelf-form" onClick={(e) => e.stopPropagation()}>
+        <header className="tool-head">
+          <ToolTitle icon="book">添一本读过的书</ToolTitle>
+        </header>
+        <div className="tool-body">
         <p className="muted" style={{ margin: '0 0 0.8rem', fontSize: '0.85rem' }}>
-          网上看的、纸质的、别的设备上读的——本地没有 txt 也能记一条。
-          <br />
-          以后要是把这本书的 txt 拷进书库，扫描时会<strong>自动认领这条记录</strong>，评价不会丢、也不会多出一本重复的。
+          纸书和在线读过的书也可以记录。以后扫描到匹配的 TXT 时，会自动关联这条记录并保留评价。
         </p>
 
-        <div className="panel-section">
-          <input
+        <div className="panel-section record-fields">
+          <label>书名<input required
             autoFocus
             value={title}
             placeholder="书名（必填）"
             onChange={(e) => setTitle(e.target.value)}
-            style={{ width: '100%', marginBottom: '.45rem' }}
-          />
-          <input
+            /></label>
+          <label>作者<input
             value={author}
-            placeholder="作者（选填。同名的书不止一本时，填了才分得清是哪本）"
+            placeholder="作者（选填，可区分同名书）"
             onChange={(e) => setAuthor(e.target.value)}
-            style={{ width: '100%', marginBottom: '.65rem' }}
-          />
+            /></label>
 
-          <div style={{ marginBottom: '.55rem' }}>
+          <div className="record-stars">评分
             <StarRating value={stars} onChange={setStars} />
           </div>
 
-          <input
+          <label className="record-comment">短评<input
             value={comment}
-            placeholder="一句话评价，比如「烂尾了别看」"
+            placeholder="用一句话记下读后感"
             onChange={(e) => setComment(e.target.value)}
-            style={{ width: '100%' }}
-          />
+            /></label>
         </div>
 
         {note && (
@@ -123,7 +122,8 @@ export function AddBookDialog({ onAdded, onClose }: Props) {
         )}
         {error && <p className="danger" style={{ marginBottom: 0 }}>{error}</p>}
 
-        <div className="row modal-actions" style={{ justifyContent: 'flex-end' }}>
+        </div>
+        <div className="row modal-actions tool-foot" style={{ justifyContent: 'flex-end' }}>
           <button onClick={onClose}>关闭</button>
           {added ? (
             <button className="primary" onClick={() => onAdded(added.id, added.title)}>

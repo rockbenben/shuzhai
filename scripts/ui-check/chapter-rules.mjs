@@ -23,9 +23,16 @@ async function click(label) {
 try {
   await reload();
   const card = `document.querySelector('.book[data-book-id="${book.id}"] .book-art')`;
+  // 评价走查会把这本书标为弃坑，默认书架隐藏了弃坑书。
+  if (book.reading_status === 'dropped') {
+    const dropped = "[...document.querySelectorAll('.nav-item')].find(b => b.textContent.includes('弃坑'))";
+    await until('!!' + dropped, '弃坑书架');
+    await ev(dropped + '.click()');
+  }
   await until(`!!${card}`, '夹具封面');
   await ev(`${card}.click()`);
   await until("!!document.querySelector('.reader-text h2')", '阅读器正文');
+  await click('更多');
   await click('编辑');
   await click('章节怎么切…');
 

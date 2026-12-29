@@ -1,3 +1,4 @@
+import { ToolTitle, ToolJump } from './ToolTitle.tsx';
 import { useCallback, useEffect, useState } from 'react';
 import type { ScanReport } from '../core/scan.ts';
 import { rpc } from './rpc.ts';
@@ -118,18 +119,22 @@ export function LibraryDirs({ onClose }: { onClose: (changed: boolean) => void }
 
   return (
     <div className="modal-backdrop" onClick={() => onClose(changed)}>
-      <div className="modal" style={{ width: 'min(48rem, 100%)' }} onClick={(e) => e.stopPropagation()}>
-        <h2 style={{ margin: '0 0 0.8rem', fontSize: '1.1rem' }}>书库文件夹</h2>
+      <div className="modal tool-modal shelf-form" style={{ width: 'min(48rem, 100%)' }} onClick={(e) => e.stopPropagation()}>
+        <header className="tool-head">
+          <ToolTitle icon="folder">书库文件夹</ToolTitle>
+          <ToolJump />
+        </header>
+        <div className="tool-body">
 
         <section className="panel-section">
         <div className="panel-section-head">
           <h3>放书的文件夹</h3>
-          <button disabled={busy} onClick={() => void addRoot()}>
+          <button className="primary" disabled={busy} onClick={() => void addRoot()}>
             {busy ? '正在读…' : '添加文件夹…'}
           </button>
         </div>
         {roots.length === 0 ? (
-          <p className="muted">还没有文件夹。点右上角「添加文件夹」，选一个放 txt 的地方。</p>
+          <p className="muted">选择存放书籍的文件夹，扫描后即可在书架上查看。</p>
         ) : (
           <table>
             <thead>
@@ -220,7 +225,7 @@ export function LibraryDirs({ onClose }: { onClose: (changed: boolean) => void }
           </table>
         )}
         <p className="muted" style={{ fontSize: '0.82rem', margin: '.5rem 0 0' }}>
-          停用或移除都<strong>不会删书</strong>，也不动磁盘上的文件——只影响「还扫不扫这个文件夹」。（阅读进度、书签、评分重新扫描也恢复不了，所以这里不碰它们。）
+          停用或移除后将停止扫描该文件夹。<strong>原文件、进度、书签和评分均保留。</strong>
         </p>
         </section>
 
@@ -238,6 +243,56 @@ export function LibraryDirs({ onClose }: { onClose: (changed: boolean) => void }
           </div>
         </div>
 
+        <div className="row" style={{ marginTop: '.5rem' }}>
+          <input
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing && draft.trim()) {
+                void save([...patterns, draft.trim()]);
+                setDraft('');
+              }
+            }}
+            placeholder="手写一条，例如 临时/** 或 **/*样章*/**"
+            style={{ flex: 1, fontFamily: 'ui-monospace, monospace' }}
+          />
+          <button
+            disabled={!draft.trim()}
+            title="先写一条规则（例如 临时/** 或 **/*样章*/**）"
+            onClick={() => {
+              void save([...patterns, draft.trim()]);
+              setDraft('');
+            }}
+          >
+            添加
+          </button>
+        </div>
+        <p className="muted" style={{ fontSize: '0.82rem', marginTop: '.3rem' }}>
+          规则从书库文件夹开始匹配。屏蔽整个子文件夹需加 <code>/**</code>，例如 <code>临时/**</code>。
+        </p>
+
+        {preview && (
+          <div className="card ignore-preview">
+            {preview.affected === 0 ? (
+              <span className="muted">当前规则不影响任何已入库的书。</span>
+            ) : (
+              <>
+                <strong>会屏蔽掉已入库的 {preview.affected} 本</strong>
+                {preview.withProgress > 0 && (
+                  <span className="danger">（其中 {preview.withProgress} 本有阅读进度）</span>
+                )}
+                <div className="muted" style={{ fontSize: '0.78rem', marginTop: '.3rem' }}>
+                  它们不会被删除，只是以后扫描不再更新。示例：
+                </div>
+                <ul style={{ margin: '0.2rem 0 0', paddingLeft: '1.2rem', fontSize: '0.75rem' }}>
+                  {preview.samples.slice(0, 5).map((s) => (
+                    <li key={s} style={{ overflowWrap: 'anywhere' }}>{s}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+        )}
         <table>
           <thead>
             <tr>
@@ -269,63 +324,13 @@ export function LibraryDirs({ onClose }: { onClose: (changed: boolean) => void }
           </tbody>
         </table>
 
-        <div className="row" style={{ marginTop: '.5rem' }}>
-          <input
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing && draft.trim()) {
-                void save([...patterns, draft.trim()]);
-                setDraft('');
-              }
-            }}
-            placeholder="手写一条，例如 临时/** 或 **/*样章*/**"
-            style={{ flex: 1, fontFamily: 'ui-monospace, monospace' }}
-          />
-          <button
-            disabled={!draft.trim()}
-            title="先写一条规则（例如 临时/** 或 **/*样章*/**）"
-            onClick={() => {
-              void save([...patterns, draft.trim()]);
-              setDraft('');
-            }}
-          >
-            添加
-          </button>
-        </div>
-        <p className="muted" style={{ fontSize: '0.82rem', marginTop: '.3rem' }}>
-          规则是相对书库文件夹写的，比如 <code>临时/**</code>。<strong>要屏蔽整个子文件夹记得加 <code>/**</code></strong>——
-          只写 <code>临时</code> 一个都挡不住，而且不会有任何报错。
-        </p>
-
-        {preview && (
-          <div className="card ignore-preview">
-            {preview.affected === 0 ? (
-              <span className="muted">当前规则不影响任何已入库的书。</span>
-            ) : (
-              <>
-                <strong>会屏蔽掉已入库的 {preview.affected} 本</strong>
-                {preview.withProgress > 0 && (
-                  <span className="danger">（其中 {preview.withProgress} 本有阅读进度）</span>
-                )}
-                <div className="muted" style={{ fontSize: '0.78rem', marginTop: '.3rem' }}>
-                  它们不会被删除，只是以后扫描不再更新。示例：
-                </div>
-                <ul style={{ margin: '0.2rem 0 0', paddingLeft: '1.2rem', fontSize: '0.75rem' }}>
-                  {preview.samples.slice(0, 5).map((s) => (
-                    <li key={s} style={{ overflowWrap: 'anywhere' }}>{s}</li>
-                  ))}
-                </ul>
-              </>
-            )}
-          </div>
-        )}
         </section>
 
         {error && <p className="danger">{error}</p>}
         {msg && <p role="status" style={{ color: 'var(--accent)', fontSize: '0.85rem' }}>{msg}</p>}
 
-        <div className="row modal-actions" style={{ marginTop: '.9rem', justifyContent: 'flex-end' }}>
+        </div>
+        <div className="row modal-actions tool-foot" style={{ justifyContent: 'flex-end' }}>
           <button onClick={() => onClose(changed)}>关闭</button>
         </div>
       </div>

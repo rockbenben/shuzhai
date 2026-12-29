@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 export interface Hit {
   chapterIdx: number;
@@ -32,7 +32,8 @@ interface Props {
    * 正文里数出第 `ordinal` 处（见 `highlight-view.ts` 的 `找第几处`），
    * 而那个词只有这一层知道。
    */
-  onJump: (hit: Hit, 词: string) => void;
+  onJump: (hit: Hit, 词: string, first: boolean) => void;
+  onReturn?: () => void;
   onClose: () => void;
   /**
    * 这一层的根元素。**为的是关掉之后把焦点还给开它那颗键**——
@@ -54,7 +55,7 @@ interface Props {
  * 书内搜索（spec §6）。**不依赖全文索引**——只有一本书，逐章逐页读就够快，
  * 而且没建索引的人也能用。
  */
-export function FindInBook({ 搜, onJump, onClose, 上限, 层Ref }: Props) {
+export function FindInBook({ 搜, onJump, onReturn, onClose, 上限, 层Ref }: Props) {
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<Hit[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -76,86 +77,139 @@ export function FindInBook({ 搜, onJump, onClose, 上限, 层Ref }: Props) {
    */
   const [结果的词, set结果的词] = useState('');
 
-  useEffect(() => input.current?.focus(), []);
+  const [selected, select] = useState(-1);
+  const [compact, collapse] = useState(false);
+  const [error, setError] = useState('');
+  const jumped = useRef(false);
+  const current = useRef<HTMLButtonElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
+
+  // 和目录左右对称。宽窗优先用工具栏外的余白，窄窗交给底部布局。
+  useLayoutEffect(() => {
+    const panel = 层Ref?.current;
+    const tools = panel?.closest('.reader')?.querySelector<HTMLElement>('.reader-tools');
+    if (!panel || !tools) return;
+    const align = () => {
+      const box = tools.getBoundingClientRect();
+      const outside = window.innerWidth - box.right - panel.offsetWidth - 12;
+      panel.style.right = box.width && getComputedStyle(tools).position === 'absolute'
+        ? `${outside >= 12 ? outside : window.innerWidth - box.left + 12}px` : '';
+    };
+    align();
+    const observer = new ResizeObserver(align);
+    observer.observe(panel);
+    window.addEventListener('resize', align);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', align);
+    };
+  }, [层Ref]);
+
+  useEffect(() => {
+    if (compact) bar.current?.focus({ preventScroll: true });
+    else {
+      input.current?.focus();
+      current.current?.scrollIntoView({ block: 'center' });
+    }
+  }, [compact]);
+
+  const jump = (index: number) => {
+    if (!hits?.length || busy) return;
+    const i = (index + hits.length) % hits.length;
+    onJump(hits[i], 结果的词, !jumped.current);
+    jumped.current = true;
+    select(i);
+    collapse(true);
+  };
+
 
   const search = async () => {
     const 词 = q.trim();
     if (!词) return;
     const 我的 = ++代.current;
+    setError('');
     setBusy(true);
+    setHits(null);
+    select(-1);
     try {
       const r = await 搜(词);
       if (代.current !== 我的) return;   // 晚回来的那一轮，不许盖掉新的
       setHits(r);
       set结果的词(词);
+    } catch (e) {
+      if (代.current === 我的) setError(e instanceof Error ? e.message : '搜索失败，请重试');
     } finally {
       if (代.current === 我的) setBusy(false);
     }
   };
 
+
+  const count = hits?.length ?? 0;
+  const capped = 上限 && count >= 上限;
+  const step = (back: boolean) => jump(selected < 0 ? (back ? count - 1 : 0) : selected + (back ? -1 : 1));
+  const close = <button className="quiet mini" onClick={onClose} aria-label="收起书内搜索">收起</button>;
+  const back = jumped.current && onReturn && (
+    <button className="quiet mini find-return" onClick={() => { onReturn(); onClose(); }}>返回原处</button>
+  );
   return (
-    <div className="reader-pop find-panel" aria-label="书内搜索" ref={层Ref} onClick={(e) => e.stopPropagation()}>
-      <div className="find-head">
-        <div className="row" style={{ gap: '.35rem' }}>
-          <input
-            ref={input}
-            className="search-box find-input"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return;
-              if (e.key === 'Enter') void search();
-              if (e.key === 'Escape') { e.preventDefault(); onClose(); }
-            }}
-            placeholder="在这本书里找一段话"
-          />
-          <button
-            className="primary mini"
-            onClick={() => void search()}
-            disabled={busy || !q.trim()}
-            title={busy ? undefined : '先打几个字'}
-          >
-            {busy ? '搜索中…' : '搜索'}
-          </button>
-          {/* 裸一个 × 的话，读屏念出来是「×」——这个仓库有条通则：
-              **能点的图形要带名字**（`docs/lessons.md`「色块按钮要带名字」那一节） */}
-          {/* ⚠️ `aria-label` 不能省：`find.mjs` 靠「面板里那颗带 aria-label 的键」认出口
-              （改文案那次飘的是 title，这一轮飘的是它——**探针按界面属性匹配，属性就是接口**）。
-              可见文字是「收起」，和另外几层同一个词。 */}
-          <button className="quiet mini" onClick={onClose} aria-label="收起书内搜索" title="收起这一层">收起</button>
+    <div className={compact ? 'reader-pop find-panel find-compact' : 'reader-pop find-panel'}
+      aria-label="书内搜索" ref={层Ref} onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === 'F3' || (e.key === 'Enter' && e.target === bar.current)) {
+          e.preventDefault();
+          step(e.shiftKey);
+        }
+      }}>
+      {compact ? (
+        <div className="find-nav" ref={bar} tabIndex={-1}>
+          <button className="quiet mini find-expand" title={结果的词} onClick={() => collapse(false)}>结果</button>
+          <button className="quiet mini" title="上一处 (Shift + F3)" onClick={() => step(true)}>上一处</button>
+          <span role="status" className="find-count">{selected + 1} / {count}{capped ? '+' : ''}</span>
+          <button className="quiet mini" title="下一处 (F3)" onClick={() => step(false)}>下一处</button>
+          {back}
+          {close}
         </div>
-
-        {hits !== null && (
-          <p className="muted find-status">
-            {hits.length === 0
-              ? '没有找到'
-              : 上限 && hits.length >= 上限
-                ? `命中很多，只列了前 ${上限} 处——换个更长的词能少一些`
-                : `命中 ${hits.length} 处`}
-          </p>
-        )}
-      </div>
-
-      {hits && hits.length > 0 && (
-        <div className="find-body">
-          {hits.map((h, i) => (
-            <button key={i} className="find-hit find-hit-card" onClick={() => { onJump(h, 结果的词); onClose(); }}>
-              <div className="muted find-hit-chap">{h.chapterTitle}</div>
-              <div className="find-hit-snippet">
-                {h.snippet.split(/(【[^】]*】)/).map((part, j) =>
-                  part.startsWith('【') ? (
-                    <mark key={j} style={{ background: 'transparent', color: 'var(--accent)', fontWeight: 600 }}>
-                      {part.slice(1, -1)}
-                    </mark>
-                  ) : (
-                    <span key={j}>{part}</span>
-                  ),
-                )}
-              </div>
+      ) : <>
+        <div className="find-head">
+          <div className="find-nav">
+            <input ref={input} className="search-box find-input" value={q}
+              aria-label="书内关键词" placeholder="在这本书里搜索"
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.key !== 'Enter') return;
+                e.preventDefault();
+                if (count && q.trim() === 结果的词) step(e.shiftKey);
+                else void search();
+              }} />
+            <button className="primary mini" onClick={() => void search()} disabled={busy || !q.trim()}>
+              {busy ? '搜索中…' : '搜索'}
             </button>
-          ))}
+            {close}
+          </div>
+          <div className="find-nav find-status" role="status">
+            <span className="muted">{error || (busy ? '正在查找…' : !hits ? '' : !count ? '没有找到'
+              : capped ? `只列了前 ${count} 处` : `命中 ${count} 处`)}</span>
+            {selected >= 0 && <button className="quiet mini" onClick={() => collapse(true)}>继续查看</button>}
+            {back}
+          </div>
         </div>
-      )}
+        {!!count && <div className="find-body">
+          {hits?.map((h, i) => {
+            const token = '【' + 结果的词 + '】';
+            const at = h.snippet.indexOf(token);
+            return (
+              <button key={i} ref={selected === i ? current : undefined} aria-current={selected === i}
+                className="find-hit find-hit-card" onClick={() => jump(i)}>
+                <div className="muted find-hit-chap"><span>{h.chapterTitle}</span><span>{i + 1}</span></div>
+                <div className="find-hit-snippet">{at < 0 ? h.snippet : <>
+                  {h.snippet.slice(0, at)}<mark>{结果的词}</mark>{h.snippet.slice(at + token.length)}
+                </>}</div>
+              </button>
+            );
+          })}
+        </div>}
+      </>}
     </div>
   );
 }

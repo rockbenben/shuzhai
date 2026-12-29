@@ -14,7 +14,7 @@
  * （`guardTestLibrary` 把关），理由同 `AGENTS.md` 那条：
  * CDP 驱动阅读界面会写进铁律 3 的数据。
  */
-import { connect, guardTestLibrary, rpc } from './cdp.mjs';
+import { connect, guardTestLibrary, rpc, setInput } from './cdp.mjs';
 import { chapterBody } from '../../src/core/reader.ts';
 
 await guardTestLibrary();
@@ -117,6 +117,21 @@ const 选中 = await 拖选('article[data-chapter] p[data-走查]');
 step('选中了一段正文', String(选中).length >= 4, JSON.stringify(选中));
 
 await until(`[...document.querySelectorAll('button')].some(b=>(b.getAttribute('aria-label')||'').startsWith('用「'))`);
+const 不挡选区 = `(() => {
+  const card = document.querySelector('.note-pick');
+  if (!card) return false;
+  const r = card.getBoundingClientRect();
+  const y = card.parentElement.getBoundingClientRect().top;
+  return r.top >= 0 && r.bottom <= innerHeight &&
+    (r.bottom <= y + Number(card.dataset.anchorTop) || r.top >= y + Number(card.dataset.anchorBottom) - 1);
+})()`;
+step('选字工具条避开原文', await until(不挡选区));
+await ev("document.querySelector('.note-pick .primary')?.click()");
+await until("!!document.querySelector('.note-pick textarea')");
+step('展开编辑器后重新避让选区', await until(不挡选区));
+await ev(setInput("document.querySelector('.note-pick textarea')", "这次取消"));
+await ev("document.querySelector('.note-pick textarea')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
+step('Esc 放弃新笔记并回到选色工具条', await until("!!document.querySelector('.quick-mark') && !document.querySelector('.note-pick textarea')"));
 const 色块 = await ev(`JSON.stringify([...document.querySelectorAll('button')].map(b=>b.getAttribute('aria-label')).filter(x=>x&&x.startsWith('用「')))`);
 step('划线那排色块写的是用途', String(色块).includes('用「待查」划线'), String(色块));
 await ev(`[...document.querySelectorAll('button')].find(b=>(b.getAttribute('aria-label')||'')==='用「待查」划线')?.click()`);
@@ -138,6 +153,16 @@ await wait(900);
 划 = ((await rpc('highlight.list', { bookId: 本.id })).r ?? []);
 step('笔记存进库了', 划[0]?.note === '走查写的笔记', JSON.stringify(划[0]?.note));
 
+await ev("document.querySelector('.note-say')?.click()");
+step('点击笔记直接修改', await until("document.querySelector('.note-pop textarea')?.value === '走查写的笔记'"));
+await ev(setInput("document.querySelector('.note-pop textarea')", "改色保留草稿"));
+await ev(`document.querySelector('.note-pop [aria-label="换成「好句」"]')?.click()`);
+step('修改笔记时能换色且保留草稿', await until(`document.querySelector('.note-pop [aria-label="换成「好句」"]')?.getAttribute('aria-pressed') === 'true' && document.querySelector('.note-pop textarea')?.value === '改色保留草稿'`));
+await ev("document.querySelector('.note-pop textarea')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
+step('Esc 放弃修改后恢复原笔记', await until("document.querySelector('.note-say')?.textContent === '走查写的笔记'"));
+await ev(`document.querySelector('.note-pop [aria-label="换成「待查」"]')?.click()`);
+await until(`document.querySelector('.note-pop [aria-label="换成「待查」"]')?.getAttribute('aria-pressed') === 'true'`);
+
 /* ── ③ 目录上出现记号 ──────────────────────────────────── */
 await ev(`document.querySelector('.note-pop .quiet')?.click()`);
 await ev(`[...document.querySelectorAll('.reader-rail button')].find(x=>x.textContent.trim()==='目录')?.click()`);
@@ -145,6 +170,20 @@ await until("!!document.querySelector('.toc-item')");
 const 记号 = await ev(`JSON.stringify([...document.querySelectorAll('.toc-item')].map(b=>{const m=b.querySelector('.toc-mark');return m?m.textContent.trim():null;}).filter(Boolean))`);
 step('目录上标出了这一章有笔记', String(记号).includes('划线'), String(记号));
 await ev(`document.querySelector('.toc-close')?.click()`);
+
+const 导航样本 = [];
+for (const chapterIdx of [0, 2]) {
+  const id = (await rpc('bookmark.add', { bookId: 本.id, chapterIdx, note: '导航样本' + chapterIdx })).r.id;
+  导航样本.push(id);
+}
+const 读章节 = "document.querySelector('article[data-chapter]')?.dataset.chapter";
+const 读滚动 = "document.querySelector('.reader-body')?.scrollTop";
+const 出发章 = await ev(读章节);
+const 出发处 = await ev(读滚动);
+const 面板键 = async label => {
+  const expr = `[...document.querySelectorAll('.notes-drawer button,.notes-nav button')].find(b=>b.textContent.trim().startsWith('${label}'))`;
+  if (await until('!!' + expr)) await ev(expr + '.click()');
+};
 
 /* ── ④ 面板里按用途筛 ──────────────────────────────────── */
 /*
@@ -157,7 +196,22 @@ await ev(`document.querySelector('.toc-close')?.click()`);
 await ev(`[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='书签划线')?.click()`);
 step('笔记面板开了', await until("!!document.querySelector('.modal')"));
 step('面板里看得见这条笔记', await ev(`(document.querySelector('.modal')?.textContent||'').includes('走查写的笔记')`));
-await ev(`[...document.querySelectorAll('.modal button')].find(b=>b.textContent.trim()==='关闭')?.click()`);
+await 面板键('有笔记');
+await 面板键('跳转');
+step('划线跳转收成导航条', await until("!!document.querySelector('.notes-nav') && !document.querySelector('.notes-drawer')"));
+await 面板键('划线列表');
+await 面板键('书签');
+await ev(setInput("document.querySelector('.notes-query')", "导航样本"));
+step('书签笔记检索并高亮', await until("document.querySelectorAll('.note-item mark').length === 2"));
+await 面板键('跳转');
+await until(读章节 + " === '0'");
+await 面板键('下一条');
+step('切换到后一条书签', await until(读章节 + " === '2'"));
+await 面板键('书签列表');
+step('展开时保留检索及当前书签', await until("document.querySelector('.notes-query')?.value === '导航样本' && document.querySelector('.note-item[aria-current]')?.textContent.includes('导航样本2')"));
+await 面板键('返回原处');
+step('跨划线和书签查看后恢复出发位置', await until(`${读章节} === '${出发章}' && Math.abs(${读滚动} - ${出发处}) < 2`));
+for (const id of 导航样本) await rpc('bookmark.remove', { id, confirmed: true });
 
 /* ── ⑤ 弄漂它，再一键对回来 ───────────────────────────── */
 await rpc('convert.set', { bookId: 本.id, mode: 'to-traditional' });
@@ -462,9 +516,12 @@ if (连读夹具) {
     await until("!!document.querySelector('.reader-text')");
     const 左轨 = (label) => `[...document.querySelectorAll('.reader-rail button')].find(b=>b.textContent.trim()===${JSON.stringify(label)})`;
     await ev(`${左轨('设置')}?.click()`);
+    await until("!!document.querySelector('.read-sections button')");
+    await ev("[...document.querySelectorAll('.read-sections button')].find(b=>b.textContent.trim()==='阅读')?.click()");
     const 连读 = "[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='无限下滑')";
     await until(`!!${连读}`);
     await ev(`${连读}?.click()`);
+    step('笔记走查已切换到无限下滑', await until("!!document.querySelector('.reader-body.flow-mode')"));
     await ev(`${左轨('目录')}?.click()`);
     await until("!!document.querySelector('.toc-item')");
     await ev("document.querySelector('.toc-item')?.click()");

@@ -11,7 +11,7 @@ import { ExtractDialog } from './ExtractDialog.tsx';
 import CategoryDialog, { 筛选提示 } from './CategoryDialog.tsx';
 import { RenameDialog } from './RenameDialog.tsx';
 import { CleanRules } from './CleanRules.tsx';
-import { SearchPanel } from './SearchPanel.tsx';
+import { SearchPanel, type SearchSession } from './SearchPanel.tsx';
 import { HighlightsPanel } from './HighlightsPanel.tsx';
 import { Settings } from './Settings.tsx';
 import { LinksDialog } from './LinksDialog.tsx';
@@ -20,7 +20,7 @@ import { BackupDialog } from './BackupDialog.tsx';
 import { ReadingStatistics } from './ReadingStatistics.tsx';
 import { Cover } from './Cover.tsx';
 import { ICO } from './icons.tsx';
-import { 续读进度, 续读提示, 选续读, type ResumeRow } from './resume.ts';
+import { 续读提示, 选续读, type ResumeRow } from './resume.ts';
 import { LibraryDirs, SMALL_FILE_SCAN_HINT } from './LibraryDirs.tsx';
 import { RatePopover } from './RatePopover.tsx';
 import { ReviewShelf } from './ReviewShelf.tsx';
@@ -216,7 +216,7 @@ function 排序默认(shelfId: string): SortBy {
  * 一个不存在的入口。两条理由都还成立，只是它们不该天天占着最显眼的位置。
  */
 const SHELVES: Array<{
-  id: string; name: string; filter: Filter; sort?: SortBy; secondary?: true;
+  id: string; name: string; filter: Filter; sort?: SortBy; secondary?: true; icon?: keyof typeof ICO;
   /**
    * 这一档**天然该用哪种视图**，切过去时自动应用。判据和上面 `sort` 一模一样：
    * 一档有它自己的问题要答，就别让全局偏好替它回答。
@@ -224,7 +224,7 @@ const SHELVES: Array<{
    */
   view?: ViewKind;
 }> = [
-  { id: 'all', name: '全部', filter: { excludeReadingStatus: ['dropped'] } },
+  { id: 'all', icon: 'shelves', name: '全部', filter: { excludeReadingStatus: ['dropped'] } },
   /*
    * **「在读」也有它天然的排法**：最近读的在最前——这一档存在的理由就是
    * 「接着读哪本」。默认排序（`ORDER.time`）对这一档恰好等价于「最后阅读时间倒序」，
@@ -233,7 +233,7 @@ const SHELVES: Array<{
    * 和「我的书评」拿到 `sort: 'rated'` 是同一条判据：
    * 一档有它自己的问题要答，就别让全局偏好替它回答。
    */
-  { id: 'reading', name: '在读', filter: { readingStatus: ['reading'] }, sort: 'time' },
+  { id: 'reading', icon: 'book', name: '在读', filter: { readingStatus: ['reading'] }, sort: 'time' },
   /*
    * **「未标记」**：扫进来还没表过态的那些（迁移 17 之后的默认值）。
    *
@@ -246,10 +246,10 @@ const SHELVES: Array<{
    * 侧栏本来就按计数过滤，全分完之后它会自己消失。
    */
   { id: 'none', name: '未标记', filter: { readingStatus: ['none'] }, secondary: true },
-  { id: 'want', name: '想读', filter: { readingStatus: ['want'] } },
+  { id: 'want', icon: 'mark', name: '想读', filter: { readingStatus: ['want'] } },
   // 「读完应该收起」（用户原话）：读完的书是查阅用的，不是天天点的——同上面那几档
   { id: 'finished', name: '已读完', filter: { readingStatus: ['finished'] }, secondary: true },
-  { id: 'dropped', name: '弃坑', filter: { readingStatus: ['dropped'] } },
+  { id: 'dropped', icon: 'stop', name: '弃坑', filter: { readingStatus: ['dropped'] } },
   /*
    * **「搁置」**。`READING_STATUS` 里一直有这一档（编辑弹窗和批量改状态都摆着
    * 这个选项），而侧栏**没有对应的书架**——于是标成搁置的书除了「全部」以外
@@ -259,7 +259,7 @@ const SHELVES: Array<{
    *
    * 侧栏本来就按计数过滤，所以没人用这一档时它不占位置。
    */
-  { id: 'shelved', name: '搁置', filter: { readingStatus: ['shelved'] } },
+  { id: 'shelved', icon: 'pause', name: '搁置', filter: { readingStatus: ['shelved'] } },
   // 「评价过」= 有星级**或**有短评。只写了句「烂尾了别看」没打分的也算——
   // 那句话恰恰是「避免重复阅读」最有用的信息
   /*
@@ -304,7 +304,7 @@ const SHELVES: Array<{
     sort: 'time',
     secondary: true,
   },
-  { id: 'problem', name: '需要处理', filter: { fileStatus: PROBLEM_FILE_STATUS } },
+  { id: 'problem', icon: 'info', name: '需要处理', filter: { fileStatus: PROBLEM_FILE_STATUS } },
   // 屏蔽掉的书**没有被删**，得有个地方能看见它们，否则用户会以为丢了
   { id: 'excluded', name: '已屏蔽', filter: { excluded: 'only' }, secondary: true },
 ];
@@ -469,10 +469,9 @@ export function App() {
   // 同一本也会从笔记或新目录再次打开，每次都要读新的位置。
   const [readerReload, setReaderReload] = useState(0);
   /** 最近一本「在读」的书。跟着书架刷新一起取；没有就不显示入口 */
-  const [resume, setResume] = useState<ResumeRow | null>(null);
-  /** 浮钮的提示正文和进度弧；纯判断在 `resume.ts`，这里只算一次给两块用 */
-  const resumeMeta = resume ? 续读提示(resume) : '';
-  const resumePct = resume ? 续读进度(resume) : null;
+  const [recentBooks, setRecentBooks] = useState<ResumeRow[]>([]);
+  const resume = 选续读(recentBooks);
+  const resumeInfo = resume && 续读提示(resume);
   /** 自动备份配置是否齐全。下面那条一次性说明靠它换文案；已备份过时也靠它决定还说不说一次 */
   const autoBackupReady = !!backup && backup.enabled && !!backup.dir;
   /** 已经选过备份目录、但可能没开自动备份 */
@@ -896,7 +895,7 @@ export function App() {
      * **只挑在读、而且真有文件的**——读完/弃坑的不算，手工书点开是评价浮层。
      * 判据和理由在 `resume.ts` 的 `选续读`，别在这儿再抄一份。
      */
-    if (recent) setResume(选续读(recent));
+    if (recent) setRecentBooks(recent);
     /*
      * **分类没了，按它筛的那一条也得跟着撤掉**（理由同下面标签那条：
      * 界面必须显示正在生效的状态）。
@@ -1147,6 +1146,10 @@ export function App() {
     { id: number; title: string; viewer: 'pdf' | 'epub'; path: string; location?: OriginalLocation } | null
   >(null);
   const shelfScroll = useRef<HTMLDivElement>(null);
+  const [searchReturn, setSearchReturn] = useState<SearchSession>();
+  useEffect(() => {
+    if (!reading && !viewing && dialog !== 'search') setSearchReturn(undefined);
+  }, [reading, viewing, dialog]);
   const shelfReturn = useRef<{ id: string; top: number; filter: Filter; view: ViewKind } | null>(null);
   useLayoutEffect(() => {
     if (reading || viewing) return;
@@ -1204,10 +1207,6 @@ export function App() {
     });
 
   /**
-   * 打开一本书。**默认接着上次读到的地方**，不是从第一章开始——
-   * 「继续阅读」那张卡片去掉之后，这里就是唯一的续读入口了
-   */
-  /**
    * 点一本书。**「该发生什么」是纯判断，拆在 `core/open.ts`**——
    * 那四条判断的顺序是判据的一部分（PDF 要排在「没有章节」之前，等等），
    * 写在这儿就只有注释守着，现在 `open.test.ts` 逐条钉着。
@@ -1223,7 +1222,7 @@ export function App() {
    * ⚠️ **两个状态都要先清掉。** 从一本 txt 跳到一本 PDF 时，`reading` 不清的话
    * 退出查看器会掉回**上一本书的阅读器**——而用户以为自己回的是书架。
    */
-  const 打开别的书 = (bookId: number, location?: OriginalLocation) => {
+  const 打开别的书 = (bookId: number, location?: OriginalLocation, session?: SearchSession) => {
     return (async () => {
       /*
        * ⚠️ **类型要和别处一致**（`dup-decls.mjs` 盯着「同一个 rpc 两种返回类型」）：
@@ -1267,7 +1266,7 @@ export function App() {
         rated_at: null, finished_at: null,
       };
       // 走同一条 `open`：那四条判断（报错 / 评价 / 系统程序 / 阅读器）只此一份
-      open(b, location);
+      open(b, location, session);
     })();
   };
 
@@ -1332,6 +1331,7 @@ export function App() {
   };
 
   const 回书架 = (leave: () => void) => {
+    if (searchReturn) setDialog('search');
     if (!shelfReturn.current) {
       leave();
       void refresh();
@@ -1344,9 +1344,12 @@ export function App() {
     }).finally(leave);
   };
 
-  const open = (b: Book, location?: OriginalLocation) => {
+  const open = (b: Book, location?: OriginalLocation, session?: SearchSession) => {
     const plan = planOpen(b, location?.chapterIdx, location?.kind === 'note' ? location.charOffset : undefined);
-    if (plan.kind === 'view' || plan.kind === 'reader') 记下书架位置(b.id);
+    if (plan.kind === 'view' || plan.kind === 'reader') {
+      if (session) setSearchReturn(session);
+      else 记下书架位置(b.id);
+    }
     switch (plan.kind) {
       case 'error':
         setError(plan.message);
@@ -1454,6 +1457,7 @@ export function App() {
         onOpenBook={打开别的书}
         // 就地盖编辑弹窗，不退出查看器（PDF/EPUB 页码存在 app_setting，关了弹窗还在原处）
         onEdit={() => setEditing(viewing.id)}
+        exitLabel={searchReturn ? '搜索' : '书架'}
         onExit={() => 回书架(() => setViewing(null))}
         modalOpen={bookModalOpen}
       />
@@ -1476,6 +1480,7 @@ export function App() {
         // 就地盖编辑弹窗，不退出阅读器（位置边读边存，关了弹窗还在这本书里）
         onEdit={() => setEditing(reading.id)}
         onChapters={(title) => setRuleFor({ id: reading.id, title })}
+        exitLabel={searchReturn ? '搜索' : '书架'}
         onExit={() => 回书架(() => setReading(null))}
         modalOpen={bookModalOpen}
       />
@@ -1599,17 +1604,19 @@ export function App() {
       )}
       {dialog === 'search' && (
         <SearchPanel
+          session={searchReturn}
+          recent={recentBooks}
           onClose={() => setDialog(null)}
-          onOpen={(bookId, location) => {
+          onOpen={(bookId, location, session) => {
             setDialog(null);
-            void 打开别的书(bookId, location);
+            void 打开别的书(bookId, location, session);
           }}
         />
       )}
 
       <nav className="nav" aria-label="书库导航">
         <div className="nav-brand">
-          书斋
+          {ICO.book}书斋
           {/* 项目入口。开链接走主进程的 shell.openExternal（rpc 白名单里只放 http(s)），
               不在渲染进程里自己开窗——点了就交给系统浏览器。 */}
           <button
@@ -1645,6 +1652,31 @@ export function App() {
         {/* 品牌、搜索框在这层外面（固定）；档位多到放不下时只滚这一段，
             底部工具（`.nav-foot`）也在外面、始终够得到。判据在 shell.css 的 `.nav` */}
         <div className="nav-scroll">
+        {resume && resumeInfo && (
+          <button
+            className="nav-resume"
+            title={resumeInfo.label}
+            onClick={() => 打开别的书(resume.bookId)}
+            aria-label={resumeInfo.label}
+          >
+            <span className="nav-resume-symbol" aria-hidden="true">
+              {ICO.book}
+              {resumeInfo.percent != null && (
+                <svg className="nav-resume-ring" viewBox="0 0 36 36" aria-hidden="true">
+                  <circle className="nav-resume-ring-track" cx="18" cy="18" r="16" pathLength="100" />
+                  <circle
+                    className="nav-resume-ring-bar"
+                    cx="18" cy="18" r="16" pathLength="100"
+                    strokeDasharray={`${resumeInfo.percent} 100`}
+                  />
+                </svg>
+              )}
+            </span>
+            <span className="nav-resume-kicker">继续阅读{resumeInfo.ago && ` · ${resumeInfo.ago}`}</span>
+            <span className="nav-resume-title">{resume.title}</span>
+            <span className="nav-resume-meta">{resumeInfo.position}</span>
+          </button>
+        )}
         {/* **空档不显示。** 一个刚建好的库里「在读/已读完/弃坑/需要处理/已屏蔽」
             全是 0，五个永远点不出东西的档占满了侧栏最显眼的位置。
             「全部」和「在读」永远留着——前者是主入口，后者是这个应用的日常用途 */}
@@ -1657,7 +1689,7 @@ export function App() {
               // 这一档没有自己的排序时，回到**用户存下来的那个**，不是写死的 time
               onClick={() => 切到档(s)}
             >
-              {s.name}
+              {s.icon && ICO[s.icon]}{s.name}
               {/* **一律显示数字，没有就是 0。** 原来是「有值才显示」，而
                   `book.counts` 的 group by 对「一本都没有的状态」根本不返回行——
                   于是新库里「全部 0」「我的书评 0」有数字，「在读」后面空着，
@@ -1689,14 +1721,14 @@ export function App() {
                       <span className="count">{counts[s.id] ?? 0}</span>
                     </button>
                   ))}
-                  <button className="nav-item nav-more" onClick={() => setMoreOpen(false)}>收起</button>
+                  <button className="nav-item nav-more" onClick={() => setMoreOpen(false)}>{ICO.up}收起</button>
                 </>
               ) : (
-                <button className="nav-item nav-more" onClick={() => setMoreOpen(true)}>
+                <button className="nav-item nav-more" title={次要档.map((s) => s.name).join('、')} onClick={() => setMoreOpen(true)}>
                   {/* 这一行的数字**不是几本**，是里面有几档——同一列其它行都是本数，
                       光一个数字会被读成「还有 1 本藏起来了」（空库里它显示 1）。
                       所以把单位写出来。 */}
-                  更多<span className="count">{次要档.length} 档</span>
+                  {ICO.down}更多<span className="count">{次要档.length} 档</span>
                 </button>
               )}
             </>
@@ -1863,10 +1895,10 @@ export function App() {
             */}
           <div className="viewpick" role="group" aria-label="视图">
             {([
-              ['wall', '封面墙', '看封面找书'],
-              ['table', '表格', '评分、评价、状态、读完年份一屏看全'],
-              ['reviews', '书评册', '我写的那句话是正文，书是落款'],
-            ] as const).map(([id, name, why]) => (
+              ['wall', '封面墙', '看封面找书', ICO.wall],
+              ['table', '表格', '评分、评价、状态、读完年份一屏看全', ICO.toc],
+              ['reviews', '书评册', '我写的那句话是正文，书是落款', ICO.pen],
+            ] as const).map(([id, name, why, icon]) => (
               <button
                 key={id}
                 className="chip"
@@ -1876,7 +1908,7 @@ export function App() {
                 // 不该让「在读」「弃坑」跟着变（`settings.ts` 那段记着症状）
                 onClick={() => { setView(id); saveView(shelf, id); }}
               >
-                {name}
+                {icon}{name}
               </button>
             ))}
           </div>
@@ -2313,14 +2345,20 @@ export function App() {
             born={report.born}
             onClose={() => setReport(null)}
           >
-            扫描完成：新增 {report.added} · 更新 {report.updated} · 移动 {report.moved} · 缺失{' '}
-            {report.missing} · 未变 {report.unchanged} · 失败 {report.failed}
+            <strong className="scan-title">{ICO.refresh}扫描完成</strong>
+            <div className="scan-summary">
+              {([['新增', report.added], ['更新', report.updated], ['移动', report.moved],
+                ['未变', report.unchanged], ['缺失', report.missing], ['失败', report.failed]] as const)
+                .map(([label, count]) => <span key={label} className={count && (label === '缺失' || label === '失败') ? 'danger' : undefined}>
+                  {label} <strong>{count}</strong>
+                </span>)}
+            </div>
             {/* **跳过的必须说出来。** 这是全 0 报告最常见的原因：
                 用户选了个文件夹、扫完还是空的，而界面上没有任何解释。
                 只在真跳过时才显示——平时是空表，说了反而是噪音 */}
             {Object.keys(report.skipped).length > 0 && (
               <span className="muted">
-                {' '}· 跳过 {Object.entries(report.skipped).map(([k, n]) => `${SKIP_LABEL[k] ?? k} ${n}`).join('、')}
+                跳过 {Object.entries(report.skipped).map(([k, n]) => `${SKIP_LABEL[k] ?? k} ${n}`).join('、')}
               </span>
             )}
             {!!report.skipped.tooSmall && <div className="muted">{SMALL_FILE_SCAN_HINT}</div>}
@@ -2964,52 +3002,6 @@ export function App() {
         )}
         </div>
 
-        {/*
-          * **继续阅读**：右下角一枚圆形浮钮（同 `.toasts` 一个角，两边都不让）。
-          *
-          * 平时是一枚开卷图标 + 一圈细进度弧——鼠标停上去才展开书名、
-          * 章号和进度、上次读多久前（`.resume-fab-tip`，键盘聚焦也展开）。
-          * 这样它不和书架第一张卡重复：默认排序下第一张卡就是这本书，
-          * 摆一整块信息等于说两遍。
-          *
-          * **弧只画 txt。** PDF / EPUB 的位置在 `viewer.<bookId>`，库里没有
-          * 总页数可当分母，`reading_state.percent` 对它们恒为 0——画出来
-          * 就是一个假进度（同「不给 PDF 报第 N 章」那条判据）。
-          *
-          * **不用播放三角**：那枚图标在阅读器里是「自动滚」，摆在书架上
-          * 会被认成播放/朗读，而不是「接着读」。
-          *
-          * 换到别的档位或筛选之后它照样在，那才是它最有用的场合；
-          * 没有在读记录时整块不出现。点开走 `打开别的书`，位置在 `book.detail` 里。
-          *
-          * ⚠️ **右下角是通知的地方**：有这枚键时 `.toasts` 抬到它上面
-          * （`.app:has(.resume-fab)`，见 shell.css）；扫描时底部有状态条，
-          * 浮钮和通知一起再让一截（`.resume-fab-lift` / `.toasts-lift`）。
-          */}
-        {resume && (
-          <button
-            className={`resume-fab${busy ?? progress ? ' resume-fab-lift' : ''}`}
-            onClick={() => 打开别的书(resume.bookId)}
-            aria-label={`继续阅读《${resume.title}》，${resumeMeta}`}
-          >
-            {resumePct != null && (
-              <svg className="resume-fab-ring" viewBox="0 0 36 36" aria-hidden="true">
-                <circle className="resume-fab-ring-track" cx="18" cy="18" r="16" pathLength="100" />
-                <circle
-                  className="resume-fab-ring-bar"
-                  cx="18" cy="18" r="16" pathLength="100"
-                  strokeDasharray={`${resumePct} 100`}
-                />
-              </svg>
-            )}
-            {ICO.book}
-            <span className="resume-fab-tip" aria-hidden="true">
-              <span className="resume-fab-kicker">继续阅读</span>
-              <span className="resume-fab-title">《{resume.title}》</span>
-              <span className="resume-fab-meta">{resumeMeta}</span>
-            </span>
-          </button>
-        )}
       </main>
 
       {(busy ?? progress) && (

@@ -1,3 +1,4 @@
+import { ToolTitle } from './ToolTitle.tsx';
 import { useEffect, useState } from 'react';
 import { rpc } from './rpc.ts';
 
@@ -87,12 +88,15 @@ export function ExtractDialog({ bookIds, onClose }: Props) {
 
   return (
     <div className="modal-backdrop" onClick={() => onClose(false)}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h2>从文件名提取书名作者</h2>
+      <div className="modal tool-modal shelf-form" onClick={(e) => e.stopPropagation()}>
+        <header className="tool-head">
+          <ToolTitle icon="toc">从文件名提取书名作者</ToolTitle>
+        </header>
+        <div className="tool-body">
         {/* **没有要改的时候，这段「逐行核对」是句空话**——下面根本没有行 */}
         {changedCount > 0 && (
           <p className="muted" style={{ margin: '0 0 0.8rem', fontSize: '0.85rem' }}>
-            这是<strong>猜测</strong>，不是事实。下面逐行核对，不对的取消勾选——应用后会覆盖现有的书名和作者。
+            请核对从文件名推测的结果。应用后将<strong>覆盖勾选书籍的书名和作者</strong>，磁盘文件名保持不变。
           </p>
         )}
 
@@ -103,7 +107,7 @@ export function ExtractDialog({ bookIds, onClose }: Props) {
           <div className="panel-section" style={{ marginBottom: '.7rem' }}>
             <p style={{ margin: '0 0 0.4rem', fontSize: '0.87rem' }}>
               {changedCount === 0
-                ? `这 ${rows.length} 本的书名作者都已经和文件名对得上，没有要改的。`
+                ? `已核对 ${rows.length} 本书，书名和作者均无需修改。`
                 : `${rows.length} 本里有 ${changedCount} 本会变，已勾选 ${picked.size} 本。下面只列会变的。`}
             </p>
             {hiddenCount > 0 && (
@@ -171,7 +175,8 @@ export function ExtractDialog({ bookIds, onClose }: Props) {
 
         {/* 没有要改的时候只留一个出口。摆着一个「改这 0 本的书名作者」，
             用户要么以为自己漏勾了，要么去点一个什么都不会发生的按钮 */}
-        <div className="row modal-actions" style={{ justifyContent: 'flex-end' }}>
+        </div>
+        <div className="row modal-actions tool-foot" style={{ justifyContent: 'flex-end' }}>
           {done !== null ? (
             <button className="primary" onClick={() => onClose(true)}>关闭</button>
           ) : rows && changedCount === 0 ? (

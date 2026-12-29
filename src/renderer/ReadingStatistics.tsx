@@ -1,3 +1,4 @@
+import { ToolTitle } from './ToolTitle.tsx';
 import { useEffect, useState } from 'react';
 import { READING_IDLE_MS, localDay } from '../core/reading-clock.ts';
 import type { ReadingStatsReport } from '../core/reading-statistics.ts';
@@ -116,7 +117,7 @@ export function ReadingStatistics({ onClose }: { onClose: () => void }) {
         <header className="stats-head">
           <div className="stats-head-top">
             <div className="stats-head-title">
-              <h2>阅读统计</h2>
+              <ToolTitle icon="chart">阅读统计</ToolTitle>
               {history.length > 0 && <button type="button" onClick={goBack}>返回上一级</button>}
               {view.book && (
                 <span className="stats-scope-pill">

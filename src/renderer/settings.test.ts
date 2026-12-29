@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   actionFor, keyLabel, DEFAULT_KEYS, loadKeys, hydrateUserThemes, loadImportedThemes, colorThemes, isNightTheme,
-  loadView, saveView, loadSort, saveSort,
+  loadView, saveView, loadSort, saveSort, loadImmersive, saveImmersive,
 } from './settings.ts';
 
 test('阅读快捷键让出组合键和 Tab，长按只允许翻页', () => {
@@ -31,6 +31,26 @@ function 假存储(): void {
     setItem: (k: string, v: string) => { 里面[k] = v; },
   };
 }
+
+test('纯净模式记住开关和操作偏好，关闭记忆后只重置进入状态', () => {
+  假存储();
+  const defaults = loadImmersive();
+  assert.deepEqual(defaults, { active: false, remember: true, hideSeconds: 3, edge: true, tapTurn: true });
+  const prefs = { active: true, remember: true, hideSeconds: 0, edge: false, tapTurn: false } as const;
+  saveImmersive(prefs);
+  assert.deepEqual(loadImmersive(), prefs);
+  saveImmersive({ ...prefs, remember: false });
+  assert.deepEqual(loadImmersive(), { ...prefs, active: false, remember: false });
+});
+
+test('异常的纯净模式偏好逐项回退', () => {
+  假存储();
+  const defaults = loadImmersive();
+  localStorage.setItem('novel.immersive', '{');
+  assert.deepEqual(loadImmersive(), defaults);
+  localStorage.setItem('novel.immersive', JSON.stringify({ active: 'false', hideSeconds: -1, edge: false }));
+  assert.deepEqual(loadImmersive(), { ...defaults, edge: false });
+});
 
 /*
  * **视图是每一档各记各的。**

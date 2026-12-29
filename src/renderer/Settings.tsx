@@ -1,3 +1,4 @@
+import { ToolTitle, ToolJump } from './ToolTitle.tsx';
 // 设置（spec §6 等）。
 //
 // 这个弹窗一度长到 428 行、六段全塞在一个滚动条里，而且**保存语义是混的**：
@@ -16,7 +17,7 @@
 //    反正都是单个键值，代价可以忽略。
 //    ⚠️ 这一条**曾经有两句假话**：老板键和实时监听改完都不当场生效
 //    （一个只在启动时注册、一个只在 reschedule 时才重起监听），而头栏写着
-//    「改动即时生效」。现在两处都走同一条 `applyLiveSettings`——
+//    「更改自动保存」。现在两处都走同一条 `applyLiveSettings`——
 //    理由和读数都在 `docs/lessons.md`「设置里那句即时生效」那一节。
 // 3. **说明只留会导致数据事故的那几句**。原来每个开关下面挂三四行解释，
 //    读完一屏才知道有几个选项。真正必须说的只有两处：重命名/删除那个总开关，
@@ -105,6 +106,8 @@ export function Settings({ onClose }: { onClose: () => void }) {
   const [updateChecking, setUpdateChecking] = useState(false);
   const [updateErr, setUpdateErr] = useState<string | null>(null);
   const [bossKey, setBossKey] = useState('CommandOrControl+Shift+H');
+  const lastBossKeyEdit = useRef(0);
+  const bossKeyDirty = useRef(false);
   const [read, setRead] = useState<ReadSettings>(loadSettings);
   const [keys, setKeys] = useState(loadKeys);
   const [capturing, setCapturing] = useState<Action | null>(null);
@@ -196,9 +199,8 @@ export function Settings({ onClose }: { onClose: () => void }) {
       setWatchOn((await rpc<string>('setting.get', { key: 'scan.watch' })) === '1');
       // 启动时检查更新。**默认关**：只有 '1' 算开，和主进程读它时同一个判据
       setUpdateCheckOn((await rpc<string>('setting.get', { key: UPDATE_CHECK_KEY })) === '1');
-      setBossKey(
-        (await rpc<string>('setting.get', { key: 'reader.bossKey' })) || 'CommandOrControl+Shift+H',
-      );
+      const storedBossKey = await rpc<string>('setting.get', { key: 'reader.bossKey' });
+      if (lastBossKeyEdit.current === 0) setBossKey(storedBossKey || 'CommandOrControl+Shift+H');
       // 装好的字体要在这里挂 @font-face，否则下拉里选得到、正文却不生效
       const fl = await rpc<FontFile[]>('font.list');
       setFonts(fl);
@@ -245,20 +247,29 @@ export function Settings({ onClose }: { onClose: () => void }) {
   /** 书库那几项在数据库，也是改了就落盘——没有「保存」这一步 */
   const put = (key: string, value: string) => void rpc('setting.set', { key, value });
 
-  /**
-   * 凡是要主进程重新应用一遍的设置（排程 / 文件监听 / 老板键）都叫这一声。
-   *
-   * 只留这一个出口，是因为「哪一栏改完该调哪条」这张表**迟早会漏一行**——
-   * 漏掉的就是老板键和实时监听那两处，而屏上当时写着「改动即时生效」。
-   * 老板键注册成没成从返回值带回来：占了要当场说，不能只 `console.warn` 在终端里。
-   */
-  const [bossKeyOk, setBossKeyOk] = useState<boolean | null>(null);
-  const 应用设置 = () => void (async () => {
-    try {
-      const r = await window.novel.applyLiveSettings() as { bossKeyOk?: boolean } | undefined;
-      setBossKeyOk(r?.bossKeyOk !== false);
-    } catch { setBossKeyOk(null); }
-  })();
+  // 老板键先试注册，再保存；编辑阶段不改原绑定。排程和监听仍通过无参调用刷新。
+  const [bossKeyError, setBossKeyError] = useState('');
+  const 应用设置 = () => void window.novel.applyLiveSettings().catch(() => {});
+  const 保存老板键 = (draft: string) => {
+    if (!bossKeyDirty.current) return;
+    bossKeyDirty.current = false;
+    const edit = ++lastBossKeyEdit.current;
+    void window.novel.applyLiveSettings(draft).then((result) => {
+      if (edit !== lastBossKeyEdit.current) return;
+      if (result.ok && result.bossKey) {
+        setBossKey(result.bossKey);
+        setBossKeyError('');
+      } else {
+        bossKeyDirty.current = true;
+        const current = result.bossKey ? '仍可用原快捷键：' + acceleratorLabel(result.bossKey) : '目前没有生效的老板键';
+        setBossKeyError('组合键无效或已被占用。' + current + '。');
+      }
+    }).catch(() => {
+      if (edit !== lastBossKeyEdit.current) return;
+      bossKeyDirty.current = true;
+      setBossKeyError('没能保存老板键，原设置未更改。');
+    });
+  };
 
   // 捕获下一个按键当作新绑定
   useEffect(() => {
@@ -282,7 +293,8 @@ export function Settings({ onClose }: { onClose: () => void }) {
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal settings" onClick={(e) => e.stopPropagation()}>
         <header className="settings-head">
-          <h2>设置</h2>
+          <ToolTitle icon="gear">设置</ToolTitle>
+          <ToolJump key={tab} />
           <span className="muted">改动即时生效</span>
         </header>
 
@@ -341,7 +353,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
                 ⚠️ **逐个点名，别写「都」**：列出来的每一项都得真在阅读界面里
                 （齿轮管排版，朗读弹窗管换引擎），多一个少一个都会把指路变成假话。
                 这段的历史（两栏 / 说大话的「都」）在 docs/lessons.md 搜「设置弹窗」。 */}
-            <p className="muted settings-reading-hint">在阅读页打开「设置」调整字体、纸色、字号、行距、繁简、阅读方式和自动滚动。朗读引擎在阅读页的「朗读」中选择。</p>
+            <p className="muted settings-reading-hint">在阅读页的「设置」中调整字体、纸色、字号、行距、繁简、阅读方式和自动滚动，或打开「朗读」选择引擎。</p>
 
             <h3>字体</h3>
             {/* 装字体。**应用不下载任何字体**——用户自己把文件装进来，
@@ -545,26 +557,25 @@ export function Settings({ onClose }: { onClose: () => void }) {
               <input
                 value={bossKey}
                 aria-labelledby="set-boss"
-                onChange={(e) => { setBossKey(e.target.value); put('reader.bossKey', e.target.value); 应用设置(); }}
+                maxLength={128}
+                aria-describedby={bossKeyError ? 'boss-key-hint boss-key-error' : 'boss-key-hint'}
+                aria-invalid={!!bossKeyError}
+                onChange={(e) => {
+                  lastBossKeyEdit.current += 1;
+                  bossKeyDirty.current = true;
+                  setBossKey(e.target.value);
+                  setBossKeyError('');
+                }}
+                onBlur={(e) => 保存老板键(e.currentTarget.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur(); }}
                 style={{ flex: 1, fontFamily: 'ui-monospace, monospace' }}
                 title="全局生效，按一下藏窗口、再按一下叫回来"
               />
             </div>
-            {/*
-             * 输入框里那串是**注册用的原值**（`CommandOrControl+Shift+H`），
-             * 改存的内容就注册不上了；可屏上只摆这串，Windows 用户看到的是
-             * 一个键帽上不存在的名字。所以另起一行说「这台机器上按什么」。
-             * 「要重启才认」那句原来挂在 title 里、和头栏「改动即时生效」互相打脸，
-             * 现在主进程改完就重注册，那句话跟着删了（注册失败改成屏上报）。
-             */}
-            <p className="muted" style={{ margin: '.2rem 0 0', fontSize: '.78rem' }}>
-              这台机器上按 <strong>{acceleratorLabel(bossKey) || '（还没填）'}</strong>，改了就重新注册
+            <p id="boss-key-hint" className="muted" style={{ margin: '.2rem 0 0', fontSize: '.78rem' }}>
+              按回车或离开输入框后应用。留空恢复默认。
             </p>
-            {bossKeyOk === false && (
-              <p className="warn-line">
-                这个组合键没注册上——多半被别的程序占了。换个组合键试试；藏窗口以外的功能都不受影响。
-              </p>
-            )}
+            {bossKeyError && <p className="warn-line" id="boss-key-error" role="status">{bossKeyError}</p>}
           </>
         ) : (tab === 'library' ? (
           <>

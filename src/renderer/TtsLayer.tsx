@@ -1,16 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ICO } from './icons.tsx';
 import { TtsPanel } from './TtsPanel.tsx';
 import type { ReadSettings } from './settings.ts';
-import type { TtsState } from './useTts.ts';
+import type { useTts } from './useTts.ts';
 
-type Tts = TtsState & {
-  speak: (text: string, from?: number) => void;
-  stop: () => void;
-  pause: () => void;
-  resume: () => void;
-  skip: (d: number) => void;
-};
+type Tts = ReturnType<typeof useTts>;
 
 /**
  * 定时关闭的那点状态。
@@ -62,12 +56,13 @@ export type SleepTimer = ReturnType<typeof useSleepTimer>;
  * 所以这里收一个 `正文` 就够了，别的一个字都不用分叉。
  */
 export function TtsLayer(
-  { tts, settings, set, 正文, onManage, 计时, 位 = '章', 收起 }: {
+  { tts, settings, set, 正文, 起点, onManage, 计时, 位 = '章', 收起 }: {
     tts: Tts;
     settings: ReadSettings;
     set: <K extends keyof ReadSettings>(k: K, v: ReadSettings[K]) => void;
     /** 现在这一屏的正文。空串＝这一页没有可念的文字（扫描版 PDF） */
     正文: string;
+    起点?: () => number;
     /** 点「管理引擎…」 */
     onManage: () => void;
     计时: SleepTimer;
@@ -81,7 +76,8 @@ export function TtsLayer(
     收起?: () => void;
   },
 ) {
-  const { 睡到, set睡到, 定时分钟, set定时分钟, 自定义, set自定义, 现在 } = 计时;
+  const { 睡到, 现在 } = 计时;
+  const timer = timerLabel(睡到, 现在, 位);
 
   /** 这一章念到哪儿了（0–100）。`tts.at.from` 是当前这一段在整章里的字符位置 */
   const 声线百分比 = tts.at && 正文.length > 0
@@ -96,130 +92,129 @@ export function TtsLayer(
    */
   const 正在念的那一句 = (tts.at?.text ?? '').trim().slice(0, 40);
 
-  return (
-    <>
-      {/*
-        * **这一层最上面是个播放器，不是一个开关。**
-        *
-        * 原来这儿只有一个键：不念的时候写「从这一章开始念」，念着的时候翻成
-        * 「停止朗读」。于是念起来之后**唯一能做的事就是停**——而且 `stop` 会把队列
-        * 清掉、`idx` 归零，再点一次是从头重念。听到第 40 段接个电话，回来得再听 39 段。
-        *
-        * 现在：**暂停不动队列**（「继续」从这一段接着念）、上一段/下一段能跳、
-        * 底下那条**声线**说这一章念到哪儿了——它是这个面板里唯一有时间维度的东西。
-        */}
-      {正文.trim() === '' ? (
-        /* **这一页没有可念的字。** 扫描版 PDF 就是这样——一张图，没有文字层。
-           说清楚比摆一个点了没反应的键强（本仓库那条老规矩） */
-        <p className="muted" style={{ fontSize: '0.8rem', margin: 0 }}>
-          这一{位}没有可念的文字。最常见的原因是扫描版 PDF——那是一张图，取不到字。
-        </p>
-      ) : !tts.speaking && !tts.paused ? (
-        <button className="primary" style={{ width: '100%' }} onClick={() => tts.speak(正文)}>
-          从这里开始念
-        </button>
-      ) : (
-        <div className="voice">
-          {/* ⚠️ **没有「停」这个键。** 有了暂停之后它就是第二个开关，
-              而且两个名字只差一个字（「停」和「暂停」），谁也说不清区别。
-              暂停就是没声音；退出阅读界面时 `useTts` 自己会停（卸载那条 effect）。 */}
-          <div className="voice-keys">
-            <button aria-label="上一段" title="上一段" onClick={() => tts.skip(-1)}>{ICO.prev}</button>
-            <button
-              className="primary"
-              aria-label={tts.speaking ? '暂停' : '继续念'}
-              title={tts.speaking ? '暂停。队列留着，继续时从这一段接着念' : '从这一段接着念'}
-              onClick={() => (tts.speaking ? tts.pause() : tts.resume())}
-            >
-              {tts.speaking ? '暂停' : '继续'}
-            </button>
-            <button aria-label="下一段" title="下一段" onClick={() => tts.skip(1)}>{ICO.next}</button>
-          </div>
-          {/* **声线**：整章是这条线，念过的部分填上。
-              数字是真的——`tts.at.from` 是这一段在整章里的字符位置 */}
-          <div
-            className="voice-line"
-            role="progressbar"
-            aria-label={`这一${位}念到哪儿了`}
-            aria-valuenow={声线百分比}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            style={{ ['--voice' as string]: 声线百分比 + '%' }}
-          />
-          <div className="voice-say">
-            <span className="voice-at">
-              {tts.seg ? '第 ' + (tts.seg.i + 1) + ' / ' + tts.seg.n + ' 段' : '准备中'}
-            </span>
-            <span className="voice-text">{正在念的那一句}</span>
-          </div>
-        </div>
-      )}
+  const player = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const dock = player.current?.parentElement;
+    const tools = dock?.closest('.reader')?.querySelector('.reader-tools');
+    if (!dock || !tools) return;
+    const align = () => {
+      const space = innerWidth - tools.getBoundingClientRect().right;
+      dock.style.right = getComputedStyle(tools).position === 'absolute' && space >= dock.offsetWidth + 24
+        ? (space - dock.offsetWidth - 12) + 'px' : '';
+    };
+    align();
+    window.addEventListener('resize', align);
+    return () => window.removeEventListener('resize', align);
+  }, []);
+  const [small, setSmall] = useState(false);
+  const active = tts.speaking || tts.paused;
+  const compact = small && active;
+  // 多列翻页不能靠纵向滚动避开播放器。翻页动画结束后只在压住当前段时换边。
+  useLayoutEffect(() => {
+    const dock = player.current?.parentElement;
+    if (!dock) return;
+    const body = dock.parentElement?.querySelector('.reader-body.page-mode');
+    if (!body || !compact || !tts.follow) {
+      delete dock.dataset.lift;
+      return;
+    }
+    const align = () => {
+      delete dock.dataset.lift;
+      const panel = dock.getBoundingClientRect();
+      const rects = body.querySelector('p.speaking')?.getClientRects();
+      if (rects && [...rects].some(r => r.left < panel.right && r.right > panel.left
+        && r.bottom > panel.top && r.top < panel.bottom && r.top > panel.height + 20)) {
+        dock.dataset.lift = 'true';
+      }
+    };
+    const timer = setTimeout(align, 300);
+    window.addEventListener('resize', align);
+    return () => { clearTimeout(timer); window.removeEventListener('resize', align); };
+  }, [compact, tts.at, tts.follow]);
+  const play = () => {
+    if (tts.speaking) { tts.pause(); return; }
+    if (tts.paused) tts.resume();
+    else tts.speak(正文, 起点?.());
+    setSmall(true);
+  };
 
-      {/* **开它之前先把这边停掉**：那个组件自己带一份 useTts，
-          两份同时念就是两个声音叠在一起 */}
-      <TtsPanel read={settings} set={set} tts={tts} 位={位} onManage={() => { tts.stop(); onManage(); }} />
-
-      {/* 定时。**一排快捷键 + 自定义分钟**，而不是一个下拉——躺着按的时候一下就
-          点中最常用的那档；而「还剩多久」必须单独一行摆出来：塞进下拉的当前项，
-          不展开就看不见。存的是**到点的时刻**不是「还剩几分钟」，
-          所以浮层关掉再打开还算得准 */}
-      <h3 className="pop-title">朗读</h3>
-      <h4 className="panel-group">定时</h4>
-      <div className="tts-timer">
-        <button aria-current={睡到 === null} onClick={() => set睡到(null)}>不定时</button>
-        {[15, 30, 45, 60, 90].map((m) => (
-          <button
-            key={m}
-            aria-current={typeof 睡到 === 'number' && 定时分钟 === m}
-            onClick={() => { set定时分钟(m); set睡到(Date.now() + m * 60_000); }}
-          >
-            {/* 原来只印一个数——「分」写在下一行「自定义」旁边，那是**那一行**的单位，
-                不是这一排的。芯片自己带上，读的人不用去别处找 */}
-            {m} 分
-          </button>
-        ))}
-        <button aria-current={睡到 === 'chapter'} onClick={() => set睡到('chapter')}>
-          这一{位}念完
+  return <>
+    <div className="voice" ref={player} data-compact={compact}>
+      <div className="voice-keys">
+        {!compact && <h3 className="pop-title">朗读</h3>}
+        {active && <button aria-label="上一段" title="上一段" disabled={!tts.seg?.i} onClick={() => tts.skip(-1)}>{ICO.prev}</button>}
+        <button className="primary" disabled={!正文.trim()} onClick={play}
+          aria-label={tts.speaking ? '暂停' : tts.paused ? '继续念' : '从这里开始念'}>
+          {tts.speaking ? '暂停' : tts.paused ? '继续' : '从这里开始念'}
         </button>
+        {active && <button aria-label="下一段" title="下一段" disabled={!tts.seg || tts.seg.i + 1 >= tts.seg.n}
+          onClick={() => tts.skip(1)}>{ICO.next}</button>}
+        {compact && <>
+          <select aria-label="语速" value={settings.ttsRate} onChange={e => set('ttsRate', Number(e.target.value))}>
+            {Array.from({ length: 16 }, (_, i) => (i + 5) / 10).map(v =>
+              <option key={v} value={v}>{v.toFixed(1)}×</option>)}
+          </select>
+          <button className="mini" onClick={() => setSmall(false)} title="定时关闭">{timer}</button>
+        </>}
+        {active && <button className="mini quiet" title="声音和朗读设置" onClick={() => setSmall(!compact)}>{compact ? '展开' : '精简'}</button>}
+        <button className="mini quiet" onClick={收起} title="收起面板，保留播放状态">收起</button>
       </div>
-      <label className="row" style={{ gap: '.35rem', fontSize: '0.8rem', marginTop: '.3rem' }}>
-        <span className="muted">自定义</span>
-        <input
-          type="number"
-          min={1}
-          max={600}
-          value={自定义}
-          onChange={(e) => set自定义(e.target.value)}
-          style={{ width: '4rem' }}
-        />
-        <span className="muted">分</span>
-        <button
-          className="mini"
-          disabled={!(Number(自定义) >= 1)}
-          onClick={() => {
-            const m = Math.min(600, Math.round(Number(自定义)));
-            set定时分钟(m);
-            set睡到(Date.now() + m * 60_000);
-          }}
-        >
-          开始计时
-        </button>
+      {active && <>
+        <div className="voice-line" role="progressbar" aria-label={'这一' + 位 + '念到哪儿了'}
+          aria-valuenow={声线百分比} aria-valuemin={0} aria-valuemax={100} style={{ ['--voice' as string]: 声线百分比 + '%' }} />
+        <div className="voice-say">
+          <span className="voice-at">{tts.seg ? (tts.seg.i + 1) + ' / ' + tts.seg.n + ' 段' : '准备中'}</span>
+          <span className="voice-text" title={tts.at?.text}>{正在念的那一句}</span>
+          <button className="chip" aria-pressed={tts.follow} onClick={() => tts.setFollow(!tts.follow)}
+            title="自动跟随朗读段落">跟随</button>
+        </div>
+      </>}
+      {!正文.trim() && <p className="muted">这一{位}没有可朗读的文字。扫描版 PDF 可能只有图片。</p>}
+    </div>
+    {!compact && <div className="voice-options">
+      <TtsPanel read={settings} set={set} tts={tts} 位={位} onManage={() => {
+        if (tts.speaking) tts.pause();
+        if (tts.previewing) tts.preview();
+        onManage();
+      }} />
+      <TimerOptions 计时={计时} 位={位} />
+    </div>}
+  </>;
+}
+
+export function timerLabel(睡到: SleepTimer['睡到'], 现在: number, 位?: string) {
+  return 睡到 === 'chapter' ? '本' + 位 + '结束' : 睡到 === null ? '定时'
+    : Math.max(1, Math.ceil((睡到 - 现在) / 60_000)) + ' 分后停';
+}
+
+export function TimerOptions({ 计时, 位, done }: { 计时: SleepTimer; 位?: string; done?: () => void }) {
+  const { 睡到, set睡到, 定时分钟, set定时分钟, 自定义, set自定义, 现在 } = 计时;
+  const timer = timerLabel(睡到, 现在, 位);
+  const minutes = Number(自定义);
+  const startTimer = (m: number) => {
+    set定时分钟(m);
+    set睡到(Date.now() + m * 60_000);
+    done?.();
+  };
+  return <>
+    <div className="voice-row">
+      <strong>定时关闭</strong>
+      {睡到 !== null && <span className="muted">{timer}</span>}
+      <button className="quiet mini" aria-current={睡到 === null} onClick={() => { set睡到(null); done?.(); }}>
+        {睡到 === null ? '不定时' : '取消定时'}
+      </button>
+    </div>
+    <div className="tts-timer">
+      {[15, 30, 45, 60, 90].map(m => <button key={m}
+        aria-current={typeof 睡到 === 'number' && 定时分钟 === m} onClick={() => startTimer(m)}>{m} 分</button>)}
+      {位 && <button aria-current={睡到 === 'chapter'} onClick={() => set睡到('chapter')}>这一{位}念完</button>}
+    </div>
+    <div className="voice-row">
+      <label className="voice-custom">自定义
+        <input type="number" min={1} max={600} value={自定义} onChange={e => set自定义(e.target.value)} /> 分
       </label>
-      {睡到 !== null && (
-        <div className="row" style={{ justifyContent: 'space-between', marginTop: '.3rem' }}>
-          <span className="muted" style={{ fontSize: '0.78rem' }}>
-            {睡到 === 'chapter'
-              ? `这一${位}念完就停`
-              : Math.max(1, Math.round((睡到 - 现在) / 60_000)) + ' 分钟后停'}
-          </span>
-          <button className="mini" onClick={() => set睡到(null)}>取消</button>
-        </div>
-      )}
-      {收起 && (
-        <div className="pop-foot">
-          <button className="quiet" onClick={收起}>收起</button>
-        </div>
-      )}
-    </>
-  );
+      <button className="mini" disabled={!Number.isInteger(minutes) || minutes < 1 || minutes > 600}
+        onClick={() => startTimer(minutes)}>开始计时</button>
+    </div>
+  </>;
 }

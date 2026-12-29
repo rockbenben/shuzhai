@@ -229,7 +229,8 @@ export function 闪一下(c: 画布, r: Range): void {
   if (!win?.CSS?.highlights) return;
   try {
     const H = (win as unknown as { Highlight: new (...r: Range[]) => unknown }).Highlight;
-    win.CSS.highlights.set(名('flash'), new H(r) as never);
+    const flash = new H(r) as never;
+    win.CSS.highlights.set(名('flash'), flash);
     /*
      * ⚠️ **定时器排在顶层窗口，不能排在 iframe 里。**
      *
@@ -242,7 +243,7 @@ export function 闪一下(c: 画布, r: Range): void {
      * 后果一样阴：闪一下**闪上去就撤不掉**，那条划线从此顶着一片深橙色，
      * 看起来像划线的颜色坏了。
      */
-    setTimeout(() => { try { win.CSS.highlights.delete(名('flash')); } catch { /* 页面换了就算了 */ } }, 1400);
+    setTimeout(() => { try { if (win.CSS.highlights.get(名('flash')) === flash) win.CSS.highlights.delete(名('flash')); } catch { /* 页面换了就算了 */ } }, 1400);
   } catch { /* 闪不出来不该连累跳转本身 */ }
 }
 

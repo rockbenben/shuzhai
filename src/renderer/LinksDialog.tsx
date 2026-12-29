@@ -22,7 +22,7 @@ import type { FetchOneResult } from '../core/cover-source.ts';
 
 const STATUS_TEXT: Record<string, { text: string; color?: string }> = {
   ok: { text: '正常', color: 'var(--accent)' },
-  suspect: { text: '疑似失效', color: '#b8860b' },
+  suspect: { text: '疑似失效', color: 'var(--fg)' },
   dead: { text: '已失效', color: 'var(--danger)' },
 };
 

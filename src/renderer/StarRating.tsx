@@ -55,7 +55,7 @@ export function StarRating({ value, onChange, hover, onHover }: Props) {
           onClick={() => onChange(value === n ? null : n)}
           title={value === n ? '再点一次清除评分' : `${n} 星`}
         >
-          ★
+          {n <= shown ? '★' : '☆'}
         </button>
       ))}
       {/* 0 是合法评分（`status.ts` 只挡 <0 和 >5，0.4 会 round 成 0），

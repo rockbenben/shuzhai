@@ -1,27 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 
-/**
- * **浮层从哪个键出来，就贴着那个键开。**
- *
- * 这个阅读器有两条轨：左上那条（书架/目录/上下一章/设置/顶部/底部）和右下那条
- * （加书签/搜索/评价/书签划线/自动滚/朗读/夜间）。而三个浮层原来**都钉在右下**，
- * 包括从左上「设置」点开的那一个。当场量的：设置那个键在 `x=18`，
- * 浮层开在 `x=1110`——1440 宽的窗口里，东西从对角线另一头冒出来。
- *
- * 原来那条注释自己写着理由：「两个入口一个浮层，位置只能有一个，那就跟着
- * 最常用的那个走」。现在三个浮层各是各的，那条约束就没了。
- *
- * 位置在这儿是**信息不是装饰**：它说的是「刚才那一下是从哪个键出来的」。
- *
- * ⚠️ **必须量出来，不能按轨的顶端算。** 「设置」是左轨第 5 格，
- * 齐着轨顶开就差了四格（一百多像素），那和「跟着按钮」不是一回事。
- *
- * ⚠️ **`useLayoutEffect` 不是 `useEffect`**：浮层要在**第一帧就在正确的位置**，
- * 晚一帧就是肉眼可见的一跳。判据抄 `Reader.tsx` 卸章补偿那处
- * （顺带：后台窗口里 rAF 根本不跑，用 rAF 排这件事会直接不动）。
- */
-export type 贴哪边 = 'left-top' | 'right-bottom';
-
 /** 浮层和轨之间留的缝 */
 const 缝 = 8;
 /** 浮层离容器上下边至少留这么多，别贴着边 */
@@ -32,7 +10,6 @@ export function useAnchored(
   按钮: RefObject<HTMLElement | null>,
   浮层: RefObject<HTMLElement | null>,
   轨: RefObject<HTMLElement | null>,
-  边: 贴哪边,
 ): CSSProperties {
   const [样式, set样式] = useState<CSSProperties>({});
 
@@ -51,21 +28,12 @@ export function useAnchored(
       const M = main.getBoundingClientRect();
       // 夹回容器里：小窗口上一个 500 高的浮层贴着第 5 格开，底下会掉出屏幕
       const 夹 = (v: number, 高: number) => Math.max(边距, Math.min(v, M.height - 高 - 边距));
-      /*
-       * ⚠️ **另外两个边要显式写 `auto`。** CSS 里 `.reader-panel` 钉的是
-       * `right` + `bottom`；只补一个 `left` 上去的话，left 和 right 同时成立，
-       * 浮层会被拉成整栏宽——不是没生效，是**变形**，比没生效更难认。
-       */
-      if (边 === 'left-top') {
-        set样式({ left: R.right - M.left + 缝, top: 夹(B.top - M.top, P.height), right: 'auto', bottom: 'auto' });
-      } else {
-        set样式({ right: M.right - R.left + 缝, bottom: 夹(M.bottom - B.bottom, P.height), left: 'auto', top: 'auto' });
-      }
+      set样式({ right: M.right - R.left + 缝, bottom: 夹(M.bottom - B.bottom, P.height), left: 'auto', top: 'auto' });
     };
 
     量();
     /*
-     * 内容会变高（朗读面板念起来之后多一条声线、设置里展开「间距和留白」），
+     * 内容会变高（朗读面板念起来之后多一条声线），
      * 变高之后夹取的结果就不一样了。**只观察浮层自己**——观察容器会
      * 在每次翻页时白跑一遍。
      */
@@ -73,7 +41,7 @@ export function useAnchored(
     ro.observe(p);
     window.addEventListener('resize', 量);
     return () => { ro.disconnect(); window.removeEventListener('resize', 量); };
-  }, [开着, 按钮, 浮层, 轨, 边]);
+  }, [开着, 按钮, 浮层, 轨]);
 
   use浮层焦点(开着, 按钮, 浮层);
 

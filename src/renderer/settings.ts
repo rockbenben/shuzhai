@@ -54,7 +54,7 @@ export const 滚动方式 = (): ScrollBehavior =>
  * `appearance` 写进去了，等到改字体默认值时再想迁移，`migrate()` 一进来就
  * return —— **一个字段只能表达一次迁移**。用版本号才能表达第二次、第三次。
  */
-const SCHEMA = 2;
+const SCHEMA = 3;
 
 export type ThemeId = string;
 
@@ -190,7 +190,7 @@ export interface ReadSettings {
   /**
    * **顶部**留白，rem。名字不叫「上下」是因为它真的只管上边：
    * `styles.css` 两处都是 `padding: var(--read-pad) <左右> 6rem`，下边写死 6rem。
-   * 界面上那个控件也叫「顶部留白」（`Reader.tsx` 的 `step`），别在这儿写成另一个意思。
+   * 界面上那个控件也叫「顶部留白」（`ReadSettings.tsx` 的 `step`），别在这儿写成另一个意思。
    */
   pad: number;
   /**
@@ -208,7 +208,7 @@ export interface ReadSettings {
    * 不是列举。加第四种滚法时照这个写，别改成三分支。
    */
   mode: 'scroll' | 'flow' | 'page';
-  /** 自动滚动速度，像素/秒。0 表示不自动滚 */
+  /** 自动滚动速度，像素/秒。是否启用由阅读器单独控制 */
   autoScroll: number;
 
   // ── 朗读（spec §6）────────────────────────────────
@@ -224,37 +224,21 @@ export interface ReadSettings {
   ttsContinuous: boolean;
 }
 
-/**
- * 排版默认值**照用户自己那份 legado web 版的配置**
- * （`userConfig.json`：fontSize 21 / lineHeight 1.8 / paragraphSpace 0.2 / readWidth 1120）。
- *
- * 原来是 18px / 1.9 / 0.7em / 38em —— 版口只有 684px，字也小一号，
- * 在 1200 宽的窗口里两边空掉一大片，看起来就是「粗糙」。
- *
- * **`width` 的单位是 em 不是 px**，因为字号是可调的：1120 ÷ 21 ≈ 53em，
- * 这样把字号调大时版口跟着长，一行的字数不变。
- *
- * **夜间和白天只差颜色，排版一模一样。** 那份配置里夜间是 18px / 800px，
- * 但用户说了以白天那套为准——两套排版会让人切主题时觉得「字怎么变了」。
- */
+export const LONG_READ = {
+  size: 22,
+  line: 1.8,
+  width: 44,
+  indent: 2,
+  para: 0.4,
+  font: '"HarmonyOS Sans SC", "HarmonyOS Sans", sans-serif',
+};
+
 export const DEFAULTS: ReadSettings = {
   v: SCHEMA,
   appearance: 'light',
   theme: 'shuzhai-day',
-  size: 21,
-  line: 1.8,
-  width: 53,
-  indent: 2,
-  para: 0.2,
+  ...LONG_READ,
   pad: 2,
-  /**
-   * 默认就用随应用发布的 HarmonyOS Sans SC。
-   *
-   * **装了才有的字体不能当默认**——那会让没装的人打开就是回退字体，
-   * 而他不知道自己看到的不是设计的样子。这一个是带在包里的，一定在；
-   * 回退链后面仍挂着系统黑体，万一打包时没带上也不会光秃秃。
-   */
-  font: '"HarmonyOS Sans SC", "HarmonyOS Sans", sans-serif',
   mode: 'scroll',
   autoScroll: 40,
   // **默认用系统语音**：离线、不把正文发给任何人。在线引擎要用户自己选
@@ -298,9 +282,39 @@ function migrate(saved: Partial<ReadSettings> & { theme?: string }): Partial<Rea
    * 留着它，随包发布的 HarmonyOS Sans 对老用户就等于没有——而这个「没生效」
    * 完全静默：下拉里选得到，正文却还是界面字体。
    */
-  if (!out.font) out.font = DEFAULTS.font;
+  if ((saved.v ?? 0) < 2 && !out.font) out.font = DEFAULTS.font;
 
   return out;
+}
+
+// 与排版分开保存，避免仅调整手势就让 EPUB 重新排版。
+const IMMERSIVE_KEY = 'novel.immersive';
+export const HIDE_SECONDS = [1, 3, 5, 10, 0] as const;
+export type ImmersiveSettings = {
+  active: boolean;
+  remember: boolean;
+  hideSeconds: typeof HIDE_SECONDS[number];
+  edge: boolean;
+  tapTurn: boolean;
+};
+
+export function loadImmersive(): ImmersiveSettings {
+  let saved: Partial<ImmersiveSettings> = {};
+  try { saved = JSON.parse(localStorage.getItem(IMMERSIVE_KEY) || '{}') ?? {}; }
+  catch { /* 使用默认值 */ }
+  const remember = saved.remember !== false;
+  return {
+    active: remember && saved.active === true,
+    remember,
+    hideSeconds: saved.hideSeconds !== undefined && HIDE_SECONDS.includes(saved.hideSeconds) ? saved.hideSeconds : 3,
+    edge: saved.edge !== false,
+    tapTurn: saved.tapTurn !== false,
+  };
+}
+
+export function saveImmersive(value: ImmersiveSettings): void {
+  try { localStorage.setItem(IMMERSIVE_KEY, JSON.stringify({ ...value, active: value.remember && value.active })); }
+  catch { /* 存储不可用时仍可在本次阅读切换 */ }
 }
 
 export function loadSettings(): ReadSettings {
@@ -378,8 +392,8 @@ export function applySettings(s: ReadSettings): void {
  */
 export const READ_FONTS: Array<{ label: string; value: string }> = [
   { label: '跟随界面', value: '' },
-  { label: 'MiSans（推荐）', value: '"MiSans", "MiSans VF", sans-serif' },
-  { label: 'HarmonyOS Sans', value: '"HarmonyOS Sans SC", "HarmonyOS Sans", sans-serif' },
+  { label: 'MiSans', value: '"MiSans", "MiSans VF", sans-serif' },
+  { label: 'HarmonyOS Sans（内置）', value: LONG_READ.font },
   { label: '阿里巴巴普惠体', value: '"Alibaba PuHuiTi 3.0", "Alibaba PuHuiTi", sans-serif' },
   { label: '思源黑体', value: '"Source Han Sans SC", "Noto Sans CJK SC", "Noto Sans SC", sans-serif' },
   { label: '思源宋体', value: '"Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", serif' },

@@ -254,9 +254,9 @@ test('第n处：按屏幕上看到的顺序数，给出那一段的偏移', () =
   const ps = splitParagraphs('\n他在客栈里遇到了旧识。\n中间一句不相干的话。\n客栈的门开了。');
 
   // 标题里那一处排第 1——它确实画在屏幕上（那个 `<h2>`），搜的时候也数了它
-  assert.equal(第n处(标题, ps, '客栈', 1), 0, '落在章首');
-  assert.equal(第n处(标题, ps, '客栈', 2), ps[0].offset, '第一段的偏移');
-  assert.equal(第n处(标题, ps, '客栈', 3), ps[2].offset);
+  assert.equal(第n处(标题, ps, '客栈', 1)?.offset, 0, '落在章首');
+  assert.equal(第n处(标题, ps, '客栈', 2)?.offset, ps[0].offset, '第一段的偏移');
+  assert.equal(第n处(标题, ps, '客栈', 3)?.offset, ps[2].offset);
 });
 
 /**

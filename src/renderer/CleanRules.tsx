@@ -1,3 +1,4 @@
+import { ToolTitle } from './ToolTitle.tsx';
 import { useCallback, useEffect, useState } from 'react';
 import { rpc } from './rpc.ts';
 
@@ -90,9 +91,9 @@ export function CleanRules({ sampleBookId, onClose }: Props) {
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal tool-modal" style={{ width: 'min(58rem, 100%)' }} onClick={(e) => e.stopPropagation()}>
         <div className="tool-head">
-          <h2>正文净化</h2>
+          <ToolTitle icon="tools">正文净化</ToolTitle>
           <p className="muted tool-head-sub">
-            净化是<strong>打开书的时候才套上去的</strong>——原始 txt 一个字节都不会改，随时可以关掉规则看原文。
+            规则仅在阅读时生效，原文件保持不变。关闭规则即可恢复原文。
           </p>
         </div>
 
@@ -100,6 +101,7 @@ export function CleanRules({ sampleBookId, onClose }: Props) {
           <section className="panel-section">
             <div className="panel-section-head">
               <h3>净化规则</h3>
+              <button className="mini" onClick={e => e.currentTarget.closest('.tool-body')?.querySelector('.clean-preview')?.scrollIntoView({ block: 'start' })}>查看预览</button>
             </div>
             <div style={{ maxHeight: '34vh', overflowY: 'auto' }}>
         <table>
@@ -188,7 +190,7 @@ export function CleanRules({ sampleBookId, onClose }: Props) {
 
         <section className="panel-section">
         <div className="panel-section-head">
-          <h3>效果预览{sampleTitle && <span className="muted"> · {sampleTitle}</span>}</h3>
+          <h3 className="clean-preview">效果预览{sampleTitle && <span className="muted"> · {sampleTitle}</span>}</h3>
         </div>
         {sampleBookId === undefined ? (
           <p className="muted" style={{ fontSize: '0.85rem' }}>

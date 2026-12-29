@@ -16,12 +16,46 @@
  * 换颜色同理：颜色现在**代表用途**（黄＝好句、蓝＝待查），
  * 「读到一半发现这条其实是待查」是个真实的动作。
  *
- * ⚠️ **只管卡片里面**。往哪儿贴、贴不下怎么翻到上面去，两边各有各的算法
- * （`贴住` / `贴着`，一个量的是正文栏、一个还要处理 iframe），那部分不共用。
+ * 选区由宿主换算到正文坐标；卡片实际大小由共享的贴住函数测量。
  */
 import { useEffect, useRef, useState } from 'react';
 import { type HighlightColor } from '../core/highlight-data.ts';
 import { 实色, use划线色板 } from './highlight-view.ts';
+
+// 坐标由各阅读器换算；展开编辑器、换行或窗口变窄后按卡片的实际尺寸重新避让。
+export function 贴住(el: HTMLDivElement | null) {
+  const main = el?.parentElement;
+  if (!el || !main) return;
+  const body = main.querySelector('.reader-body') ?? main;
+  const place = () => {
+    const box = main.getBoundingClientRect();
+    const view = body.getBoundingClientRect();
+    const top = Math.max(0, view.top - box.top) + 8;
+    const bottom = Math.min(box.height, view.bottom - box.top) - 8;
+    const target = el.dataset.noteTarget && body.querySelector('mark[data-note-id="' + el.dataset.noteTarget + '"]');
+    const rect = target ? target.getBoundingClientRect() : null;
+    const below = rect ? rect.bottom - box.top + 6 : Number(el.dataset.anchorBottom);
+    const above = (rect ? rect.top - box.top : Number(el.dataset.anchorTop)) - 7;
+    const height = el.offsetHeight;
+    const y = below + height <= bottom || bottom - below >= above - top ? below : above - height;
+    el.style.top = Math.max(top, Math.min(y, bottom - height)) + 'px';
+    el.style.left = Math.max(8, Math.min(rect ? rect.left - box.left : Number(el.dataset.anchorLeft), box.width - el.offsetWidth - 8)) + 'px';
+  };
+  place();
+  const observer = new ResizeObserver(place);
+  observer.observe(el);
+  observer.observe(body);
+  return () => observer.disconnect();
+}
+
+// 只在本次阅读会话中沿用上次用色。已停用的颜色不再作为默认值。
+let lastColor: string | undefined;
+
+// 卡片已关闭，无法在原输入框里显示失败信息。保留可复制的原文供恢复。
+async function saveDraft(text: string, write: () => Promise<void> | void) {
+  try { await write(); }
+  catch (e) { window.alert('笔记未保存，' + (e as Error).message + '\n\n' + text); }
+}
 
 interface Props {
   /** 当前这条划线的笔记。null / 空串都算「还没写」 */
@@ -46,6 +80,15 @@ interface Props {
 export function NoteCard({ 笔记, 颜色, 存笔记, 改颜色, 删掉, 关闭, 额外 }: Props) {
   const 色板 = use划线色板();
   const 取色 = 色板.filter((swatch) => !swatch.archived);
+  const [saving, setSaving] = useState(false);
+  const [changing, setChanging] = useState(false);
+  const [error, setError] = useState('');
+  const edit = () => {
+    写的.current = { 草稿: 笔记 ?? '', 原: 笔记 ?? '', 存: 存笔记 };
+    set草稿(笔记 ?? '');
+    setError('');
+    set写着(true);
+  };
   const [删除中, set删除中] = useState(false);
   const [删除错误, set删除错误] = useState('');
   const [写着, set写着] = useState(false);
@@ -71,7 +114,7 @@ export function NoteCard({ 笔记, 颜色, 存笔记, 改颜色, 删掉, 关闭,
     const w = 写的.current;
     if (!w) return;
     写的.current = null;
-    if (w.草稿.trim() !== w.原.trim()) void w.存(w.草稿.trim());
+    if (w.草稿.trim() !== w.原.trim()) void saveDraft(w.草稿, () => w.存(w.草稿.trim()));
   };
 
   /*
@@ -103,9 +146,12 @@ export function NoteCard({ 笔记, 颜色, 存笔记, 改颜色, 删掉, 关闭,
     存没存的();
     set写着(false);
     set草稿(笔记 ?? '');
-  }, [笔记, 颜色]);
+  }, [笔记]);
 
   const 存 = () => void (async () => {
+    if (saving) return;
+    setSaving(true);
+    setError('');
     const 词 = 草稿.trim();
     const 认领 = 写的.current;
     /*
@@ -121,7 +167,10 @@ export function NoteCard({ 笔记, 颜色, 存笔记, 改颜色, 删掉, 关闭,
       await 存笔记(词);
     } catch (e) {
       写的.current = 认领;
-      throw e;
+      setError('笔记未保存，' + (e as Error).message);
+      return;
+    } finally {
+      setSaving(false);
     }
     set写着(false);
   })();
@@ -147,26 +196,34 @@ export function NoteCard({ 笔记, 颜色, 存笔记, 改颜色, 删掉, 关闭,
         </span>
         {/* **换颜色：颜色是这条划线的分类，读到一半改主意是常事。**
             色块上写的是用户自己定的用途（黄＝好句、蓝＝待查），不是「黄绿蓝粉」 */}
-        {!写着 && (
-          <div className="row" style={{ gap: '.3rem', flexWrap: 'wrap', alignItems: 'center' }}>
-            {取色.map(({ id: c, name, hex }) => (
-              <button
-                key={c}
-                className="hl-dot"
-                aria-label={'换成「' + name + '」'}
-                aria-pressed={颜色 === c}
-                title={name}
-                style={{
-                  background: hex,
-                  width: '1.25rem',
-                  height: '1.25rem',
-                }}
-                onClick={() => void 改颜色(c)}
-              />
-            ))}
-          </div>
-        )}
+        <div className="row" style={{ gap: '.3rem', flexWrap: 'wrap', alignItems: 'center' }}>
+          {取色.map(({ id: c, name, hex }) => (
+            <button
+              key={c}
+              className="hl-dot"
+              aria-label={'换成「' + name + '」'}
+              aria-pressed={颜色 === c}
+              title={name}
+              style={{
+                background: hex,
+                width: '1.25rem',
+                height: '1.25rem',
+              }}
+              onMouseDown={e => { if (写着) e.preventDefault(); }}
+              disabled={changing || saving}
+              onClick={async () => {
+                if (c === 颜色) return;
+                setChanging(true);
+                setError('');
+                try { await 改颜色(c); lastColor = c; }
+                catch (e) { setError('换色失败，' + (e as Error).message); }
+                finally { setChanging(false); }
+              }}
+            />
+          ))}
+        </div>
       </div>
+      {error && <div role="alert" className="danger">{error}</div>}
 
       {写着 ? (
         <div className="note-editor-wrap">
@@ -174,6 +231,7 @@ export function NoteCard({ 笔记, 颜色, 存笔记, 改颜色, 删掉, 关闭,
             className="note-editor"
             rows={2}
             autoFocus
+            disabled={saving}
             value={草稿}
             placeholder="记一句：为什么划这里（Shift+Enter 换行）"
             aria-label="给这条划线写笔记"
@@ -204,7 +262,9 @@ export function NoteCard({ 笔记, 颜色, 存笔记, 改颜色, 删掉, 关闭,
             }}
           />
           <div className="note-editor-actions">
+            <span className="muted">Enter 保存 · Shift+Enter 换行</span>
             <button
+              disabled={saving}
               className="quiet mini"
               onClick={() => {
                 写的.current = null;
@@ -214,23 +274,17 @@ export function NoteCard({ 笔记, 颜色, 存笔记, 改颜色, 删掉, 关闭,
             >
               取消
             </button>
-            <button className="primary mini" onClick={存}>存</button>
+            <button className="primary mini" disabled={saving} onClick={存}>{saving ? '保存中…' : '保存'}</button>
           </div>
         </div>
       ) : (
-        <p className={`note-say${笔记?.trim() ? '' : ' muted'}`}>
-          {笔记?.trim() || '这条划线还没写笔记。'}
-        </p>
+        笔记?.trim() && <button className="note-say" onClick={edit} title="点击修改笔记">{笔记.trim()}</button>
       )}
 
       {!写着 && (
         <div className="note-keys">
           <button className="quiet" onClick={关闭}>关闭</button>
-          <button className="mini" onClick={() => {
-            写的.current = { 草稿: 笔记 ?? '', 原: 笔记 ?? '', 存:存笔记 };
-            set草稿(笔记 ?? '');
-            set写着(true);
-          }}>
+          <button className="mini primary" onClick={edit}>
             {笔记?.trim() ? '改笔记' : '写笔记'}
           </button>
           {/* 笔记就印在这个按钮上面那一行，用户看着它按的——所以这一路带 confirmed。
@@ -254,7 +308,7 @@ export function NoteCard({ 笔记, 颜色, 存笔记, 改颜色, 删掉, 关闭,
 
 interface HighlightPickProps {
   摘录: string;
-  存划线: (color: HighlightColor, note?: string) => Promise<void> | void;
+  存划线: (color: HighlightColor, note?: string, closing?: boolean) => Promise<void> | void;
   取消: () => void;
   写笔记状态变化?: (writing: boolean) => void;
 }
@@ -268,10 +322,35 @@ export function HighlightPickCard({ 摘录, 存划线, 取消, 写笔记状态�
   const 取色 = 色板.filter((swatch) => !swatch.archived);
   const [写着, set写着] = useState(false);
   const [草稿, set草稿] = useState('');
-  const [偏好颜色, set选色] = useState<HighlightColor | null>(null);
+  const [偏好颜色, set选色] = useState(lastColor);
   const 选色 = 取色.find(({ id }) => id === 偏好颜色)?.id ?? 取色[0]?.id;
 
 
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const draft = useRef<{ text: string; color: string; save: HighlightPickProps['存划线'] } | null>(null);
+  draft.current = 写着 && 选色 && 草稿.trim() && !saving ? { text: 草稿.trim(), color: 选色, save: 存划线 } : null;
+  useEffect(() => () => {
+    const pending = draft.current;
+    if (pending) void saveDraft(pending.text, async () => {
+      await pending.save(pending.color, pending.text, true);
+      lastColor = pending.color;
+    });
+  }, []);
+  const save = async (color: string, note?: string) => {
+    if (saving) return;
+    draft.current = null;
+    setSaving(true);
+    setError('');
+    try {
+      await 存划线(color, note);
+      lastColor = color;
+    } catch (e) {
+      setError('划线未保存，' + (e as Error).message);
+      setSaving(false);
+    }
+  };
+  const cancel = () => { draft.current = null; 取消(); };
   const 通知 = useRef(写笔记状态变化);
   通知.current = 写笔记状态变化;
   useEffect(() => { 通知.current?.(写着); }, [写着]);
@@ -279,71 +358,50 @@ export function HighlightPickCard({ 摘录, 存划线, 取消, 写笔记状态�
 
   return (
     <>
-      <div className="note-pick-excerpt muted">「{摘录}」</div>
-      {!写着 ? (
-        <div className="note-pick-bar">
-          <span className="note-pick-label">{取色.length ? '划线' : '在「书签划线」里添加颜色后即可划线。'}</span>
-          {取色.map(({ id: c, name, hex }) => (
-            <button
-              key={c}
-              className="hl-dot"
-              aria-label={'用「' + name + '」划线'}
-              title={name}
-              style={{ background: hex }}
-              onClick={() => void 存划线(c)}
-            />
-          ))}
-          {取色.length > 0 && <button className="mini" onClick={() => set写着(true)}>划线并写笔记</button>}
-          <button className="quiet" onClick={取消}>取消</button>
-        </div>
-      ) : (
-        <>
-          <div className="note-pick-colors">
-            <span className="muted note-pick-label">颜色</span>
-            {取色.map(({ id: c, name, hex }) => (
-              <button
-                key={c}
-                className="hl-dot"
-                aria-label={'选「' + name + '」'}
-                aria-pressed={选色 === c}
-                title={name}
-                style={{ background: hex, width: '1.25rem', height: '1.25rem' }}
-                onClick={() => set选色(c)}
-              />
-            ))}
-          </div>
-          <textarea
-            className="note-editor"
-            rows={2}
-            autoFocus
-            value={草稿}
-            onChange={(e) => set草稿(e.target.value)}
-            placeholder="记一句：为什么划这里（Shift+Enter 换行）"
-            aria-label="给这段划线写笔记"
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return;
-              if (e.key === 'Escape') {
-                e.preventDefault();
-                e.stopPropagation();
-                set写着(false);
-                set草稿('');
-                return;
-              }
-              if (e.key !== 'Enter' || e.shiftKey) return;
+      {error && <div role="alert" className="danger">{error}</div>}
+      <div className="note-pick-bar">
+        {!写着 && 选色 && <button className="mini quick-mark" disabled={saving}
+          title={'用「' + 取色.find(c => c.id === 选色)?.name + '」划线'}
+          onClick={() => void save(选色)}>划线</button>}
+        {!取色.length && <span className="note-pick-label">在「书签划线」里添加颜色后即可划线。</span>}
+        {取色.map(({ id: c, name, hex }) => (
+          <button key={c} className="hl-dot" disabled={saving}
+            aria-label={写着 ? '选「' + name + '」' : '用「' + name + '」划线'}
+            onMouseDown={e => { if (写着) e.preventDefault(); }}
+            aria-pressed={选色 === c} title={name} style={{ background: hex }}
+            onClick={() => 写着 ? set选色(c) : void save(c)} />
+        ))}
+        {!写着 && <>
+          {选色 && <button className="mini primary" title="划线并写笔记" disabled={saving} onClick={() => set写着(true)}>写笔记</button>}
+          <button className="quiet mini" disabled={saving} onClick={cancel}>取消</button>
+        </>}
+      </div>
+      {写着 && <>
+        <div className="note-pick-excerpt muted" title={摘录}>「{摘录}」</div>
+        <textarea className="note-editor" rows={3} autoFocus disabled={saving} value={草稿}
+          onChange={e => set草稿(e.target.value)}
+          placeholder="写下你的想法，Shift+Enter 换行"
+          aria-label="给这段划线写笔记"
+          onKeyDown={e => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === 'Escape') {
               e.preventDefault();
-              if (!选色 || !草稿.trim()) return;
-              void 存划线(选色, 草稿);
-            }}
-          />
-          <div className="note-keys">
-            <button className="quiet" onClick={() => { set写着(false); set草稿(''); }}>不写笔记</button>
-            <button className="quiet" onClick={取消}>取消</button>
-            <button className="primary" disabled={!选色 || !草稿.trim()} onClick={() => { if (选色) void 存划线(选色, 草稿); }} title="先写一句笔记">
-              记下来
-            </button>
-          </div>
-        </>
-      )}
+              e.stopPropagation();
+              set写着(false);
+              set草稿('');
+            } else if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              if (选色 && 草稿.trim()) void save(选色, 草稿);
+            }
+          }} />
+        <div className="note-keys">
+          <span className="muted">收起时自动保存</span>
+          <button className="quiet mini" disabled={saving} onClick={() => { set写着(false); set草稿(''); }}>不写笔记</button>
+          <button className="quiet mini" disabled={saving} onClick={cancel}>取消</button>
+          <button className="primary mini" disabled={saving || !选色 || !草稿.trim()}
+            onClick={() => { if (选色) void save(选色, 草稿); }}>保存</button>
+        </div>
+      </>}
     </>
   );
 }

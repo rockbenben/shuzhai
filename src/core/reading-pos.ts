@@ -40,23 +40,28 @@ export const DROP_CLEAR_PX = 400;
 /**
  * 视口顶上那一段的字符偏移。
  *
- * `paras` 要按版面顺序给（DOM 顺序天然就是），`pos` 是这一段在**当前模式下的
- * 位置度量**：滚动模式是「距容器顶多少像素」，翻页模式是「它在第几页」。
- * 两种模式的判据其实是同一条——**取还在当前位置之前（含）的最后一段**——
- * 所以这里只有一份。
+ * 按 DOM 顺序取起点未超过 cutoff 的最后一段。滚动时还用真实视口顶边排除段间空白上方的段落。
  *
  * ⚠️ **一段都不符合时给 0，不是给 -1 或者抛。** 那说明视口停在第一段上面
  * （章标题那一片），从头算是对的；而返回一个「没有」会让调用方
  * 要么写进库一个 null（`numOpt` 那轮的坑），要么整段不存。
  */
-export function anchorOffset(paras: Array<{ offset: number; pos: number }>, cutoff: number): number {
+export function anchorOffset(
+  paras: Array<{ offset: number; pos: number; bottom?: number }>,
+  cutoff: number,
+  viewportTop?: number,
+): number {
   // 块内还包含图文混排的嵌套锚点，按 DOM 顺序遇到第一个越界位置即停。
-  let offset = 0;
+  let previous: typeof paras[number] | undefined;
   for (const p of paras) {
-    if (p.pos > cutoff) break;
-    offset = p.offset;
+    if (p.pos > cutoff) {
+      // 顶边落在段距内时，上一段完全不可见才前进。不能拿带容差的 cutoff 代替视口顶边。
+      if (viewportTop !== undefined && previous?.bottom !== undefined && previous.bottom <= viewportTop) return p.offset;
+      break;
+    }
+    previous = p;
   }
-  return offset;
+  return previous?.offset ?? 0;
 }
 
 /** 对按位置升序排列的段落或正文块按需取值。同一页有多个起点时取最后一个。 */
@@ -103,7 +108,7 @@ export function atEndPaging(page: number, pages: number): boolean {
  *    `!chapter`，**监听整个不下来**——从此进度不再记、下一章也再也不接，
  *    底栏显示「第 1 / … 章」。屏幕上看着还好好的，什么都报不出来。
  *
- * 第 2 条的代价是窗口可能多挂一章。`MAX_WINDOW` 是安全绳而不是策略，值得。
+ * 视口保护优先于章数和段数限制，因此允许暂时超过预算。
  */
 export function 该卸几章(
   arts: Array<{ idx: number; top: number; height: number }>,
@@ -143,3 +148,13 @@ export function 点到哪边(x: number, w: number): -1 | 0 | 1 {
   return 0;
 }
 
+
+/** 短章按章数保留，连续长章还要限制已铺段落。最终卸载仍由「该卸几章」保护当前视口。 */
+export function 超出窗口(段数: number[]): number {
+  let remaining = 2400;
+  for (let i = 段数.length - 1; i >= 0; i--) {
+    remaining -= 段数[i];
+    if (remaining < 0 || 段数.length - i > 12) return i + 1;
+  }
+  return 0;
+}

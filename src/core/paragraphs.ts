@@ -49,7 +49,7 @@ export interface Piece {
  * 顺序数**：标题排第 1（阅读器把章节名画成一个独立的 `<h2>`，搜的时候那一行
  * 同样被数进去了），之后是各段。
  *
- * @returns 要滚到的**段落偏移**（直接喂 `pendingScroll`，和划线的 `char_offset`
+ * @returns 段或图后文字的起点 offset 和段内位置 within（直接喂 `pendingScroll`，和划线的 `char_offset`
  *   同一个口径）；落在标题上给 `0`＝章首；数不到给 `null`。
  *
  * ⚠️ **数不到必须 `null`，不许夹到第一段或者猜一处。** 数不到就是两边那两份文本
@@ -57,20 +57,23 @@ export interface Piece {
  * 「今天的样子」，而随便落一处是**新添的、看不见的**错——同 `highlight.reanchor`
  * 那句「猜错了是把笔记贴到另一句话上，比画不出来难看得多而且看不出来」。
  */
-export function 第n处(标题: string, paras: Paragraph[], 词: string, 第几: number): number | null {
+export function 第n处(标题: string, paras: Paragraph[], 词: string, 第几: number): { offset: number; within: number; heading: boolean } | null {
   if (!词 || 第几 < 1) return null;
   let 数 = 0;
   /** 数一遍这一段里有几处；数到目标那处就停 */
-  const 过 = (文: string): boolean => {
+  const 过 = (文: string): number => {
     for (let at = 文.indexOf(词); at >= 0; at = 文.indexOf(词, at + 词.length)) {
-      if (++数 === 第几) return true;
+      if (++数 === 第几) return at;
     }
-    return false;
+    return -1;
   };
-  if (过(标题)) return 0;
+  const heading = 过(标题);
+  if (heading >= 0) return { offset: 0, within: heading, heading: true };
   for (const p of paras) {
     for (const segment of splitImages(p.text).segments) {
-      if (segment.kind === 'text' && 过(segment.text)) return p.offset + segment.offset;
+      if (segment.kind !== 'text') continue;
+      const within = 过(segment.text);
+      if (within >= 0) return { offset: p.offset + segment.offset, within, heading: false };
     }
   }
   return null;

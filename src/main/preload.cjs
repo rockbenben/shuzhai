@@ -26,10 +26,9 @@ contextBridge.exposeInMainWorld('novel', {
   },
 
   /**
-   * 改完任何「要主进程重新应用一次」的设置都叫这一声：排程、文件监听、老板键
-   * 都在那一条 handler 里一起重做。渲染进程只记这一个动作，不记「哪栏配哪条」。
+   * 不传值时刷新排程和文件监听；传入老板键时先注册再保存。
    */
-  applyLiveSettings: () => ipcRenderer.invoke('applyLiveSettings'),
+  applyLiveSettings: (bossKey) => ipcRenderer.invoke('applyLiveSettings', bossKey),
 
   /**
    * 扫描进度（`scan-progress`），结束时用 null 收起进度。进度更新必须限流，

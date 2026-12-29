@@ -1,3 +1,5 @@
+import { useReaderTap } from './reader-tap.ts';
+import { ScrollDock, useAutoScroll } from './AutoScroll.tsx';
 import type { OriginalLocation } from '../core/open.ts';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ICO } from './icons.tsx';
@@ -6,13 +8,13 @@ import { useAnchored, use浮层焦点 } from './anchor.ts';
 import { ReadSettingsPanel } from './ReadSettings.tsx';
 import { TtsLayer, useSleepTimer } from './TtsLayer.tsx';
 import { 底色, 实色, use划线色板 } from './highlight-view.ts';
-import { HighlightPickCard, NoteCard } from './NoteCard.tsx';
+import { HighlightPickCard, NoteCard, 贴住 } from './NoteCard.tsx';
 import type { HighlightColor } from '../core/highlight-data.ts';
 /* ⚠️ **引 core 那一份，别手抄。** 这儿原来是个只有两列的 `Bookmark`，
    而 `bookmark.list` 返回的是整行——`dup-decls.mjs` 当场报
    「同一个 rpc 两种返回类型」（查看器那半也要用它，两份必然分叉） */
 import type { Bookmark } from '../core/status.ts';
-import { anchorIndex, anchorOffset, atEndScrolling, atEndPaging, 点到哪边, 该卸几章, ANCHOR_SLACK_PX } from '../core/reading-pos.ts';
+import { anchorIndex, anchorOffset, atEndScrolling, atEndPaging, 超出窗口, 该卸几章, ANCHOR_SLACK_PX } from '../core/reading-pos.ts';
 import type { Detail } from './BookEditor.tsx';
 import type { FontFile } from './Settings.tsx';
 import { rpc } from './rpc.ts';
@@ -23,10 +25,9 @@ import type { ChapterText } from '../core/reader.ts';
 import type { RefreshFileResult } from '../core/scan.ts';
 import {
   applySettings, applyFontFaces, loadSettings, saveSettings, loadKeys, actionFor, keyLabel,
-  type ReadSettings, type Action, 滚动方式 } from './settings.ts';
+  isNightTheme, type ReadSettings, type Action, 滚动方式 } from './settings.ts';
 import { FindInBook, type Hit } from './FindInBook.tsx';
-import { TtsPanel } from './TtsPanel.tsx';
-import { ImmersiveExit, ImmersiveToggle, NightToggle, ReaderPager, ResumeFromLookup, TocHead, TtsEnginesModal, 阅读键交给控件 } from './ReaderChrome.tsx';
+import { useImmersiveSettings, ReaderActions, type RailPanel, ImmersiveToggle, NightToggle, ReaderPager, ResumeFromLookup, TocHead, TocLabel, tocKeys, useTocSearch, TtsEnginesModal, 阅读键交给控件 } from './ReaderChrome.tsx';
 import { HighlightsPanel } from './HighlightsPanel.tsx';
 import { splitParagraphs, sliceByMarks, speakingParagraph, splitImages, 第n处, type Mark } from '../core/paragraphs.ts';
 import { 是机械分段 } from '../core/labels.ts';
@@ -58,6 +59,7 @@ interface Props {
   /** App 层弹窗（编辑 / 在线地址 / 改名…）压在阅读器上时为 true：键盘全让给弹窗，
       别在背后翻页或退出（Esc 关弹窗由 App 那条 window 监听管） */
   modalOpen?: boolean;
+  exitLabel: string;
   onExit: () => void;
 }
 
@@ -90,26 +92,47 @@ function scrollTargetTop(box: HTMLElement, target: HTMLElement, lineTop?: number
 
 function topChapter(box: HTMLElement): HTMLElement | null {
   const articles = [...box.querySelectorAll<HTMLElement>('article[data-chapter]')];
-  return articles.findLast((art) => art.offsetTop - box.offsetTop <= box.scrollTop + ANCHOR_SLACK_PX)
-    ?? articles[0] ?? null;
+  const index = Math.max(0, articles.findLastIndex(art => art.offsetTop - box.offsetTop <= box.scrollTop + ANCHOR_SLACK_PX));
+  const current = articles[index];
+  const next = articles[index + 1];
+  if (!next) return current ?? null;
+
+  // 两章之间还有纸张内边距和章距。最后一段完全离开视口后，锚点应落在下一章标题。
+  // 先看块外框，避免每帧强制排版长章末尾尚未显示的段落。
+  const edge = box.getBoundingClientRect().top + box.clientTop;
+  const block = current.lastElementChild;
+  if (block?.classList.contains('reader-block') && block.getBoundingClientRect().top <= edge) {
+    const last = block.lastElementChild;
+    if (last && last.getBoundingClientRect().bottom <= edge) {
+      const heading = next.firstElementChild;
+      if (heading && heading.getBoundingClientRect().top < edge + box.clientHeight) return next;
+    }
+  }
+  return current;
 }
 
-function visibleOffset(article: HTMLElement, cutoff: number, stride?: number): number {
+function visibleOffset(article: HTMLElement, cutoff: number, viewportTop: number): number {
   const blocks = article.querySelectorAll<HTMLElement>('.reader-block');
   // 滚动档只量块的外框。读取屏外子元素的几何信息会迫使 Chromium 排版整章。
-  const position = (el: HTMLElement) => stride ? Math.floor(el.offsetLeft / stride) : el.getBoundingClientRect().top;
-  const index = anchorIndex(blocks.length, cutoff, i =>
-    position(stride ? blocks[i].firstElementChild as HTMLElement : blocks[i]));
+  const position = (el: HTMLElement) => el.getBoundingClientRect().top;
+  const index = anchorIndex(blocks.length, cutoff, i => position(blocks[i]));
   if (index < 0) return 0;
   const anchors = blocks[index].querySelectorAll<HTMLElement>('[data-offset]');
-  return anchorOffset(Array.from(anchors, el => ({
-    offset: Number(el.dataset.offset),
-    pos: position(el),
-  })), cutoff);
+  const rows = Array.from(anchors, el => {
+    const rect = el.getBoundingClientRect();
+    // 混排段落的末尾可能还有图，不能按文字片段的底边跳过它。
+    const bottom = el.tagName === 'P' ? rect.bottom : el.closest('p')?.getBoundingClientRect().bottom;
+    return { offset: Number(el.dataset.offset), pos: rect.top, bottom };
+  });
+  // 段距也可能恰好在块边界。只取下一块首段的偏移，不强制排版其内容。
+  const next = blocks[index + 1]?.firstElementChild as HTMLElement | undefined;
+  if (next?.dataset.offset) rows.push({ offset: Number(next.dataset.offset), pos: Infinity, bottom: undefined });
+  return anchorOffset(rows, cutoff, viewportTop);
 }
 
 function scrollCharacterOffset(box: HTMLElement, article: HTMLElement, inset = 0): number {
-  return visibleOffset(article, box.getBoundingClientRect().top + box.clientTop + inset + ANCHOR_SLACK_PX);
+  const top = box.getBoundingClientRect().top + box.clientTop;
+  return visibleOffset(article, top + inset + ANCHOR_SLACK_PX, top);
 }
 
 // 量一列宽加列间隙，避免把滚动容器的 padding 算进每次翻页的位移。
@@ -128,10 +151,6 @@ function positionPage(article: HTMLElement, page: number, stride: number, animat
   }
 }
 
-function pageCharacterOffset(article: HTMLElement, page: number): number {
-  return visibleOffset(article, page, pageStride(article));
-}
-
 function pageAtTextOffset(article: HTMLElement, target: HTMLElement, offset: number, stride: number): number {
   const within = offset - Number(target.dataset.offset);
   const rect = within > 0 && !target.querySelector('[data-offset]')
@@ -143,9 +162,10 @@ function pageAtTextOffset(article: HTMLElement, target: HTMLElement, offset: num
 function pageStartOffset(article: HTMLElement, page: number): number {
   if (page === 0) return 0;
   const stride = pageStride(article);
-  const anchors = [...article.querySelectorAll<HTMLElement>('[data-offset]')];
-  const target = anchors.find((el) => Math.floor(el.offsetLeft / stride) === page)
-    ?? anchors.findLast((el) => Math.floor(el.offsetLeft / stride) < page);
+  const anchors = article.querySelectorAll<HTMLElement>('[data-offset]');
+  const previous = anchorIndex(anchors.length, page - 1, i => Math.floor(anchors[i].offsetLeft / stride));
+  const first = anchors[previous + 1];
+  const target = first && Math.floor(first.offsetLeft / stride) === page ? first : anchors[previous];
   if (!target) return 0;
   const offset = Number(target.dataset.offset);
   if (Math.floor(target.offsetLeft / stride) === page || target.querySelector('[data-offset]')) return offset;
@@ -163,17 +183,28 @@ function pageStartOffset(article: HTMLElement, page: number): number {
 
 function settleScrollTarget(
   box: HTMLElement, article: HTMLElement, target: HTMLElement, offset: number,
-  onRelease: () => void, onAlign: (position: number) => void,
+  onRelease: () => void, onAlign: (position: number) => void, restoreInset?: number,
 ): () => void {
   const align = () => {
     const within = offset - Number(target.dataset.offset);
     const lineTop = within > 0 ? 造Range(target, within, 1)?.getClientRects()[0]?.top : undefined;
-    const top = scrollTargetTop(box, target, lineTop);
+    // 同一行的字形框比行框略低，首行继续按段顶对齐。
+    const rect = target.getBoundingClientRect();
+    const firstLine = lineTop !== undefined && lineTop - rect.top < parseFloat(getComputedStyle(target).lineHeight);
+    const top = restoreInset !== undefined
+      ? rect.top - box.getBoundingClientRect().top + box.scrollTop - restoreInset
+      : scrollTargetTop(box, target, firstLine ? undefined : lineTop);
     if (Math.abs(box.scrollTop - top) >= 1) box.scrollTop = top;
     onAlign(box.scrollTop);
   };
   const observer = new ResizeObserver(align);
+  // 章末首次复位会受当前滚动上限约束。接上下一章只会增加容器的滚动范围，原章尺寸可能不变。
+  const appended = new MutationObserver(() => {
+    if (box.contains(target)) align();
+  });
+  if (box.classList.contains('flow-mode')) appended.observe(box, { childList: true });
   const release = () => {
+    appended.disconnect();
     observer.disconnect();
     clearTimeout(timeout);
     window.removeEventListener('pointerdown', release, true);
@@ -192,18 +223,9 @@ function settleScrollTarget(
 }
 
 /** 一批铺多少段。够铺满几屏，又不至于卡顿——实测这个量级建节点在 20ms 内 */
-/**
- * 无限下滑同时挂几章。**这是个滑动窗口，不是上限**：接满了就从视野上方卸掉几章
- * （见 `该卸几章`），所以往下读多远都行。
- *
- * 12 是按真实量级挑的：全库 658 万章，每章中位数 **6378 字节**，
- * 21px / 每行 53 字下大约 3 屏——12 章≈36 屏，往回滚的余量够到看不出边界，
- * 而 DOM 里同时也就一千来个 `<p>`（还都带 `content-visibility: auto`）。
- */
-const MAX_WINDOW = 12;
-
 const PARA_BATCH = 600;
 const FLOW_PREFETCH_PX = 1200;
+const PARA_PREFETCH_PX = 800;
 
 // 划线那四种颜色只此一份，见 `highlight-view.ts`
 
@@ -255,8 +277,13 @@ const ParagraphBlock = memo(function ParagraphBlock({ f, from, to, mine, speakin
             piece.mark ? (
               <mark
                 key={i}
+                data-note-id={piece.mark.id}
                 title="点一下：看笔记、写笔记、换颜色或删掉"
-                onClick={(e) => 摆笔记(piece.mark!, f.idx, e.currentTarget)}
+                onClick={(e) => {
+                  if (!window.getSelection()?.isCollapsed) return;
+                  e.stopPropagation();
+                  摆笔记(piece.mark!, f.idx, e.currentTarget);
+                }}
                 style={{
                   background: 底色(piece.mark.color, 色板),
                   color: 'inherit',
@@ -329,7 +356,32 @@ const ParagraphBlock = memo(function ParagraphBlock({ f, from, to, mine, speakin
   );
 });
 
-export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOpenBook, onEdit, onChapters, modalOpen = false, onExit }: Props) {
+// 只在真正写入时测量段落。连续滚动不能无限推迟存档，停下时仍要补存最后的位置。
+function progressQueue() {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let deadline = 0;
+  let pending: (() => void) | undefined;
+  const cancel = () => {
+    clearTimeout(timer);
+    pending = undefined;
+  };
+  const flush = () => {
+    const save = pending;
+    cancel();
+    save?.();
+  };
+  const schedule = (save: () => void, delay: number) => {
+    const now = performance.now();
+    if (!pending) deadline = now + 3000;
+    pending = save;
+    clearTimeout(timer);
+    if (now >= deadline) flush();
+    else timer = setTimeout(flush, Math.min(delay, deadline - now));
+  };
+  return { schedule, flush, cancel };
+}
+
+export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOpenBook, onEdit, onChapters, modalOpen = false, exitLabel, onExit: leave }: Props) {
   const 色板 = use划线色板();
   /** 「试着重新对上」跑着没有 / 跑完说了什么。**结果要照实说三个数**，见那个按钮 */
   const [正在对, set正在对] = useState(false);
@@ -337,10 +389,15 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
   const [查阅中, set查阅中] = useState(!!location);
   const 查阅 = useRef(查阅中);
   const 初次定位 = useRef(location);
-  const 查阅落点 = useRef<{ idx: number; offset: number; position: number; mode: ReadSettings['mode'] } | null>(null);
+  const 定位落点 = useRef<{ idx: number; offset: number; position: number; mode: ReadSettings['mode'] } | null>(null);
+  const progress = useMemo(progressQueue, [bookId]);
   const 存进度 = useCallback((chapterIdx: number, charOffset: number, atEnd?: boolean) => {
     if (查阅.current) return;
-    return rpc<{ finished: boolean }>('reading.save', { bookId, chapterIdx, charOffset, atEnd });
+    return rpc<{ finished: boolean }>('reading.save', { bookId, chapterIdx, charOffset, atEnd })
+      .catch((e: Error) => {
+        setNotice('阅读进度保存失败：' + e.message);
+        return { finished: false };
+      });
   }, [bookId]);
   const [settings, setSettings] = useState<ReadSettings>(loadSettings);
   const [toc, setToc] = useState<TocEntry[]>([]);
@@ -363,13 +420,13 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
   /** 后面还有没有章可以接上来——哨兵和自动滚都要问它 */
   const tail = chapters[chapters.length - 1];
   const hasNext = !!tail && tail.idx + 1 < tail.total;
-  const [tocFilter, setTocFilter] = useState('');
   /**
    * 这本书的书签。**要拿来判断「当前这章加过没有」**，所以整本都要，不是只记一个 flag。
    * **别叫 marks**——那个名字这个文件里已经被划线占着了（`core/paragraphs.ts` 的 `Mark`）。
    */
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [convert, setConvert] = useState('off');
+  const match = useRef<{ idx: number; offset: number; within: number; heading: boolean; length: number } | null>(null);
   const [finding, setFinding] = useState(false);
   const [showHl, setShowHl] = useState(false);
   /** 设置浮层：排版类的东西设一次就不动，不该常驻在视野里占位置 */
@@ -401,8 +458,6 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
   const curTocRef = useCallback((el: HTMLButtonElement | null) => {
     el?.scrollIntoView({ block: 'center' });
   }, []);
-  /** 底部拖动条拖到哪了。**拖动中只改这个数字，松手才真的跳章** */
-  const [dragIdx, setDragIdx] = useState<number | null>(null);
   /** 目录往前那一端的哨兵，见下面的 IntersectionObserver */
   const tocBack = useRef<HTMLButtonElement>(null);
   /*
@@ -413,12 +468,16 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
    * （窄窗口下它只留 18 字一行）。改成浮层之后宽窄都不用分了。
    */
   const [tocOpen, setTocOpen] = useState(false);
-  const [纯净, set纯净] = useState(false);
+  const [工具层, set工具层] = useState<RailPanel | null>(null);
+  const [immersion, setImmersion] = useImmersiveSettings();
+  const 纯净 = immersion.active;
   /* 目录是钉在正文栏上的抽屉、不贴着按钮开，所以它不走 `useAnchored`——
      但「开了焦点进去、关了还给那个键」这条对它一样成立，单独接一下 */
   const 目录键 = useRef<HTMLButtonElement>(null);
   const 目录层 = useRef<HTMLElement>(null);
   use浮层焦点(tocOpen, 目录键, 目录层);
+  const search = useTocSearch(bookId, tocOpen);
+  const tocFilter = search.filter.trim().toLowerCase();
   /**
    * 「屏幕上有浮层吗？有就收掉」。**返回值是「收了没有」。**
    *
@@ -428,18 +487,18 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
    * ref 在事件发生时才读，那时候早就赋好了。
    */
   const 收浮层 = useRef<() => boolean>(() => false);
-  const [scrolling, setScrolling] = useState(false);
   const [page, setPage] = useState(0);
   const [pages, setPages] = useState(1);
-  const 纯净锚点 = useRef<{ chapter: ReaderChapter; offset: number; page: number | null }>(null);
-  const [回跳起点, set回跳起点] = useState<{ bookId: number; idx: number; offset: number; target: string } | null>(null);
+  const 分页锚点 = useRef<{ chapter: ReaderChapter; offset: number; page: number | null }>(null);
+  const [回跳起点, set回跳起点] = useState<{ bookId: number; idx: number; offset: number; target: string; inset?: number } | null>(null);
+  const returnInset = useRef<number | undefined>(undefined);
   useEffect(() => { set回跳起点(null); }, [bookId]);
   /** 划线按章存。**无限下滑时屏幕上不止一章**，一个数组装不下——
    *  而滚过去的那几章上的划线不该凭空消失 */
   const [marks, setMarks] = useState<Record<number, Mark[]>>({});
   const marksRequests = useRef(new Map<number, symbol>());
   /** 进这本书时要恢复到的章内位置。**只用一次**，之后自己翻章都从头看 */
-  const restoreTo = useRef<number | null>(startOffset ?? null);
+  const restoreTo = useRef<number | 'end' | null>(startOffset ?? null);
   /** 翻页模式下「上一页」翻出了章首：新章要落在**最后一页**。页数得量完才知道，
    *  所以这个意图用 ref 带到下面量页数那个 effect 里去兑现 */
   const toLastPage = useRef(false);
@@ -451,6 +510,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
    * 上数出来（`第n处`），而换章时目标章可能还在加载。
    * 所以先记下计划，等目标章进窗口后再定位。
    */
+  useEffect(() => () => { CSS.highlights.delete('reader-match'); }, [finding, bookId]);
   const [落点计划, set落点计划] = useState<{ 章: number; 词: string; 第几: number } | null>(null);
   /**
    * 这一章已经铺出去多少段。
@@ -475,9 +535,10 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
   const idxRef = useRef(idx);
   idxRef.current = idx;
 
-  const onChapterEnd = useCallback(() => {
+  const onChapterEnd = useCallback((continuous: boolean) => {
     // 「这一章念完就停」：**不往下翻**，并且把定时收掉（它已经生效过了）
     if (睡到Ref.current === 'chapter') { set睡到(null); return false; }
+    if (!continuous) return false;
     const c = chapterRef.current;
     if (!c || idxRef.current >= c.total - 1) return false;
     // 翻过去就行——念新的这一章由「章变了」那条 effect 接手
@@ -557,15 +618,10 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
    */
   const { reviewing, setReviewing, askReview, openReview, closeReview } = useReview(bookId);
 
-  /*
-   * **三个浮层各贴各的键。** 左轨的「设置」从左边拉出来，右轨的「朗读」「评价」
-   * 从右边拉出来——整段判据在 `anchor.ts` 上面。
-   */
-  const 左轨 = useRef<HTMLElement>(null);
   const 右轨 = useRef<HTMLDivElement>(null);
   const 设置键 = useRef<HTMLButtonElement>(null);
   const 朗读键 = useRef<HTMLButtonElement>(null);
-  const 评价键 = useRef<HTMLButtonElement>(null);
+  const 更多键 = useRef<HTMLButtonElement>(null);
   const 设置层 = useRef<HTMLDivElement>(null);
   /** 书内搜索那一层：它不贴着键开（`useAnchored` 管不到它），焦点要单独接 */
   const 搜索键 = useRef<HTMLButtonElement>(null);
@@ -592,7 +648,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
   const [刷新中, set刷新中] = useState(false);
   const [刷新消息, set刷新消息] = useState<string | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     applySettings(settings);
     saveSettings(settings);
   }, [settings]);
@@ -694,7 +750,8 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
     loadChapter(bookId, idx)
       .then(({ chapter: c, marks }) => {
         if (!alive) return;
-        setChapters([prepareChapter(c)]);
+        const prepared = prepareChapter(c);
+        setChapters([prepared]);
         marksRequests.current.clear();
         setMarks({ [idx]: marks });
         setError(null);
@@ -707,7 +764,9 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
         // effect 开头就 return，于是「滚到章尾按 →」是在新章的同一个像素深度上
         // 打开的——正文从中间开始，而且紧接着被滚动监听当成真实进度写进
         // `char_offset`（铁律 3 的数据）。翻页模式也靠这一下把页码归位。
-        let at = restoreTo.current;
+        const last = prepared.paras.at(-1);
+        let at = restoreTo.current === 'end'
+          ? (last ? last.offset + Math.max(0, last.text.length - 1) : 0) : restoreTo.current;
         const 原文位置 = 初次定位.current;
         初次定位.current = undefined;
         if (原文位置?.kind === 'search') {
@@ -722,6 +781,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
         restoreTo.current = null;
         setPendingScroll(at ?? 0);
         // 翻到哪就记到哪——断点续读靠这条。章内位置由下面的滚动监听补
+        progress.cancel();
         void 存进度(idx, at ?? 0);
       })
       .catch((e: Error) => alive && setError(e.message));
@@ -752,27 +812,35 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
   );
 
   useEffect(() => {
-    if (speakingOffset === null) return;
+    if (!tts.follow || !tts.at || !chapter || speakingOffset === null
+      || chapter.text.slice(tts.at.from, tts.at.to) !== tts.at.text) return;
     const box = bodyRef.current;
     if (!box) return;
     // 长章是分批铺的，念过了当前这批就先补一批，否则那个 <p> 根本不存在
     const i = paragraphs.findIndex((p) => p.offset === speakingOffset);
     if (chapter === tail && i >= shownParas) {
-      setShownParas(Math.min(paragraphs.length, i + PARA_BATCH));
+      const timer = setTimeout(() => setShownParas(shownParas + PARA_BATCH), 0);
+      return () => clearTimeout(timer);
+    }
+    const art = textRef.current;
+    const el = art?.querySelector<HTMLElement>(`p[data-offset="${speakingOffset}"]`);
+    if (!el || !art) return;
+    // 长段会切成多段朗读，同一个段落也可能跨列。
+    const offset = tts.at.from - (chapter.text.startsWith(chapter.title) ? chapter.title.length : 0);
+    if (settings.mode === 'page') {
+      setPage(pageAtTextOffset(art, el, offset, pageStride(art)));
       return;
     }
-    // 翻页模式是 transform 横向位移，scrollIntoView 在它上面不成立——
-    // 那边只高亮不跟随。高亮本身两种模式都在
-    if (settings.mode === 'page') return;
-    const el = textRef.current?.querySelector<HTMLElement>(`p[data-offset="${speakingOffset}"]`);
-    if (!el) return;
-    const r = el.getBoundingClientRect();
+    const r = 造Range(el, Math.max(0, offset - speakingOffset), tts.at.text.length)?.getBoundingClientRect()
+      ?? el.getBoundingClientRect();
     const b = box.getBoundingClientRect();
-    // **只在它跑出视野时才滚**。每段都滚的话，用户想往前翻看一眼都会被拽回来
-    if (r.top < b.top + 8 || r.bottom > b.bottom - 8) {
-      el.scrollIntoView({ block: 'center', behavior: 滚动方式() });
+    const panel = 朗读层.current?.getBoundingClientRect();
+    const bottom = panel && panel.left < r.right && panel.right > r.left ? Math.min(panel.top, b.bottom) : b.bottom;
+    if (r.top < b.top + 8 || r.bottom > bottom - 8) {
+      const space = Math.max(0, bottom - b.top - r.height);
+      box.scrollBy({ top: r.top - b.top - Math.max(8, space / 2), behavior: 滚动方式() });
     }
-  }, [speakingOffset, shownParas, paragraphs, settings.mode, chapter, tail, setShownParas]);
+  }, [tts.follow, tts.at, speakingOffset, shownParas, paragraphs, settings.mode, chapter, tail, setShownParas]);
 
   /**
    * 滚到底就多铺一批。哨兵进视口即触发，和书架的无限滚动同一套。
@@ -866,7 +934,8 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
       if (contextRef.current !== context) return;
       const prepared = prepareChapter(c);
       const box = bodyRef.current;
-      const drop = box ? 窗口该卸几章(box, chapters.length + 1 - MAX_WINDOW) : 0;
+      const want = 超出窗口([...chapters.map(c => c.paras.length), Math.min(PARA_BATCH, prepared.paras.length)]);
+      const drop = box && want ? 窗口该卸几章(box, want) : 0;
       if (drop > 0 && box) anchorRef.current = 当前锚点(box);
       setChapters((cs) => (cs[cs.length - 1] === tail ? [...cs.slice(drop), prepared] : cs));
       const first = chapters[drop]?.idx ?? c.idx;
@@ -899,7 +968,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
    * 同样 rootMargin 的对照观察器，1.5 秒里**触发 0 次**。
    * 那条路在真机上好使、在走查里永远不响，等于这个功能没有守卫。
    *
-   * `MAX_WINDOW` 是个安全绳而不是策略：真按到它，说明这本书被切碎成了
+   * 窗口上限 是个安全绳而不是策略：真按到它，说明这本书被切碎成了
    * 几十个填不满一屏的片段，那是章节规则的毛病，该去「章节怎么切」里修，
    * 不该由阅读器一路把整本书拉进 DOM。
    */
@@ -915,7 +984,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
     if (!el) return;
     const io = new IntersectionObserver(
       (es) => { if (es[0]?.isIntersecting) setShownParas(shownParas + PARA_BATCH); },
-      { root: bodyRef.current, rootMargin: '800px' },
+      { root: bodyRef.current, rootMargin: PARA_PREFETCH_PX + 'px' },
     );
     io.observe(el);
     return () => io.disconnect();
@@ -946,8 +1015,16 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
     // （70px），按段落定位会把它顶出视野——**翻开一章看不见自己在读第几章**，
     // 而正文区是唯一写着章节名的地方（底栏只有序号、目录还未必开着）。
     // 实测：新开一本书 scrollTop 停在 605，正文从第 6 段开始。
-    if (pendingScroll === 0) {
-      查阅落点.current = null;
+    const hit = match.current?.idx === chapter.idx ? match.current : null;
+    const mark = (el?: HTMLElement | null) => {
+      if (!hit || !el) return;
+      match.current = null;
+      const range = 造Range(el, hit.within, hit.length);
+      if (range && finding) CSS.highlights.set('reader-match', new Highlight(range));
+    };
+    if (pendingScroll === 0 && (!hit || hit.heading) && returnInset.current === undefined) {
+      mark(art?.querySelector('h2'));
+      定位落点.current = null;
       if (settings.mode === 'page') setPage(0);
       else box.scrollTo({ top: art && chapter !== chapters[0] ? art.offsetTop - box.offsetTop : 0 });
       setPendingScroll(null);
@@ -955,8 +1032,9 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
     }
     const targetIndex = Math.max(0, anchorIndex(paragraphs.length, pendingScroll, i => paragraphs[i].offset));
     if (chapter === tail && targetIndex >= shownParas) {
-      setShownParas(Math.min(paragraphs.length, targetIndex + PARA_BATCH));
-      return;
+      // 深处续读一次建出上万段会阻塞输入。每批之间让出主线程，换章时撤销旧批次。
+      const timer = setTimeout(() => setShownParas(shownParas + PARA_BATCH), 0);
+      return () => clearTimeout(timer);
     }
     // 划线的 offset 是「段起点 + 段内字符数」，不是段落对齐的——选中的句子只要
     // 不是从段首开始，精确匹配（下面这行原来的写法）必然落空，退化到「第一个
@@ -971,25 +1049,29 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
     const target = para && ([...para.querySelectorAll<HTMLElement>('[data-offset]')]
       .findLast((el) => Number(el.dataset.offset) <= pendingScroll) ?? para);
 
+    mark(target);
     if (settings.mode === 'page') {
       // 翻页模式是 CSS 多列，「位置」是第几列。offsetLeft 除以列宽就是页码
       const targetPage = target && art ? pageAtTextOffset(art, target, pendingScroll, pageStride(art)) : 0;
-      if (查阅.current) 查阅落点.current = { idx: chapter.idx, offset: pendingScroll, position: targetPage, mode: settings.mode };
+      定位落点.current = { idx: chapter.idx, offset: pendingScroll, position: targetPage, mode: settings.mode };
+      // 保留进入分页前的准确段落，未翻页便切回或退出时不能用同页其他段落覆盖。
+      分页锚点.current = { chapter, offset: pendingScroll, page: targetPage };
       setPage(targetPage);
     } else if (target && art) {
       releaseScrollTarget.current = settleScrollTarget(box, art, target, pendingScroll, () => {
         releaseScrollTarget.current = null;
       }, (position) => {
-        if (查阅.current) 查阅落点.current = { idx: chapter.idx, offset: pendingScroll, position, mode: settings.mode };
-      });
+        定位落点.current = { idx: chapter.idx, offset: pendingScroll, position, mode: settings.mode };
+      }, returnInset.current);
       // 复位产生的 scroll 事件不应把精确位置改成视口上方露出一角的上一段。
-      clearTimeout(写进度定时器.current);
+      progress.cancel();
       void 存进度(chapter.idx, pendingScroll);
     } else {
       box.scrollTo({ top: 0 });
     }
+    returnInset.current = undefined;
     setPendingScroll(null);
-  }, [pendingScroll, chapter, chapters, settings.mode, tail, paragraphs, shownParas, setShownParas, bookId]);
+  }, [pendingScroll, chapter, chapters, settings.mode, tail, paragraphs, shownParas, setShownParas, bookId, finding]);
 
   /**
    * 等待目标章的段落表，数出搜索命中。与续读、划线跳转共用位置恢复。
@@ -1001,7 +1083,8 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
     set落点计划(null);
     const 落 = 第n处(节.title ?? '', 节.paras, 落点计划.词, 落点计划.第几);
     if (落 === null) return; // 数不到就留在章首——猜一处比留在原地更难被发现
-    setPendingScroll(落);
+    match.current = { ...落, idx: 节.idx, length: 落点计划.词.length };
+    setPendingScroll(落.heading ? 0 : 落.offset + 落.within);
   }, [落点计划, chapters]);
 
   /**
@@ -1020,18 +1103,22 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
    */
   const 有没有正文 = chapter != null;
 
-  /**
-   * 节流那 700ms 的定时器**放在 ref 里**，不放 effect 的局部变量里。
-   *
-   * 放局部变量的话，effect 每重建一次就顺手 `clearTimeout` 一次——而它有无数
-   * 个重建的理由（换章、`chapter` 换了对象、模式变了），于是「正滚着撞上
-   * 一次重建」就把那次还没落地的写库抹了。量出来的症状是**同样的条件跑两遍，
-   * 一次库里写成了、一次还是 0**，看着像走查偶发，其实是铁律 3 的数据在丢。
-   *
-   * 真正该拆的只有一件事：阅读器整个关掉（下面那条 `[]`）。
-   */
-  const 写进度定时器 = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(写进度定时器.current), []);
+  // 退出时仍需读取视口几何，必须在正文卸载之前执行。
+  useLayoutEffect(() => {
+    const hidden = () => { if (document.hidden) progress.flush(); };
+    window.addEventListener('pagehide', progress.flush);
+    document.addEventListener('visibilitychange', hidden);
+    return () => {
+      window.removeEventListener('pagehide', progress.flush);
+      document.removeEventListener('visibilitychange', hidden);
+      progress.flush();
+    };
+  }, [progress]);
+
+  const onExit = useCallback(() => {
+    progress.flush();
+    leave();
+  }, [progress, leave]);
 
   useEffect(() => {
     const box = bodyRef.current;
@@ -1040,8 +1127,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
     const onScroll = () => {
       // **接下一章不等那 700ms 的节流**：那个节流是给写库用的，
       // 而这一下要赶在用户真滚到底之前，不然章节交界处会顿一下
-      if (settings.mode === 'flow'
-        && box.scrollHeight - box.scrollTop - box.clientHeight < FLOW_PREFETCH_PX) void appendRef.current();
+      appendRef.current(box.scrollHeight - box.scrollTop - box.clientHeight);
       /*
        * **「读到哪一章了」也当场认，不等那 700ms。**
        *
@@ -1054,7 +1140,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
        *
        * ⚠️ **这一句不能留在节流里。** 卸章那条「正在读那一章不许卸」认的就是
        * `idx`：它滞后一整段，保护错了对象，实测窗口一路涨到 19 章、
-       * `MAX_WINDOW` 那条安全绳当场失效。也别把 `idx` 写回下面那个 effect
+       * 窗口上限 那条安全绳当场失效。也别把 `idx` 写回下面那个 effect
        * 的依赖——那等于每认一次章重建一次监听，理由在 `有没有正文` 上面。
        */
       const art = topChapter(box);
@@ -1062,9 +1148,8 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
         const ci = Number(art.dataset.chapter);
         if (ci !== idxRef.current) { idxRef.current = ci; setIdx(ci); }
       }
-      if (releaseScrollTarget.current) return;
-      clearTimeout(写进度定时器.current);
-      写进度定时器.current = setTimeout(() => {
+      if (releaseScrollTarget.current || 查阅.current) return;
+      progress.schedule(() => {
         // 阅读器已经关掉了：那个盒子脱离了文档，量出来全是 0，别拿它写库
         if (!box.isConnected) return;
         // 「顶上是哪一段」和「到底了吗」两条判据都在 `core/reading-pos.ts`，
@@ -1083,7 +1168,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
     return () => { box.removeEventListener('scroll', onScroll); };
     // ⚠️ **依赖里既没有 `idx` 也没有 `chapter`**：认章改成当场做之后，这两个
     // 每滚过一章就变一次，写进依赖等于每章重建一次监听。走 ref，同下面 `appendRef`。
-  }, [bookId, 有没有正文, settings.mode]);
+  }, [bookId, 有没有正文, settings.mode, progress, askReview]);
 
   /**
    * ⚠️ **接下一章走 ref，不走依赖。**
@@ -1094,8 +1179,15 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
    * 库里的 `chapter_idx` 纹丝不动，**看起来像章号认不出来，其实是根本没写成**。
    * 而那是铁律 3 的数据。
    */
-  const appendRef = useRef(appendNext);
-  useEffect(() => { appendRef.current = appendNext; }, [appendNext]);
+  // 长章分批和跨章都需要滚动兜底。窗口恢复后，哨兵可能没有新的相交事件。
+  const appendRef = useRef<(gap: number) => void>(() => {});
+  useLayoutEffect(() => {
+    appendRef.current = gap => {
+      if (shownParas < tailParas) {
+        if (gap < PARA_PREFETCH_PX) setShownParas(shownParas + PARA_BATCH);
+      } else if (settings.mode === 'flow' && gap < FLOW_PREFETCH_PX) void appendNext();
+    };
+  }, [appendNext, settings.mode, shownParas, tailParas, setShownParas]);
 
   /**
    * 翻页模式的进度记录。
@@ -1106,21 +1198,19 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
    */
   useEffect(() => {
     const box = bodyRef.current;
-    if (!box || !chapter || settings.mode !== 'page') return;
-
-    const t = setTimeout(() => {
+    if (!box || !chapter || settings.mode !== 'page' || 查阅.current || pendingScroll !== null) return;
+    progress.schedule(() => {
       const textEl = textRef.current;
-      if (!textEl) return;
-      const anchor = 纯净锚点.current;
+      if (!textEl || Number(textEl.dataset.chapter) !== idx) return;
+      const anchor = 分页锚点.current;
       const reflow = anchor?.chapter === chapter && anchor.page === page ? anchor : null;
-      const offset = reflow?.offset ?? pageCharacterOffset(textEl, page);
+      const offset = reflow?.offset ?? pageStartOffset(textEl, page);
       // ⚠️ **这个 effect 在刚打开章节时也会跑一次**（page = 0）——
       // `atEndPaging` 里那条 `page > 0` 就是为它设的，理由写在那个函数上面，
       // `reading-pos.test.ts` 钉着
       void 存进度(idx, offset, !reflow && atEndPaging(page, pages))?.then((r) => r.finished && askReview());
     }, 400);
-    return () => clearTimeout(t);
-  }, [bookId, idx, page, pages, chapter, settings.mode]);
+  }, [bookId, idx, page, pages, chapter, settings.mode, pendingScroll, progress]);
 
   /** 把某一章滚进视野（无限下滑时它可能已经铺在屏幕上了） */
   const scrollToChapter = useCallback((n: number) => {
@@ -1131,8 +1221,10 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
 
   const go = useCallback(
     (to: number, offset?: number) => {
-      if (chapter && (to < 0 || to >= chapter.total)) return;
-      纯净锚点.current = null;
+      // 连按方向键时，目标章可能仍在读取。此时仍要守住全书首尾。
+      const total = chapter?.total ?? chapters[0]?.total ?? toc.length;
+      if (to < 0 || to >= total) return;
+      分页锚点.current = null;
       // 无限下滑：要去的那一章已经铺好了，滚过去就是了。
       // 重新取一遍会把窗口砍成一章，下面已经铺好的全丢掉
       if (chapters.some((c) => c.idx === to)) {
@@ -1143,7 +1235,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
       }
       setIdx(to);
     },
-    [chapter, chapters, scrollToChapter],
+    [chapter, chapters, toc.length, scrollToChapter],
   );
 
   const 记下跳转起点 = (to: number, targetOffset?: number) => {
@@ -1164,13 +1256,24 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
         : Math.abs(box.scrollTop - scrollTargetTop(box, target)) < 2)) return;
     }
     // 跳转会在目标段上方留白，再跳时仍应记住这一段。
-    const offset = 分页 ? pageCharacterOffset(article, page) : scrollCharacterOffset(box, article, SCROLL_TARGET_INSET_PX);
-    if (from === to && offset === targetOffset) return;
+    // 标题还露着一截时，首段尚未抵达视口上沿。用首段量出留白，避免返回时吸到章首。
+    const offset = 分页 ? pageStartOffset(article, page) : scrollCharacterOffset(box, article, SCROLL_TARGET_INSET_PX);
+    if (from === to && offset === targetOffset && (分页 || offset !== 0)) return;
     const title = chapters.find((c) => c.idx === from)?.title.trim() || `第 ${from + 1} 章`;
-    const line = article.querySelector<HTMLElement>(`[data-offset="${offset}"]`)?.textContent?.trim();
+    // 标题的存档偏移保持 0，首段仅用于测量返回时的留白。
+    const anchor = article.querySelector<HTMLElement>(offset === 0 ? 'p[data-offset]' : `[data-offset="${offset}"]`);
+    const inset = !分页 && anchor ? anchor.getBoundingClientRect().top - box.getBoundingClientRect().top : undefined;
+    const line = anchor?.textContent?.trim();
     const snippet = line && line.length > 32 ? `${line.slice(0, 32)}…` : line;
     const target = snippet ? `返回「${title}」\n${snippet}` : `返回「${title}」`;
-    set回跳起点({ bookId, idx: from, offset, target });
+    set回跳起点({ bookId, idx: from, offset, target, inset });
+  };
+
+  // 复位时段顶有留白，直接用滚动保存的阈值重算会选中上一段。
+  const 原位偏移 = (chapterIdx: number, position: number) => {
+    const 落点 = 定位落点.current;
+    return 落点?.idx === chapterIdx && 落点.mode === settings.mode && Math.abs(落点.position - position) < 2
+      ? 落点.offset : undefined;
   };
 
   const 从这里继续读 = () => {
@@ -1179,22 +1282,23 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
     const article = 分页 ? textRef.current : box && topChapter(box);
     if (!box || !article || pendingScroll !== null) return;
     const chapterIdx = Number(article.dataset.chapter);
-    const 落点 = 查阅落点.current;
-    const position = 分页 ? page : box.scrollTop;
-    const 还在原处 = 落点?.idx === chapterIdx && 落点.mode === settings.mode && Math.abs(落点.position - position) < 2;
-    const offset = 还在原处 ? 落点.offset
-      : 分页 ? pageStartOffset(article, page) : scrollCharacterOffset(box, article, SCROLL_TARGET_INSET_PX);
-    clearTimeout(写进度定时器.current);
+    const offset = 原位偏移(chapterIdx, 分页 ? page : box.scrollTop)
+      ?? (分页 ? pageStartOffset(article, page) : scrollCharacterOffset(box, article, SCROLL_TARGET_INSET_PX));
+    progress.cancel();
     查阅.current = false;
     set查阅中(false);
-    void 存进度(chapterIdx, offset)?.catch((e: Error) => setNotice(e.message));
+    void 存进度(chapterIdx, offset);
   };
 
   const 返回跳转前 = () => {
     if (回跳起点?.bookId !== bookId) return;
     set回跳起点(null);
+    setFinding(false);
+    setShowHl(false);
+    match.current = null;
     set落点计划(null);
     bodyRef.current?.focus({ preventScroll: true });
+    returnInset.current = 回跳起点.inset;
     go(回跳起点.idx, 回跳起点.offset);
   };
 
@@ -1291,7 +1395,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
         case 'toc': 切换('目录'); break;
         case 'search': e.preventDefault(); 切换('搜索'); break;
         case 'bookmark': void toggleBookmark(); break;
-        case 'autoScroll': e.preventDefault(); setScrolling((v) => !v); break;
+        case 'autoScroll': e.preventDefault(); if (!e.repeat) toggleScroll(); break;
         case 'immersive': e.preventDefault(); 切纯净(); break;
         default: break;
       }
@@ -1323,30 +1427,13 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
      */
     const 宽 = Math.min(24 * 16, M.width * 0.6);
     const 左 = Math.max(8, Math.min(R.left - M.left, M.width - 宽 - 8));
-    // `锚顶` 留给下面那个 `贴住`：底下放不下时要翻到划线/选区**上面**去
+    // `锚顶` 留给共用的 `贴住`：底下放不下时要翻到划线/选区**上面**去
     return { top: R.bottom - M.top + 6, 锚顶: R.top - M.top, left: 左 };
   }, []);
 
-  /**
-   * **底下放不下就翻到上面去。**
-   *
-   * 坐标是点的那一刻算的，而**那时候卡片还没渲染、量不到它多高**。
-   * 所以夹取放在挂载之后：ref 回调里量一次，超出容器下沿就翻上去。
-   * 不做的话 760×520 上选中屏幕下半部分的句子，卡片直接掉出屏幕
-   * （当场量到 `跑出下边: true`）——那正是 `audit.mjs` 会报的「元素跑出视口」。
-   */
-  const 贴住 = useCallback((el: HTMLDivElement | null) => {
-    const main = mainRef.current;
-    if (!el || !main) return;
-    const M = main.getBoundingClientRect();
-    const R = el.getBoundingClientRect();
-    if (R.bottom <= M.bottom - 8) return;
-    const 锚顶 = Number(el.dataset.anchorTop ?? 0);
-    el.style.top = `${Math.max(8, 锚顶 - R.height - 6)}px`;
-  }, []);
   const 摆笔记 = useCallback((mark: Mark, chapterIdx: number, el: HTMLElement) => {
     const at = 贴着(el.getBoundingClientRect());
-    if (at) setOpenMark({ mark, chapterIdx, at });
+    if (at) { set工具层(null); setPending(null); setOpenMark({ mark, chapterIdx, at }); }
   }, [贴着]);
 
   const reloadMarks = useCallback(async (ci: number) => {
@@ -1371,7 +1458,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
   /**
    * 存一条新划线（带或不带笔记）。
    */
-  const 存划线 = useCallback(async (color: HighlightColor, note?: string) => {
+  const 存划线 = useCallback(async (color: HighlightColor, note?: string, closing = false) => {
     if (!pending) return;
     await rpc('highlight.add', {
       bookId,
@@ -1383,9 +1470,11 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
       ...(note?.trim() ? { note: note.trim() } : {}),
     });
     readingActivity();
-    setNoteWriting(false);
-    setPending(null);
-    window.getSelection()?.removeAllRanges();
+    if (!closing) {
+      setNoteWriting(false);
+      setPending(current => current === pending ? null : current);
+      window.getSelection()?.removeAllRanges();
+    }
     await reloadMarks(pending.chapterIdx);
   }, [pending, bookId, reloadMarks, readingActivity]);
 
@@ -1414,9 +1503,13 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
     if (!art) { setPending(null); return; }
 
     const paraStart = Number(el.dataset.offset);
-    // 选区起点在这一段里的位置：拿这一段的全部文字去找
-    const within = (el.textContent ?? '').indexOf(text);
-    if (within < 0) { setPending(null); return; }
+    // 同一句可能在段内出现多次。Range 的起点不受拖选方向和已有 mark 分片影响。
+    const range = sel.getRangeAt(0);
+    const before = range.cloneRange();
+    before.selectNodeContents(el);
+    before.setEnd(range.startContainer, range.startOffset);
+    const within = before.toString().length;
+    if (el.textContent?.slice(within, within + text.length) !== text) { setPending(null); return; }
 
     /*
      * ⚠️ **这张卡也要贴着刚选中的那句话开。**
@@ -1428,6 +1521,8 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
      */
     const at = 贴着(sel.getRangeAt(0).getBoundingClientRect());
     if (!at) { setPending(null); return; }
+    setOpenMark(null);
+    set工具层(null);
     setPending({ chapterIdx: Number(art.dataset.chapter), offset: paraStart + within, length: text.length, text, at });
   }, [贴着]);
 
@@ -1490,6 +1585,8 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
   useLayoutEffect(() => {
     const el = textRef.current;
     if (settings.mode !== 'page' || !el || !chapter) {
+      // 下滑和分页复用同一个 article，退出分栏后不能保留上一列的横向位移。
+      el?.style.removeProperty('transform');
       lastColumn.current = null;
       return;
     }
@@ -1499,19 +1596,34 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
   }, [page, settings.mode, chapter]);
 
   useLayoutEffect(() => {
-    const anchor = 纯净锚点.current;
+    const anchor = 分页锚点.current;
     const article = textRef.current;
-    if (!anchor || anchor.page !== null || anchor.chapter !== chapter || !article || settings.mode !== 'page') return;
-    const stride = pageStride(article);
-    const count = Math.max(1, Math.round(article.scrollWidth / stride));
-    const target = anchor.offset === 0 ? null : [...article.querySelectorAll<HTMLElement>('[data-offset]')]
-      .findLast((el) => Number(el.dataset.offset) <= anchor.offset);
-    const next = target ? Math.min(count - 1, pageAtTextOffset(article, target, anchor.offset, stride)) : 0;
-    anchor.page = next;
-    positionPage(article, next, stride, false);
-    setPages(count);
-    setPage(next);
-  }, [纯净, chapter, settings.mode]);
+    if (!chapter || !article || settings.mode !== 'page') return;
+    const saved = anchor?.chapter === chapter ? anchor : null;
+    const reflow = (offset: number) => {
+      const stride = pageStride(article);
+      const count = Math.max(1, Math.round(article.scrollWidth / stride));
+      const target = offset === 0 ? null : [...article.querySelectorAll<HTMLElement>('[data-offset]')]
+        .findLast((el) => Number(el.dataset.offset) <= offset);
+      const next = target ? Math.min(count - 1, pageAtTextOffset(article, target, offset, stride)) : 0;
+      分页锚点.current = { chapter, offset, page: next };
+      positionPage(article, next, stride, false);
+      setPages(count);
+      setPage(next);
+    };
+    if (saved?.page === null) reflow(saved.offset);
+    // 窗口缩放后列宽和一页容纳的字数都可能变化。用缩放前的原文位置重新分栏。
+    const offset = saved && (saved.page === page || saved.page === null) ? saved.offset : pageStartOffset(article, page);
+    let width = article.clientWidth, height = article.clientHeight;
+    const observer = new ResizeObserver(() => {
+      if (article.clientWidth === width && article.clientHeight === height) return;
+      width = article.clientWidth;
+      height = article.clientHeight;
+      reflow(offset);
+    });
+    observer.observe(article);
+    return () => observer.disconnect();
+  }, [纯净, chapter, settings, page]);
 
   /**
    * 翻页：滚动模式下直接换章；翻页模式下先在章内翻，翻到头再换章。
@@ -1522,7 +1634,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
       if (settings.mode === 'page') {
         const next = page + dir;
         if (next >= 0 && next < pages) {
-          纯净锚点.current = null;
+          分页锚点.current = null;
           setPage(next);
           readingActivity();
           return;
@@ -1559,83 +1671,6 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
     [settings.mode, turn],
   );
 
-  /**
-   * 点正文左右两侧翻页（翻页模式）。中间那条竖带不翻，留给选中文字。
-   *
-   * **有选中就不翻**：划线是先选后弹菜单，选完松手那一下如果顺手翻了页，
-   * 划线功能等于没法用。
-   */
-  const onBodyClick = useCallback(
-    (e: React.MouseEvent) => {
-      /*
-       * **开着浮层的时候，点正文是「收起浮层」，不翻页。**
-       *
-       * 浮层挂在 `.reader-main` 上、不在 `.reader-body` 里，所以点在浮层自己
-       * 身上不会走到这儿——这一下点的是正文，意思是「不看那个面板了」。
-       * 顺手翻一页是最糟的一种反应：面板还开着，书却往前跳了一页。
-       *
-       * **排在模式判断前面**：滚动那两档下面那句 return 会直接吃掉这次点击，
-       * 而「点一下空白处把面板收起来」在三档里都该成立。
-       */
-      /*
-       * ⚠️ **有选区就直接走，这一条必须排在最前面。**
-       *
-       * 真鼠标松手之后浏览器**必然再补一个 `click`**。划线是
-       * 「选完 → mouseup 弹卡」，而那张卡自己就算一层浮层——于是紧跟着的
-       * 那一下 `click` 走到下面那句「有浮层就收起来」，**把刚开的卡在同一轮
-       * 事件里又关了**。屏幕上的效果是：划了一段，**什么提示都没有**。
-       *
-       * 这个 bug 在两个阅读界面里各活了一份，而走查一直是绿的：
-       * 它原来派的是合成 `mouseup`，**合成的不会带出 `click`**。
-       * 现在 `cdp.mjs` 的 `拖选` 用的是真鼠标（`Input.dispatchMouseEvent`），
-       * `notes.mjs` 两边各走一遍守着它。
-       */
-      if (!window.getSelection()?.isCollapsed) return;
-      if (收浮层.current()) return;
-      if (settings.mode !== 'page') return;
-      // 点在按钮、卡片这些交互元素上时不翻页
-      if ((e.target as HTMLElement).closest('button, input, a, .card')) return;
-      const box = bodyRef.current;
-      if (!box) return;
-      // 那两条带子多宽由 `点到哪边` 说了算——查看器那两处也用同一份
-      const 边 = 点到哪边(e.clientX - box.getBoundingClientRect().left, box.clientWidth);
-      if (边 !== 0) turn(边);
-    },
-    [settings.mode, turn],
-  );
-
-  // 自动滚动（spec §6）。只在滚动模式下有意义
-  useEffect(() => {
-    if (!scrolling || settings.mode === 'page') return;
-    const box = bodyRef.current;
-    if (!box) return;
-
-    let raf = 0;
-    let last = performance.now();
-    const step = (t: number) => {
-      const dt = (t - last) / 1000;
-      last = t;
-      box.scrollTop += settings.autoScroll * dt;
-      // 滚到底自动进下一章——不然还要手动接一下，等于没解放双手
-      if (box.scrollTop + box.clientHeight >= box.scrollHeight - 2) {
-        // 无限下滑：下一章还在路上，等它接上来接着滚。
-        // 这里要是照旧 `setScrolling(false)`，自动滚会在每个章节交界处停一次——
-        // 而「无限下滑 + 自动滚」正是最该一路到底的那个组合
-        if (moreRef.current) {
-          if (settings.mode === 'flow' && flowFailed) setScrolling(false);
-          else raf = requestAnimationFrame(step);
-          return;
-        }
-        setScrolling(false);
-        go(idx + 1);
-        return;
-      }
-      raf = requestAnimationFrame(step);
-    };
-    raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
-  }, [scrolling, settings.autoScroll, settings.mode, go, idx, flowFailed]);
-
   useEffect(() => setPage(0), [idx]);
 
   /*
@@ -1666,7 +1701,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
   useEffect(() => setOpenMark(null), [idx]);
 
   const shown = useMemo(
-    () => (tocFilter ? toc.filter((c) => c.title.includes(tocFilter)) : toc),
+    () => (tocFilter ? toc.filter((c) => (c.title + ' ' + (c.volume ?? '')).toLowerCase().includes(tocFilter)) : toc),
     [toc, tocFilter],
   );
 
@@ -1716,20 +1751,11 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
     return at < 0 ? 0 : at;
   }, [shown, idx, tocFilter]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setTocFrom(Math.max(0, anchor - 100));
     setTocTo(Math.max(TOC_WINDOW, anchor + 300));
-  }, [anchor, bookId]);
+  }, [anchor, bookId, tocOpen, tocFilter]);
 
-  /*
-   * 换本书就把目录的搜索词清掉。
-   *
-   * ⚠️ **`Reader` 不会因为换书而重新挂载**（`App.tsx` 那个 `key` 只跟着
-   * `readerReload` 变，换书不变），所以这类组件内的状态会**跟着串到下一本书上**。
-   * 上一本书里搜的「第7章」留在框里，新书的目录一打开可能一条都不匹配——
-   * 屏幕上是「没有匹配的章节」，看起来像这本书没解析出章节。
-   */
-  useEffect(() => { setTocFilter(''); }, [bookId]);
 
   /**
    * 目录**两端都自动加载**，不用人点。
@@ -1761,73 +1787,52 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
 
   const tocSlice = useMemo(() => shown.slice(tocFrom, tocTo), [shown, tocFrom, tocTo]);
 
+  const [每行, set每行] = useState(0);
+  useLayoutEffect(() => {
+    const article = textRef.current;
+    if (!panel || !article) return;
+    const observer = new ResizeObserver(([entry]) => {
+      set每行(Math.round(entry.contentRect.width / settings.size));
+    });
+    observer.observe(article);
+    return () => observer.disconnect();
+  }, [panel, chapter, settings.size, settings.mode]);
+
+  const 记分页位置 = useCallback(() => {
+    const article = textRef.current;
+    if (settings.mode === 'page' && chapter && article) {
+      const previous = 分页锚点.current;
+      if (previous?.chapter === chapter && previous.page === null) return;
+      const offset = previous?.chapter === chapter && previous.page === page
+        ? previous.offset : pageStartOffset(article, page);
+      分页锚点.current = { chapter, offset, page: null };
+    } else {
+      分页锚点.current = null;
+    }
+  }, [settings.mode, chapter, page]);
+
   const set = <K extends keyof ReadSettings>(k: K, v: ReadSettings[K]) => {
-    if (k === 'mode' && settings.mode === 'flow' && v !== 'flow' && chapter) {
+    if (k === 'mode' && v !== settings.mode) {
+      progress.flush();
       const box = bodyRef.current;
       const article = textRef.current;
-      if (box && article) setPendingScroll(scrollCharacterOffset(box, article));
-      setChapters([chapter]);
+      if (chapter && box && article && pendingScroll === null) {
+        if (settings.mode === 'page') {
+          const anchor = 分页锚点.current;
+          setPendingScroll(anchor?.chapter === chapter && anchor.page === page
+            ? anchor.offset : pageStartOffset(article, page));
+          分页锚点.current = null;
+        } else if (v === 'page' || settings.mode === 'flow') {
+          setPendingScroll(原位偏移(chapter.idx, box.scrollTop) ?? scrollCharacterOffset(box, article));
+        }
+        if (settings.mode === 'flow') setChapters([chapter]);
+      }
+    }
+    if (settings.mode === 'page' && ['size', 'line', 'font', 'para', 'indent', 'width', 'pad'].includes(k)) {
+      记分页位置();
     }
     setSettings((s) => ({ ...s, [k]: v }));
   };
-
-  /**
-   * 浮层里的一行「标签 当前值 [−][＋]」。
-   *
-   * 排版这六项原来全在「设置 → 阅读」那一页，而**那个弹窗是从书架打开的——
-   * 改版口宽的时候正文根本不在屏幕上**。这和纸色搬进阅读器是同一条判据：
-   * 调完要立刻看到结果的设置，摆在能看到结果的那个界面里。
-   * 字号和行距当时还在两处各有一份，改哪份都对、而其中一份看不见效果。
-   *
-   * 步进按钮而不是数字输入框：这是个 19rem 的浮层，而且这几项是「点一下看一眼」
-   * 的调法，不是「我知道我要 47」。浮点数要 toFixed 收一下，0.1 累加会飘出 2.7000000000000002
-   */
-  const step = (
-    label: string,
-    k: 'size' | 'line' | 'width' | 'indent' | 'para' | 'pad',
-    min: number, max: number, d: number, unit: string,
-    /** 存的值和显示的值不一样时用它（页边距存 rem、显示 px） */
-    show: (n: number) => string = String,
-    /** 跟在后面的一句小字（正文栏那条要顺带说清它到底有多宽） */
-    hint?: (n: number) => string,
-    /**
-     * 加减键上写什么。
-     *
-     * ⚠️ 试过给字号那一格用 `A−` / `A＋`（参考图里就是那样），**当场把标签挤没了**：
-     * 两列排下来每格约 130px，两个双字符的键一占，「字号 28px」被截成「字号 28p」。
-     * 而参考图里那个控件**没有文字标签**，A 是它唯一能说明「什么变大」的办法；
-     * 我们旁边就写着「字号」，A 不多给一点信息，只多占一份宽度。
-     * 留着这个参数是因为**这条判断值得留在代码里**，不是留着以后用。
-     */
-    键 = ['−', '＋'],
-  ) => {
-    const v = settings[k];
-    const to = (n: number) => set(k, Number(Math.min(max, Math.max(min, n)).toFixed(1)));
-    return (
-      /*
-       * ⚠️ **`nowrap` + 提示另起一行。**
-       *
-       * 这一排每行都是「标签　[−][＋]」，唯独「每行 53 字」后面还挂着
-       * 「约 1113px」——标签一长，整行就折了，那两个键**掉到下一行**、
-       * 还从右对齐变成了左对齐。一排七行里只有它是双高的，节奏当场断掉。
-       * 现在提示自己占一行（它本来就是补充说明），加减键永远在右上角。
-       */
-      <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'nowrap', alignItems: 'flex-start' }}>
-        {/* ⚠️ **`nowrap`**：两列排下来每格只有约 130px，「行距 1.8 倍」会在
-            数字和单位之间折成两行——一行里只要有一格折了，整行就是双高，
-            两列省下的高度当场还回去 */}
-        <span className="muted" style={{ fontSize: '0.8rem', minWidth: 0, whiteSpace: 'nowrap' }}>
-          {label} {show(v)}{unit}
-          {hint && <span style={{ opacity: 0.75, display: 'block' }}>{hint(v)}</span>}
-        </span>
-        <span className="row" style={{ gap: '.3rem', flex: 'none' }}>
-          <button disabled={v <= min} aria-label={`${label}减小`} onClick={() => to(v - d)}>{键[0]}</button>
-          <button disabled={v >= max} aria-label={`${label}增大`} onClick={() => to(v + d)}>{键[1]}</button>
-        </span>
-      </div>
-    );
-  };
-
 
   /**
    * 工具轨那几个提示里的按键，从**用户实际绑的那个**取。
@@ -1838,7 +1843,26 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
    * 读一次就够：改绑在设置弹窗里做，那时候阅读器不在屏幕上。
    */
   const boundKeys = useMemo(loadKeys, []);
+  const night = isNightTheme(settings.theme);
   const 键 = (a: Action) => keyLabel(boundKeys[a][0]);
+
+  const scroll = useAutoScroll({
+    settings, ready: !!chapter && pendingScroll === null, failed: !!error,
+    section: settings.mode === 'flow' ? 0 : idx,
+    target: () => bodyRef.current,
+    end: () => {
+      if (moreRef.current) return flowFailed ? 'stop' : 'wait';
+      if (!hasNext || !tail) return 'stop';
+      go(tail.idx + 1, 0);
+      return 'advance';
+    },
+  });
+  const { setOpen: setScrollOpen } = scroll;
+  function toggleScroll() {
+    if (settings.mode === 'page' || error) return;
+    if (!纯净 || 工具层) 只开一个('自动滚');
+    scroll.toggle();
+  }
 
   /**
    * 阅读器里**同一时刻只留一个浮层**。
@@ -1850,7 +1874,9 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
    * ⚠️ **关评价要走 `closeReview`**，不是 `setReviewing(null)`——那句话是用户
    * 打的字，直接扔掉就是丢数据（本文件那条「用户在改的东西，关掉的时候要留住」）。
    */
-  const 只开一个 = useCallback((which: '目录' | '设置' | '搜索' | '书签划线' | '评价' | '朗读' | null) => {
+  const 只开一个 = useCallback((which: RailPanel | '目录' | '自动滚' | '设置' | '搜索' | '书签划线' | '评价' | '朗读' | null) => {
+    set工具层(which === '工具' || which === '更多' ? which : null);
+    setScrollOpen(which === '自动滚');
     if (which !== '目录') setTocOpen(false);
     if (which !== '设置') setPanel(false);
     if (which !== '搜索') setFinding(false);
@@ -1867,28 +1893,20 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
     if (which === '书签划线') setShowHl(true);
     if (which === '评价') openReview();
     if (which === '朗读') setTtsOpen(true);
-  }, [closeReview, openReview]);
+  }, [closeReview, openReview, setScrollOpen]);
 
   /** 现在开着的是哪个（右轨那几个键要按它做「再点一次关掉」） */
-  const 开着的 = tocOpen ? '目录' : panel ? '设置' : finding ? '搜索'
+  const 开着的 = 工具层 ? 工具层 : scroll.open ? '自动滚' : tocOpen ? '目录' : panel ? '设置' : finding ? '搜索'
     : showHl ? '书签划线' : reviewing ? '评价' : ttsOpen ? '朗读' : null;
   const 切换 = useCallback(
-    (w: '目录' | '设置' | '搜索' | '书签划线' | '评价' | '朗读') => 只开一个(开着的 === w ? null : w),
+    (w: RailPanel | '目录' | '自动滚' | '设置' | '搜索' | '书签划线' | '评价' | '朗读') => 只开一个(开着的 === w ? null : w),
     [只开一个, 开着的],
   );
   const 切纯净 = useCallback(() => {
-    const article = textRef.current;
-    if (settings.mode === 'page' && chapter && article) {
-      const previous = 纯净锚点.current;
-      const offset = previous?.chapter === chapter && previous.page === page
-        ? previous.offset : pageStartOffset(article, page);
-      纯净锚点.current = { chapter, offset, page: null };
-    } else {
-      纯净锚点.current = null;
-    }
-    if (!纯净) 只开一个(null);
-    set纯净((v) => !v);
-  }, [纯净, 只开一个, settings.mode, chapter, page]);
+    记分页位置();
+    只开一个(null);
+    setImmersion(v => ({ ...v, active: !v.active }));
+  }, [只开一个, 记分页位置]);
   /** 屏幕上浮着的东西：六个浮层，外加划过那一段的卡片和点开的那条书签/笔记 */
   const 有浮层 = 开着的 !== null || !!pending || !!openMark;
   收浮层.current = () => {
@@ -1897,47 +1915,85 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
     return true;
   };
 
+  const tap = useReaderTap({
+    immersive: 纯净, tapTurn: immersion.tapTurn, paged: settings.mode === 'page',
+    tools: 工具层 === '工具', overlay: 有浮层, show: 只开一个,
+    blocked: !chapter || pendingScroll !== null,
+    turn, scroller: () => bodyRef.current,
+    boundary: side => {
+      if (side > 0 && !moreRef.current && hasNext) turn(1);
+      if (side < 0 && idx > 0) {
+        turn(-1);
+        restoreTo.current = 'end';
+      }
+    },
+  });
+
   /** 当前这一章加过书签没有。图标亮不亮、点下去是加还是撤，都看它 */
   const markedHere = bookmarks.some((m) => m.chapter_idx === idx);
 
-  /** 右轨那个一键切换要知道现在是不是夜间。判据走 `settings.ts` 的 `isNightTheme`：
-      认主题自己声明的 `night` 字段，不认 id 的拼法（导入主题的 id 是 `imported-<名字>`） */
-  /**
-   * 底部那行显示的是哪一章。**拖动条正在拖的时候要显示拖到了哪**——
-   * 这条设计（拖动只预览、松手才真的跳章）全部的意义就在这个预览上，
-   * 而原来 `dragIdx` 只喂给了滑块自己的 `value`：手柄在动，旁边的
-   * 「第 399 / 12046 章」和百分比纹丝不动。一本 12046 章的书拖一下，
-   * **你根本不知道会落到哪**——那就退化成了「拖完再看，不对再拖一次」。
-   */
-  const footIdx = dragIdx ?? idx;
-  /** 右下角的进度。章节序号算的，和书架上那个百分比同一口径 */
-  /** 这一章念到哪儿了（0–100）。`tts.at.from` 是当前这一段在整章里的字符位置 */
-  const 声线百分比 = chapter && tts.at && chapter.text.length > 0
-    ? Math.min(100, Math.round((tts.at.from / chapter.text.length) * 100))
-    : 0;
-  /** 正在念的那一句，截一下——这一行只是个提示，不是正文 */
-  const 正在念的那一句 = chapter && tts.at
-    ? chapter.text.slice(tts.at.from, tts.at.to).trim().slice(0, 40)
-    : '';
-
-  const 设置位 = useAnchored(panel, 设置键, 设置层, 左轨, 'left-top');
-  const 朗读位 = useAnchored(ttsOpen, 朗读键, 朗读层, 右轨, 'right-bottom');
+  // pointerup 之后浏览器还会发 change。换章期间若把 max 清零，滑块会把第 1 章当成新预览。
+  const footTotal = chapter?.total ?? chapters[0]?.total ?? toc.length;
+  use浮层焦点(panel, 设置键, 设置层);
+  use浮层焦点(ttsOpen, 朗读键, 朗读层);
   /** 判据和那三层一样（开的时候进层、关掉还给那颗键），只是位置不归它管 */
   use浮层焦点(finding, 搜索键, 搜索层);
-  const 评价位 = useAnchored(!!reviewing, 评价键, 评价层, 右轨, 'right-bottom');
+  const 评价位 = useAnchored(!!reviewing, 更多键, 评价层, 右轨);
 
-  const pct = chapter && chapter.total > 0
-    ? Math.min(100, Math.round(((footIdx + 1) * 100) / chapter.total))
-    : 0;
+  // 底栏按章节等权估算。分批铺开的长章只计入已显示的段落比例。
+  const [readPercent, setReadPercent] = useState(0);
+  useLayoutEffect(() => {
+    const box = bodyRef.current;
+    const article = textRef.current;
+    if (!box || !article || !chapter) return;
+    const loaded = chapter === tail && tailParas ? Math.min(1, shownParas / tailParas) : 1;
+    let last = -1;
+    const update = (fraction: number) => {
+      const progress = (idx + fraction * loaded) / chapter.total;
+      const percent = progress >= 1 ? 100 : Math.min(99, Math.round(progress * 100));
+      if (percent === last) return;
+      last = percent;
+      setReadPercent(percent);
+    };
+    if (settings.mode === 'page') {
+      update((page + 1) / Math.max(1, pages));
+      return;
+    }
+    const first = article === box.querySelector('article');
+    const measure = () => {
+      const start = first ? 0 : article.offsetTop - box.offsetTop;
+      const next = article.nextElementSibling;
+      const end = next instanceof HTMLElement && next.matches('article')
+        ? next.offsetTop - box.offsetTop : box.scrollHeight - box.clientHeight;
+      const distance = end - start;
+      update(distance <= 1 || box.scrollTop >= end - 1 ? 1 : Math.max(0, (box.scrollTop - start) / distance));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(article);
+    observer.observe(box);
+    box.addEventListener('scroll', measure, { passive: true });
+    return () => { observer.disconnect(); box.removeEventListener('scroll', measure); };
+  }, [chapter, idx, page, pages, settings.mode, tail, shownParas, tailParas]);
+
+  const jumpFromToc = (index: number) => {
+    记下跳转起点(index, 0);
+    手动跳章(index, 0);
+    search.setFilter('');
+    setTocOpen(false);
+  };
 
   return (
     <div className={纯净 ? 'reader immersive' : 'reader'}>
       {tocOpen && (
-      <aside className="toc" ref={目录层}>
+      <aside className="toc" ref={目录层} onKeyDown={tocKeys}>
         <TocHead
           bookTitle={bookTitle}
-          filter={tocFilter}
-          setFilter={setTocFilter}
+          {...search}
+          count={shown.length}
+          total={toc.length}
+          position={`第 ${idx + 1} 章`}
+          jump={{ unit: '章', max: toc.length, title: n => toc[n - 1].title, go: n => jumpFromToc(toc[n - 1].idx) }}
           onClose={() => setTocOpen(false)}
         />
         {/*
@@ -1956,7 +2012,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
             <button className="mini" onClick={() => onChapters(bookTitle)}>换一条章节规则…</button>
           </div>
         )}
-        <div className="toc-list">
+        <div className="toc-list" key={tocFilter ? 'search' : 'all'}>
           {/* 往前的哨兵。滚到这儿自动补上一段——**滚动本身就表达了「往那边看」，
               再要一次点击是多余的**。它同时也能点，理由和下面那个一样：
               窗口不可见时 Chromium 根本不算相交，IntersectionObserver 有单点失效 */}
@@ -1975,34 +2031,13 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
               <div key={c.idx}>
                 {c.volume && c.volume !== prev?.volume && <div className="toc-vol">{c.volume}</div>}
                 <button
-                  ref={c.idx === idx ? curTocRef : null}
+                  ref={!tocFilter && c.idx === idx ? curTocRef : null}
                   className={`toc-item${c.idx < idx ? ' read' : ''}`}
                   aria-current={c.idx === idx}
-                  /*
-                   * ⚠️ **跳过去之后把搜索词清掉。**
-                   *
-                   * 不清的话它会一直留到退出阅读器。当场量的：搜「第7章」跳过去、
-                   * 往后读到第 9 章，再打开目录——**45 章的目录只剩一条「第7章」**，
-                   * 而「我在哪一章」连个影子都没有。原因在 `anchor` 那儿：
-                   * `tocFilter` 非空时它被强制成 0，于是既不定位当前章也不滚过去。
-                   * 换本书更难看：那个词一条都不匹配，目录就是「没有匹配的章节」——
-                   * 看起来像这本书没有章节。
-                   *
-                   * **只有「跳过去」这个动作清，Esc 和「收起」不清。**
-                   * 判据和这个应用已有的那条一样（评价卡片：Esc 是关掉、
-                   * 「不用了」才是放弃）——**Esc 从不扔掉你做过的事，
-                   * 做完了的动作才顺手收拾。** 没找到就按 Esc 走开的人，
-                   * 回来还想接着搜那个词。
-                   */
-                  onClick={() => {
-                    记下跳转起点(c.idx, 0);
-                    手动跳章(c.idx, 0);
-                    setTocOpen(false);
-                    setTocFilter('');
-                  }}
+                  onClick={() => jumpFromToc(c.idx)}
                   title={记号(c.idx) ? c.title + '（' + 记号(c.idx) + '）' : c.title}
                 >
-                  <span className="toc-t">{c.title}</span>
+                  <TocLabel title={c.title} query={tocFilter} number={c.idx + 1} />
                   {/* **记号要进无障碍名字，不能只是个图标。** 一个 ✎ 对读屏
                       要么被读成一串符号、要么直接没有；这一行的意思是
                       「这一章我留过东西」，那句话本身才是名字的一部分 */}
@@ -2028,81 +2063,66 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
       </aside>
       )}
 
-      <div className="reader-main" ref={mainRef}>
-        {纯净 && <ImmersiveExit shortcut={键('immersive')} onExit={切纯净} />}
-        {/*
-          * 左轨：图标 + 标签，竖排。原来是**一条横排里挤 15 个控件**
-          * （书架/目录/上下章/书签/搜索/模式/自动/繁简/朗读/划线/主题/A±/行距），
-          * 工具条比正文还显眼，而且十几个同样大小的文字按钮里找一个要扫一遍。
-          *
-          * 现在按「多久用一次」分三处：常驻动作在左轨，读的时候临时用一下的在右轨，
-          * 排版类的收进设置浮层——那些是**设一次就不动**的。
-          */}
-        <nav className="reader-rail" aria-label="阅读导航与显示" ref={左轨}>
-          <button onClick={onExit} title={`回书架（${键('exit')}）`}>{ICO.back}<span>书架</span></button>
-          {/* ⚠️ **开着要看得出来，而左轨认的是 `aria-current` 不是 `.on`**
-              （`.reader-rail button[aria-current="true"] { color: accent }`，
-              左轨没有 `.on` 这条规则）。原来这个键两种状态**一个像素都不差**——
-              当场量的：开着关着字色都是 `rgb(38,38,38)`。
-              目录是最常开的浮层之一，看不出开没开就只能靠再点一次去试。 */}
-          <button
-            ref={目录键}
-            aria-current={tocOpen}
-            onClick={() => 切换('目录')}
-            title={`开关目录侧栏（${键('toc')}）`}
-          >{ICO.toc}<span>目录</span></button>
-          {settings.mode === 'page' && (
-            <>
-              <button onClick={() => 手动跳章(idx - 1)} disabled={idx <= 0} title="直接跳到上一章">
-                {ICO.prev}<span>上一章</span>
-              </button>
+      <div className="reader-main" ref={mainRef}
+        onPointerDownCapture={e => { if (e.target === e.currentTarget) tap.down(e.nativeEvent); }}
+        onClick={e => {
+          // 多列的 clip-path 让左右留白命中外层，工具按钮的冒泡点击不算。
+          if (纯净 && e.target === e.currentTarget && bodyRef.current) tap.click(e.nativeEvent, bodyRef.current);
+        }}
+      >
+        <ReaderActions
+          immersion={immersion} shortcut={键('immersive')} onExit={切纯净}
+          panel={工具层} setPanel={set工具层} overlay={有浮层} choose={切换} close={() => 只开一个(null)}
+          moreButton={更多键} right={右轨} reviewing={!!reviewing} onEdit={onEdit}
+          navigation={<>
+              <button onClick={onExit} title={`返回${exitLabel}（${键('exit')}）`}>{ICO.back}<span>{exitLabel}</span></button>
               <button
-                onClick={() => 手动跳章(idx + 1)}
-                disabled={!chapter || idx >= chapter.total - 1}
-                title="直接跳到下一章"
+                ref={目录键}
+                aria-current={tocOpen}
+                onClick={() => 切换('目录')}
+                title={`开关目录侧栏（${键('toc')}）`}
+              >{ICO.toc}<span>目录</span></button>
+              {settings.mode === 'page' && (
+                <>
+                  <button onClick={() => 手动跳章(idx - 1)} disabled={idx <= 0} title="直接跳到上一章">
+                    {ICO.prev}<span>上一章</span>
+                  </button>
+                  <button
+                    onClick={() => 手动跳章(idx + 1)}
+                    disabled={!chapter || idx >= chapter.total - 1}
+                    title="直接跳到下一章"
+                  >
+                    {ICO.next}<span>下一章</span>
+                  </button>
+                </>
+              )}
+              <button ref={设置键} aria-current={panel} onClick={() => 切换('设置')} title="纸色、字号、行距、繁简">
+                {ICO.gear}<span>设置</span>
+              </button>
+              <NightToggle night={night} setTheme={(v) => set('theme', v)} />
+              <ImmersiveToggle active={纯净} shortcut={键('immersive')} onToggle={切纯净} />
+          </>}
+          extra={<>
+              {settings.mode !== 'page' && (
+                <>
+                  <button onClick={() => bodyRef.current?.scrollTo({ top: 0, behavior: 滚动方式() })} title="滚到顶部">
+                    {ICO.up}<span>顶部</span>
+                  </button>
+                  <button onClick={() => bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight, behavior: 滚动方式() })} title="滚到底部">
+                    {ICO.down}<span>底部</span>
+                  </button>
+                </>
+              )}
+              {/* 追更覆盖写：重新从磁盘读这本书。打开时 stat 发现文件变过会挂提示条 */}
+              <button
+                onClick={() => void 刷新()}
+                disabled={刷新中}
+                title="重新从磁盘读取（文件被追更/替换过时用）"
               >
-                {ICO.next}<span>下一章</span>
+                {ICO.refresh}<span>{刷新中 ? '刷新中' : '刷新'}</span>
               </button>
-            </>
-          )}
-          <button ref={设置键} aria-current={panel} onClick={() => 切换('设置')} title="纸色、字号、行距、繁简">
-            {ICO.gear}<span>设置</span>
-          </button>
-          <NightToggle theme={settings.theme} setTheme={(v) => set('theme', v)} />
-          <ImmersiveToggle active={纯净} shortcut={键('immersive')} onToggle={切纯净} />
-          {settings.mode !== 'page' && (
-            <>
-              <button onClick={() => bodyRef.current?.scrollTo({ top: 0, behavior: 滚动方式() })} title="滚到顶部">
-                {ICO.up}<span>顶部</span>
-              </button>
-              <button onClick={() => bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight, behavior: 滚动方式() })} title="滚到底部">
-                {ICO.down}<span>底部</span>
-              </button>
-            </>
-          )}
-          {/* 追更覆盖写：重新从磁盘读这本书。打开时 stat 发现文件变过会挂提示条 */}
-          <button
-            onClick={() => void 刷新()}
-            disabled={刷新中}
-            title="重新从磁盘读取（文件被追更/替换过时用）"
-          >
-            {ICO.refresh}<span>{刷新中 ? '刷新中' : '刷新'}</span>
-          </button>
-          {onEdit && (
-            <button onClick={onEdit} title="改书名、作者、封面、简介这些（不离开阅读）">
-              {ICO.info}<span>编辑</span>
-            </button>
-          )}
-        </nav>
-
-        {/* 右轨：读的时候会临时用一下的几样。**每格都写名字**，和左轨同一套——
-            纯图标那版实测得挨个悬停一秒才知道是什么，而「书签划线」按钮的名字
-            必须和它开出来的弹窗（「书签与划线」）对得上。
-            开着的用 `aria-current` 标出来——自动滚、朗读、书签是有状态的，
-            看不出开没开就只能靠试。**这一族只认这一个属性**（`.on` 撤了，
-            理由写在 `styles.css` 两条轨那份合并的注释上）：设了它就有画法，
-            想「有视觉没读屏」或反过来都设不出来 */}
-        <div className="reader-tools" role="group" aria-label="本书工具" ref={右轨}>
+          </>}
+        >
           {/* 亮 = 这一章有书签。**再点一下是撤掉，不是再加一个** */}
           <button
             // 状态只认 `aria-current` 这一份：眼睛和读屏从此是同一件事。
@@ -2135,10 +2155,13 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
             {ICO.search}<span>搜索</span>
           </button>
           <button
-            aria-current={scrolling}
-            disabled={settings.mode === 'page'}
-            onClick={() => setScrolling((v) => !v)}
-            title={`自动往下滚，读到底自动进下一章（${键('autoScroll')}）。左右翻页模式下用不上`}
+            ref={scroll.button}
+            aria-current={scroll.running}
+            aria-expanded={scroll.open}
+            disabled={settings.mode === 'page' || !!error}
+            onClick={toggleScroll}
+            title={settings.mode === 'page' ? '切换到下滑模式后可自动滚动'
+              : (scroll.running ? '暂停' : '开始') + '自动滚动（' + 键('autoScroll') + '）'}
           >
             {ICO.auto}<span>自动滚</span>
           </button>
@@ -2151,7 +2174,7 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
             /* 原来 `.on` 绑「在不在念」、`aria-current` 绑「层开没开」——两个状态
                互相冒充：层开着还没念，键看起来是关的（实测 aria-current=true 而 class 空）。
                现在一份：**这一格是活的** = 层开着，或者正在念（关了层还在念要看得见） */
-            aria-current={开着的 === '朗读' || tts.speaking}
+            aria-current={开着的 === '朗读' || tts.speaking || tts.paused}
             onClick={() => 切换('朗读')}
             title={
               settings.ttsEngine === 'system'
@@ -2161,18 +2184,10 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
           >
             {ICO.tts}<span>朗读</span>
           </button>
-          <button
-            ref={评价键}
-            aria-current={!!reviewing}
-            onClick={() => 切换('评价')}
-            title="给这本书打分、写一句短评。读不下去了也记一句，下次在书架上就能看见"
-          >
-            {ICO.star}<span>评价</span>
-          </button>
-        </div>
+        </ReaderActions>
 
         {ttsOpen && (
-          <div className="reader-panel" ref={朗读层} style={朗读位}>
+          <div className="reader-panel tts-dock" ref={朗读层} aria-label="朗读">
             {/* 朗读那一整层（播放器 + 声音/节奏 + 定时）**和查看器共用一份**，
                 整段判据在 `TtsLayer.tsx` 上面 */}
             <TtsLayer
@@ -2181,6 +2196,14 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
               settings={settings}
               set={set}
               正文={chapter?.text ?? ''}
+              起点={() => {
+                const art = textRef.current;
+                const box = bodyRef.current;
+                if (!art || !box || !chapter) return 0;
+                const offset = settings.mode === 'page' ? pageStartOffset(art, page)
+                  : scrollCharacterOffset(box, art, SCROLL_TARGET_INSET_PX);
+                return offset && chapter.text.startsWith(chapter.title) ? chapter.title.length + offset : offset;
+              }}
               onManage={() => set管引擎(true)}
               计时={计时}
             />
@@ -2188,29 +2211,14 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
         )}
 
         {panel && (
-          <div className="reader-panel" ref={设置层} style={设置位}>
-            {/*
-              * 这个浮层现在只管**排版**：纸色、字号、行距、每行字数、留白、正文字体、
-              * 自动滚速度。
-              *
-              * **朗读那一组搬出去了**，点右轨的「朗读」直接弹它自己那一层——
-              * 用户的原话是「点击 tts 后应该会弹出语音选择、试听按钮、tts 编辑、
-              * 语速、定时等常用选项」。塞在这个浮层的第二个页签里，等于把最常用的
-              * 一组东西藏在一次额外的点击后面。
-              *
-              * 判据还是那条老的：**调完要立刻看到结果的设置，摆在能看到结果的
-              * 那个界面里**（纸色和调色当初就是这么搬进阅读器的）。留在「设置」
-              * 弹窗里的是看不到即时结果的那些：应用外观、装/卸字体、快捷键。
-              */}
-            {/* **纸色占满一行，而且排在最前。** 这一层里它是改得最勤的一项，
-                而原来它和「顶部留白」一样是个右对齐的小下拉。
-                十张纸的名字有长有短（「书斋 - 白天」「legado - 淡青」），
-                挤在右半边会被截掉——占满一行既是权重也是实用 */}
+          <div className="reader-panel read-options" ref={设置层}>
             <ReadSettingsPanel
+              immersion={immersion} setImmersion={setImmersion}
               收起={() => 切换('设置')}
               settings={settings}
               set={set}
               能改正文
+              每行={每行}
               模式={['scroll', 'flow', 'page']}
               繁简={{
                 值: convert,
@@ -2262,9 +2270,12 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
             className="note-pop note-pick card" role="dialog" aria-label="刚划的这一段"
             ref={贴住}
             data-anchor-top={pending.at.锚顶}
+            data-anchor-bottom={pending.at.top}
+            data-anchor-left={pending.at.left}
             style={{ top: pending.at.top, left: pending.at.left }}
           >
             <HighlightPickCard
+              key={[pending.chapterIdx, pending.offset, pending.length].join(':')}
               摘录={pending.text}
               存划线={存划线}
               取消={() => { setNoteWriting(false); setPending(null); window.getSelection()?.removeAllRanges(); }}
@@ -2285,12 +2296,16 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
           <div
             className="note-pop card" role="dialog" aria-label="这条划线的笔记"
             ref={贴住}
+            data-note-target={openMark.mark.id}
             data-anchor-top={openMark.at.锚顶}
+            data-anchor-bottom={openMark.at.top}
+            data-anchor-left={openMark.at.left}
             style={{ top: openMark.at.top, left: openMark.at.left, '--note-color': 实色(openMark.mark.color, 色板) } as CSSProperties}
           >
             {/* 卡片里面**两个阅读界面共用一份**（`NoteCard`）：看笔记、写笔记、
                 换颜色、删。往哪儿贴是这边自己的事（`贴住`），那部分不共用 */}
             <NoteCard
+              key={openMark.mark.id}
               笔记={openMark.mark.note}
               颜色={openMark.mark.color}
               存笔记={async (note) => {
@@ -2324,19 +2339,22 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
           <FindInBook
             层Ref={搜索层}
             搜={(query) => rpc<Hit[]>('search.inBook', { bookId, query })}
-            onJump={(h, 词) => {
+            上限={500}
+            onReturn={回跳起点?.bookId === bookId ? 返回跳转前 : undefined}
+            onJump={(h, 词, first) => {
+              CSS.highlights.delete('reader-match');
+              match.current = null;
               const target = chapters.find((c) => c.idx === h.chapterIdx);
-              if (h.ordinal === undefined || target) {
-                const offset = h.ordinal === undefined ? 0 : 第n处(target!.title, target!.paras, 词, h.ordinal);
-                if (offset === null && h.chapterIdx === idx) return;
-                记下跳转起点(h.chapterIdx, offset ?? 0);
-                if (h.chapterIdx !== idx) 手动跳章(h.chapterIdx, offset ?? 0);
-                else go(h.chapterIdx, offset ?? 0);
-                return;
+              const hit = target && h.ordinal ? 第n处(target.title, target.paras, 词, h.ordinal) : null;
+              if (first) 记下跳转起点(h.chapterIdx, 回跳起点 ? hit?.offset : undefined);
+              if (hit) {
+                match.current = { ...hit, idx: h.chapterIdx, length: 词.length };
+                set落点计划(null);
+                手动跳章(h.chapterIdx, hit.heading ? 0 : hit.offset + hit.within);
+              } else {
+                set落点计划(h.ordinal ? { 章: h.chapterIdx, 词, 第几: h.ordinal } : null);
+                if (h.chapterIdx !== idx || !h.ordinal) 手动跳章(h.chapterIdx, 0);
               }
-              记下跳转起点(h.chapterIdx);
-              set落点计划({ 章: h.chapterIdx, 词, 第几: h.ordinal });
-              if (h.chapterIdx !== idx) 手动跳章(h.chapterIdx);
             }}
             onClose={() => setFinding(false)}
           />
@@ -2348,7 +2366,8 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
           tabIndex={-1}
           style={{ position: 'relative' }}
           onWheel={onWheel}
-          onClick={onBodyClick}
+          onPointerDownCapture={e => tap.down(e.nativeEvent)}
+          onClick={e => tap.click(e.nativeEvent, e.currentTarget)}
         >
 
 
@@ -2495,7 +2514,15 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
 
         {/* 右下角那个百分比角标删了：**底部这条已经有百分比**，两处说同一件事。
             留下的是能拖的这条——它既是显示也是控件，角标只能看 */}
+        {scroll.open && <ScrollDock scroll={scroll} settings={settings}
+          change={v => set('autoScroll', v)} />}
         <ReaderPager
+          immersive={纯净} toolsOpen={工具层 === '工具'}
+          seek={{
+            unit: '章', index: idx, total: footTotal, percent: readPercent,
+            titleAt: i => toc[i]?.title || (i === chapter?.idx ? chapter.title : undefined),
+            toc: () => 切换('目录'), go: jumpFromToc,
+          }}
           unit={settings.mode === 'page' ? '页' : '章'}
           position={settings.mode === 'page' ? `${page + 1} / ${pages} 页` : undefined}
           previous={settings.mode === 'page'
@@ -2513,37 +2540,9 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
               onClick={返回跳转前}
               title={回跳起点.target}
             >
-              返回跳转前的位置
+              返回原处
             </button>
           )}
-          <span className="foot-at">第 {footIdx + 1} / {chapter?.total ?? '…'} 章</span>
-          {/* 拖动条**只在松手时才跳章**。原来绑 onChange，拖过去的每一章都会真的
-              去读一次正文——12058 章的书上拖一下发几十次请求，界面直接卡住。
-              拖动时只更新预览数字，`onPointerUp`/`onKeyUp` 才 go()。
-
-              **`onBlur` 那条是必须的。** 拖到一半 Alt-Tab（或者触摸、笔迹被
-              Chromium 用 pointercancel 掐掉），不会有任何 up 事件，`dragIdx` 就
-              一直留在那个假值上——而它现在还管着上面那行章号和右边的百分比，
-              底栏会永久停在「第 5000 / 12046 章」，之后按 ←/→ 翻章也不会变。
-              失焦按**取消**处理而不是提交：手抖切个窗口不该把书跳到别处去。
-
-              用 `onPointerUp` 不是 `onMouseUp`：触摸和笔一样能拖这条。 */}
-          <input
-            className="foot-range"
-            type="range"
-            aria-label="跳到第几章"
-            aria-valuetext={`第 ${footIdx + 1} 章`}
-            min={0}
-            max={Math.max(0, (chapter?.total ?? 1) - 1)}
-            value={footIdx}
-            style={{ '--foot-fill': `${chapter && chapter.total > 1 ? (footIdx / (chapter.total - 1)) * 100 : 0}%` } as CSSProperties}
-            onChange={(e) => setDragIdx(Number(e.target.value))}
-            onPointerUp={() => { if (dragIdx !== null) { 手动跳章(dragIdx); setDragIdx(null); } }}
-            onKeyUp={() => { if (dragIdx !== null) { 手动跳章(dragIdx); setDragIdx(null); } }}
-            onBlur={() => setDragIdx(null)}
-            title="拖到哪一章，松手才跳"
-          />
-          <span className="foot-pct">{pct}%</span>
         </ReaderPager>
       </div>
 
@@ -2564,8 +2563,9 @@ export function Reader({ bookId, bookTitle, startAt, startOffset, location, onOp
             // 面板里能删书签，删完右轨那个图标得跟着灭
             void rpc<Bookmark[]>('bookmark.list', { bookId }).then(setBookmarks);
           }}
-          onJump={(to, offset, 划线id) => {
-            if (划线id === undefined) 记下跳转起点(to, offset);
+          onReturn={返回跳转前}
+          onJump={(to, offset, _id, first) => {
+            if (first) 记下跳转起点(to);
             if (to !== idx) 手动跳章(to, offset);
             else go(to, offset);
           }}

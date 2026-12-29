@@ -1,3 +1,5 @@
+import { useReaderTap } from './reader-tap.ts';
+import { ScrollDock, useAutoScroll } from './AutoScroll.tsx';
 import type { OriginalLocation } from '../core/open.ts';
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useReadingActivity } from './useReadingActivity.ts';
@@ -5,17 +7,17 @@ import { ICO } from './icons.tsx';
 import { rpc } from './rpc.ts';
 import {
   loadKeys, actionFor, keyLabel, loadSettings, saveSettings, applySettings, applyFontFaces,
-  type ReadSettings, type Action,
+  isNightTheme, type ReadSettings, type Action,
 } from './settings.ts';
-import { atEndPaging, 点到哪边 } from '../core/reading-pos.ts';
+import { atEndPaging } from '../core/reading-pos.ts';
 import { ReviewCard, useReview } from './ReviewCard.tsx';
 import { ReadSettingsPanel } from './ReadSettings.tsx';
 import { TtsLayer, useSleepTimer } from './TtsLayer.tsx';
 // 「书签与划线」的回看面板，**和 txt 阅读器共用这一份**
 import { HighlightsPanel } from './HighlightsPanel.tsx';
-import { HighlightPickCard, NoteCard } from './NoteCard.tsx';
+import { HighlightPickCard, NoteCard, 贴住 } from './NoteCard.tsx';
 import { useTts } from './useTts.ts';
-import { ImmersiveExit, ImmersiveToggle, NightToggle, ReaderPager, ResumeFromLookup, TocHead, TtsEnginesModal, 阅读键交给控件 } from './ReaderChrome.tsx';
+import { useImmersiveSettings, ReaderActions, type RailPanel, ImmersiveToggle, NightToggle, ReaderPager, ResumeFromLookup, TocHead, TocLabel, tocKeys, useTocSearch, TtsEnginesModal, 阅读键交给控件 } from './ReaderChrome.tsx';
 import {
   画划线, 命中, 闪一下, 找第几处, 画矩形, 命中矩形, 底色, 实色, RECT_CLASS, use划线色板,
   type 画布,
@@ -104,6 +106,7 @@ interface Props {
   /** App 层弹窗（编辑 / 在线地址 / 改名…）压在查看器上时为 true：键盘全让给弹窗，
       别在背后翻页或退出（Esc 关弹窗由 App 那条 window 监听管） */
   modalOpen?: boolean;
+  exitLabel: string;
   onExit: () => void;
 }
 
@@ -151,7 +154,7 @@ function 找滚的(stage: HTMLElement | null): HTMLElement | null {
   return 爹;
 }
 
-export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBook, onEdit, modalOpen = false, onExit }: Props) {
+export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBook, onEdit, modalOpen = false, exitLabel, onExit }: Props) {
   const 色板 = use划线色板();
   const box = useRef<HTMLDivElement>(null);
   const readingBody = useRef<HTMLDivElement>(null);
@@ -172,13 +175,12 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
   const [慢了, set慢了] = useState(false);
   /** PDF：第几页 / 共几页。EPUB 用不到页码，显示百分比 */
   const [page, setPage] = useState(1);
+  const [sections, setSections] = useState(0);
   const [pages, setPages] = useState(0);
   const [pct, setPct] = useState<number | null>(null);
   const [zoom, setZoom] = useState(1);
-  /** 自动滚开着没有。翻页模式下这个键是灰的——那一档滚不动 */
-  const [滚着, set滚着] = useState(false);
   /** 翻页要用到的东西，存在 ref 里——它们不参与渲染 */
-  const api = useRef<{ goto?: (n: number) => void; prev?: () => void; next?: () => void }>({});
+  const api = useRef<{ goto?: (n: number, subpage?: number) => void | Promise<void>; prev?: () => void; next?: () => void }>({});
   const 手动定位 = (action: 'prev' | 'next' | 'goto', index?: number) => {
     if (api.current[action] && readyBook === bookId && viewer === 'pdf') {
       const next = index ?? page + (action === 'prev' ? -1 : 1);
@@ -186,7 +188,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
     } else if (api.current[action] && readyBook === bookId) {
       epubHandTurn.current = performance.now() + 2000;
     }
-    if (action === 'goto' && index !== undefined) api.current.goto?.(index);
+    if (action === 'goto' && index !== undefined) return api.current.goto?.(index);
     else if (action !== 'goto') api.current[action]?.();
   };
   const { reviewing, setReviewing, askReview, openReview, closeReview } = useReview(bookId);
@@ -200,16 +202,23 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
    */
   const [toc, setToc] = useState<Array<{ label: string; index: number }>>([]);
   const [tocOpen, setTocOpen] = useState(false);
-  const [纯净, set纯净] = useState(false);
+  const [工具层, set工具层] = useState<RailPanel | null>(null);
+  const [immersion, setImmersion] = useImmersiveSettings();
+  const 纯净 = immersion.active;
   /** 「书签与划线」那一层。**和 txt 阅读器同一个组件**，不在这儿抄一份 */
   const [看笔记面板, set看笔记面板] = useState(false);
   /** 书内搜索那一层。同样是 txt 那个组件，只有「怎么搜」不一样 */
+  const jumpSeq = useRef(0);
+  const epubPage = useRef(1);
+  const jumpOrigin = useRef<{ index: number; subpage: number; top: number; left: number } | null>(null);
+  useEffect(() => () => { jumpSeq.current++; }, [bookId]);
   const [搜索开, set搜索开] = useState(false);
   /* 同 `Reader.tsx`：目录不走 `useAnchored`，焦点那条规矩单独接 */
   const 目录键 = useRef<HTMLButtonElement>(null);
   const 目录层 = useRef<HTMLElement>(null);
   use浮层焦点(tocOpen, 目录键, 目录层);
-  const [tocFilter, setTocFilter] = useState('');
+  const search = useTocSearch(bookId, tocOpen);
+  const tocFilter = search.filter.trim().toLowerCase();
   /**
    * **用户自己加的目录**（只给 PDF）。
    *
@@ -305,7 +314,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
    * 而它**还原不回任何 Range**，于是划线一条都画不出来，屏幕上什么都不说。
    * 当场就是这么栽的：库里存了一条、`CSS.highlights` 是空的。
    */
-  const 渲染器 = useRef<{ getContents: () => unknown } | null>(null);
+  const 渲染器 = useRef<{ getContents: () => unknown; display: (target: string) => Promise<unknown> } | null>(null);
   const 当前内容 = useCallback((): 内容 | null => {
     const cs = 渲染器.current?.getContents?.() as 内容 | 内容[] | undefined;
     const c = Array.isArray(cs) ? cs[0] : cs;
@@ -341,13 +350,16 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
    * 判据抄 `Reader.tsx` 那份：「这一章念完就停」那一档在这儿认，
    * 按分钟定的那档由下面那个 effect 管。返回 `true` 表示「翻过去了，接着念」。
    */
-  const onChapterEnd = useCallback(() => {
+  const onChapterEnd = useCallback((continuous: boolean) => {
     if (睡到Ref.current === 'chapter') { set睡到(null); return false; }
+    if (!continuous) return false;
     if (!还有下一屏.current()) return false;
     // 翻过去就行——念新的这一屏由「正文变了」那条 effect 接手
-    api.current.next?.();
+    // EPUB 的队列覆盖整节，即使当前是翻页模式也应跳到下一节。
+    if (viewer === 'epub') void api.current.goto?.(secRef.current + 1);
+    else api.current.next?.();
     return true;
-  }, [睡到Ref, set睡到]);
+  }, [睡到Ref, set睡到, viewer]);
 
   const tts = useTts(settings, onChapterEnd);
 
@@ -356,10 +368,9 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
    * 左上那条开「设置」，右下那条开「评价」。
    */
   const mainRef = useRef<HTMLDivElement>(null);
-  const 左轨 = useRef<HTMLElement>(null);
   const 右轨 = useRef<HTMLDivElement>(null);
   const 设置键 = useRef<HTMLButtonElement>(null);
-  const 评价键 = useRef<HTMLButtonElement>(null);
+  const 更多键 = useRef<HTMLButtonElement>(null);
   const 设置层 = useRef<HTMLDivElement>(null);
   /** 书内搜索那一层：判据同 `Reader.tsx`，它不贴着键开，焦点要单独接 */
   const 搜索键 = useRef<HTMLButtonElement>(null);
@@ -717,7 +728,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
                 出.push({
                   chapterIdx: n,
                   chapterTitle: `第 ${n} 页`,
-                  snippet: makeSnippet(文, 词, 12, at),
+                  snippet: makeSnippet(文, 词, 30, at),
                   ordinal: ++第几,
                 });
                 at = 文.indexOf(词, at + 词.length);
@@ -729,7 +740,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
           if (分页) {
             /* **一次一页：一张 canvas 反复重画。**下面 else 那档是一叠 canvas */
             api.current = {
-              goto: (n) => void 画(n, zoomRef.current),
+              goto: (n) => 画(n, zoomRef.current),
               prev: () => void 画(当前 - 1, zoomRef.current),
               next: () => void 画(当前 + 1, zoomRef.current),
             };
@@ -1066,7 +1077,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
           };
           上色();
           重上色.current = 上色;
-          渲染器.current = rend as unknown as { getContents: () => unknown };
+          渲染器.current = rend as unknown as typeof 渲染器.current;
 
           /*
            * EPUB 的正文**就在那个 iframe 里**。当场量的：一节 6981 个字。
@@ -1096,7 +1107,11 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
           try {
             const 挂 = (doc: Document) => {
               watchScroll(doc);
+              doc.addEventListener('pointerdown', tap.down, true);
+              doc.addEventListener('keydown', tap.cancel, true);
               doc.addEventListener('keydown', (e) => 按键.current(e));
+              // iframe 里的滚轮事件不会冒泡到外层正文。
+              doc.addEventListener('wheel', () => { tap.cancel(); set工具层(null); }, { passive: true });
               // 书内的 iframe 保持禁用弹窗，由阅读器把用户点的网页链接交给主进程。
               doc.addEventListener('click', (e) => {
                 const href = (e.target as Element | null)?.closest?.('a[href]')?.getAttribute('href')?.trim();
@@ -1106,7 +1121,6 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
                 void rpc('ui.openExternal', { url: href }).catch((err) => console.warn('[external]', err));
               }, true);
               doc.addEventListener('click', (e) => {
-                const w = doc.documentElement?.clientWidth || doc.body?.clientWidth || 0;
                 const 选 = doc.getSelection?.();
                 /*
                  * ⚠️ **先看是不是点在一条划线上。**
@@ -1122,11 +1136,11 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
                   if (h) {
                     let r: Range | null = null;
                     try { r = cc.还原(h); } catch { r = null; }
-                    const at = 贴着(e.clientX, e.clientY, doc);
-                    if (at) { set待划(null); set看笔记({ h, text: r?.toString() ?? '', at }); return; }
+                    const at = 贴着(e.clientX, e.clientY, doc, r);
+                    if (at) { set工具层(null); set待划(null); set看笔记({ h, text: r?.toString() ?? '', at }); return; }
                   }
                 }
-                点正文.current(e.clientX, w, e.target as Element | null, !!选 && !选.isCollapsed);
+                if (box.current) tap.click(e, box.current);
               });
             };
             const h = (rend as unknown as {
@@ -1161,10 +1175,11 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
                 try {
                   const rg = sel.getRangeAt(0);
                   const cfi = 当前内容()?.cfiFromRange(rg);
-                  const at = 贴着(e.clientX, e.clientY, c.document);
+                  const at = 贴着(e.clientX, e.clientY, c.document, rg);
                   if (cfi && at) {
                     set看笔记(null);
                     // 偏移那两个是占位，EPUB 的真锚是 cfi（见 `存划线`）
+                    set工具层(null);
                     set待划({ text, cfi, 锚: { 位置: secRef.current, 偏移: 0, 长: text.length }, at });
                   }
                 } catch { /* 算不出 CFI 就当没选中——不摆一张存不下去的卡 */ }
@@ -1288,6 +1303,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
             const b = bk as unknown as { spine?: { length?: number; items?: unknown[] } };
             return b.spine?.length ?? b.spine?.items?.length ?? 0;
           })();
+          setSections(章数);
           const 慢 = <T,>(p: Promise<T>) => Promise.race([
             p.then(() => true, () => false),
             new Promise<boolean>((r) => setTimeout(() => r(false), 15000)),
@@ -1304,7 +1320,13 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
             // 三件事全交给下面那个 `relocated`——它每翻一页都会响，一条都不会漏
             prev: () => void 慢(rend.prev()),
             next: () => void 慢(rend.next()),
-            goto: (n) => void 翻到(n),
+            goto: async (n, subpage = 1) => {
+              const seq = jumpSeq.current;
+              await 翻到(n);
+              for (let i = 1; 分页 && i < subpage && !死了 && seq === jumpSeq.current; i++) {
+                if (!await 慢(rend.next())) break;
+              }
+            },
           };
           还有下一屏.current = () => 章数 > 0 && 当前章 < 章数 - 1;
 
@@ -1355,7 +1377,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
                 出.push({
                   chapterIdx: i,
                   chapterTitle: 目录名.current(i) ?? `第 ${i + 1} 节`,
-                  snippet: makeSnippet(文, 词, 12, at),
+                  snippet: makeSnippet(文, 词, 30, at),
                   // 这一节里第几处。数的是节**加载出来**那份（空白已折叠），
                   // 落点那边数的是 iframe 里画出来那份——对不上就回章首，见 `找第几处`
                   ordinal: ++第几,
@@ -1445,6 +1467,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
                 readingActivity();
               }
               epubPosition = position;
+              epubPage.current = 页;
               if (el.querySelector('iframe')?.contentDocument?.body?.childNodes.length) setReadyBook(bookId);
               当前章 = 节;
               // ⚠️ 滚动那两档没有「第几页」这回事，只存节号。
@@ -1529,16 +1552,29 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
            * 重排之后 `relocated` 会自己响，位置和百分比跟着更新，这里不用管。
            */
           {
-            let 上次 = `${Math.round(盒.width)}x${Math.round(盒.height)}`;
+            let 上次宽度 = Math.round(盒.width);
+            let 上次高度 = Math.round(盒.height);
+            let 窗口高度 = window.innerHeight;
             let 计时: ReturnType<typeof setTimeout> | undefined;
             const ro = new ResizeObserver((es) => {
               const r = es[0]?.contentRect;
               if (!r || r.width < 1 || r.height < 1) return;
-              const 现在 = `${Math.round(r.width)}x${Math.round(r.height)}`;
-              if (现在 === 上次) return;
-              上次 = 现在;
+              const width = Math.round(r.width);
+              const height = Math.round(r.height);
+              if (width === 上次宽度 && height === 上次高度) return;
+              // 展开控制栏只改变可见高度。rend.resize 会销毁整节，再按段首恢复。
+              const container = el.querySelector<HTMLElement>('.epub-container');
+              if (!分页 && container && width === 上次宽度 && window.innerHeight === 窗口高度 && !计时) {
+                container.style.height = height + 'px';
+                上次高度 = height;
+                return;
+              }
+              上次宽度 = width;
+              上次高度 = height;
+              窗口高度 = window.innerHeight;
               clearTimeout(计时);
               计时 = setTimeout(() => {
+                计时 = undefined;
                 if (死了) return;
                 try { rend.resize(Math.round(r.width), Math.round(r.height)); } catch { /* 重排失败就维持原样，别把书弄没 */ }
               }, 250);
@@ -1684,7 +1720,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
    */
   useEffect(() => {
     if (tts.speaking && 正文.trim()) tts.speak(正文);
-    else if (tts.paused) tts.stop();
+    else if (tts.paused || tts.speaking) tts.stop();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [正文]);
 
@@ -1718,7 +1754,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
    * 无限下滑那档屏幕上同时有好几个 iframe，所以要问**事件自己那个文档**
    * 的 `frameElement`，不能 `querySelector('iframe')` 抓第一个。
    */
-  const 贴着 = useCallback((x: number, y: number, 从?: Document | null) => {
+  const 贴着 = useCallback((x: number, y: number, 从?: Document | null, range?: Range | null) => {
     const main = mainRef.current;
     if (!main) return null;
     const M = main.getBoundingClientRect();
@@ -1732,26 +1768,13 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
      */
     const 框 = (从?.defaultView?.frameElement as HTMLElement | null) ?? null;
     const S = 框 ? 框.getBoundingClientRect() : M;
-    const 上 = S.top - M.top + y;
-    const 左0 = S.left - M.left + x;
+    const rect = range?.getBoundingClientRect();
+    const 上 = (框 ? S.top : 0) - M.top;
+    const 左0 = (框 ? S.left : 0) - M.left + (rect?.left ?? x);
     const 宽 = Math.min(24 * 16, M.width * 0.6);
     const 左 = Math.max(8, Math.min(左0, M.width - 宽 - 8));
     // 光标底下留一行的量，别正好压在指针上
-    return { top: 上 + 20, 锚顶: 上 - 6, left: 左 };
-  }, []);
-
-  /**
-   * 底下放不下就翻到上面去——判据和 `Reader.tsx` 的 `贴住` 一样：
-   * 坐标是选中那一刻算的，**那时候卡片还没渲染、量不到它多高**。
-   */
-  const 贴住 = useCallback((el2: HTMLDivElement | null) => {
-    const main = mainRef.current;
-    if (!el2 || !main) return;
-    const M = main.getBoundingClientRect();
-    const R = el2.getBoundingClientRect();
-    if (R.bottom <= M.bottom - 8) return;
-    const 锚顶 = Number(el2.dataset.anchorTop ?? 0);
-    el2.style.top = Math.max(8, 锚顶 - R.height - 6) + 'px';
+    return { top: 上 + (rect?.bottom ?? y + 14) + 6, 锚顶: 上 + (rect?.top ?? y - 6), left: 左 };
   }, []);
 
   /**
@@ -1824,36 +1847,54 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
 
 
   /** 把刚选中的那一段存成一条划线。**锚是 CFI**，不是字节偏移 */
-  const 存划线 = useCallback(async (color: string, note?: string) => {
+  const 存划线 = useCallback(async (color: string, note?: string, closing = false) => {
     if (!待划) return;
-    try {
-      /*
-       * ⚠️ **两种锚共用库里那三列**，区别只在 `cfi` 有没有值：
-       *   - EPUB：`cfi` 是真锚，`char_offset` / `length` 是**占位**
-       *     （那半没有字节流，而 `length > 0` 那条校验还得过）；
-       *   - PDF：`chapter_idx` 是页码、`char_offset` 是页内偏移、`length` 是长度，
-       *     `cfi` 不写（判据在 `pdf-text.ts` 顶上）；
-       *   - **PDF 的框选**：`chapter_idx` 仍然是页码，真正的位置是 `rect`（迁移 22），
-       *     `char_offset` / `length` 退为占位——扫描页没有文字层，上面那套对它不成立。
-       */
-      await rpc('highlight.add', {
-        bookId,
-        chapterIdx: 待划.锚.位置,
-        charOffset: 待划.锚.偏移,
-        length: 待划.锚.长,
-        excerpt: 待划.text,
-        color,
-        ...(待划.cfi ? { cfi: 待划.cfi } : {}),
-        ...(待划.rect ? { rect: 待划.rect } : {}),
-        ...(note?.trim() ? { note: note.trim() } : {}),
-      });
-      readingActivity();
+    /*
+     * ⚠️ **两种锚共用库里那三列**，区别只在 `cfi` 有没有值：
+     *   - EPUB：`cfi` 是真锚，`char_offset` / `length` 是**占位**
+     *     （那半没有字节流，而 `length > 0` 那条校验还得过）；
+     *   - PDF：`chapter_idx` 是页码、`char_offset` 是页内偏移、`length` 是长度，
+     *     `cfi` 不写（判据在 `pdf-text.ts` 顶上）；
+     *   - **PDF 的框选**：`chapter_idx` 仍然是页码，真正的位置是 `rect`（迁移 22），
+     *     `char_offset` / `length` 退为占位——扫描页没有文字层，上面那套对它不成立。
+     */
+    await rpc('highlight.add', {
+      bookId,
+      chapterIdx: 待划.锚.位置,
+      charOffset: 待划.锚.偏移,
+      length: 待划.锚.长,
+      excerpt: 待划.text,
+      color,
+      ...(待划.cfi ? { cfi: 待划.cfi } : {}),
+      ...(待划.rect ? { rect: 待划.rect } : {}),
+      ...(note?.trim() ? { note: note.trim() } : {}),
+    });
+    readingActivity();
+    if (!closing) {
       当前内容()?.document.getSelection?.()?.removeAllRanges();
       window.getSelection()?.removeAllRanges();
-      set待划(null);
-      重取划线();
-    } catch { set待划(null); }
+      set待划(current => current === 待划 ? null : current);
+    }
+    重取划线();
   }, [待划, bookId, 重取划线, readingActivity]);
+
+  const scroll = useAutoScroll({
+    settings, ready: !busy && readyBook === bookId, failed: !!err,
+    section: viewer === 'epub' ? sec : 0,
+    target: () => viewer === 'pdf' ? readingBody.current
+      : box.current?.querySelector<HTMLElement>('.epub-container') ?? 找滚的(box.current),
+    end: () => {
+      if (viewer !== 'epub' || !还有下一屏.current() || !api.current.goto) return 'stop';
+      void api.current.goto(sec + 1);
+      return 'advance';
+    },
+  });
+  const { setOpen: setScrollOpen } = scroll;
+  function toggleScroll() {
+    if (settings.mode === 'page' || busy || err) return;
+    if (!纯净 || 工具层) 只开一个('自动滚');
+    scroll.toggle();
+  }
 
   /**
    * 查看器里**同一时刻只留一个浮层**。
@@ -1873,8 +1914,10 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
    * ⚠️ **关评价要走 `closeReview`**，不是 `setReviewing(null)`：那句短评是用户
    * 打的字，直接扔掉就是丢数据（铁律 3 里重扫恢复不了的那几样之一）。
    */
-  type 浮层 = '目录' | '设置' | '朗读' | '评价' | '书签划线' | '搜索';
+  type 浮层 = RailPanel | '目录' | '自动滚' | '设置' | '朗读' | '评价' | '书签划线' | '搜索';
   const 只开一个 = useCallback((which: 浮层 | null) => {
+    set工具层(which === '工具' || which === '更多' ? which : null);
+    setScrollOpen(which === '自动滚');
     if (which !== '目录') setTocOpen(false);
     if (which !== '设置') setPanel(false);
     if (which !== '朗读') setTtsOpen(false);
@@ -1890,11 +1933,11 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
     if (which === '评价') openReview();
     if (which === '书签划线') set看笔记面板(true);
     if (which === '搜索') set搜索开(true);
-  }, [closeReview, openReview]);
+  }, [closeReview, openReview, setScrollOpen]);
 
   /** 现在开着的是哪个。右轨那几个键靠它做「再点一次关掉」 */
   const 开着的: 浮层 | null =
-    tocOpen ? '目录' : panel ? '设置' : ttsOpen ? '朗读'
+    工具层 ? 工具层 : scroll.open ? '自动滚' : tocOpen ? '目录' : panel ? '设置' : ttsOpen ? '朗读'
       : reviewing ? '评价' : 看笔记面板 ? '书签划线' : 搜索开 ? '搜索' : null;
   /** 屏幕上有没有浮着的东西——Esc 和「点正文」都要问这一句 */
   const 有浮层 = 开着的 !== null || !!待划 || !!看笔记;
@@ -1903,16 +1946,16 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
     [只开一个, 开着的],
   );
   const 切纯净 = useCallback(() => {
-    if (!纯净) 只开一个(null);
-    set纯净((v) => !v);
-  }, [纯净, 只开一个]);
+    只开一个(null);
+    setImmersion(v => ({ ...v, active: !v.active }));
+  }, [只开一个]);
 
-  const 设置位 = useAnchored(panel, 设置键, 设置层, 左轨, 'left-top');
+  use浮层焦点(panel, 设置键, 设置层);
   const 朗读键 = useRef<HTMLButtonElement>(null);
   const 朗读层 = useRef<HTMLDivElement>(null);
-  const 朗读位 = useAnchored(ttsOpen, 朗读键, 朗读层, 右轨, 'right-bottom');
+  use浮层焦点(ttsOpen, 朗读键, 朗读层);
   use浮层焦点(搜索开, 搜索键, 搜索层);
-  const 评价位 = useAnchored(!!reviewing, 评价键, 评价层, 右轨, 'right-bottom');
+  const 评价位 = useAnchored(!!reviewing, 更多键, 评价层, 右轨);
 
   /**
    * **现在该往哪儿画划线、怎么把一条还原成 Range。**
@@ -1955,6 +1998,56 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
   }, [viewer, 当前内容]);
 
   取画布Ref.current = 取画布;
+
+  // 文字层与语音队列异步就绪。只在当前页/节定位，换段立即撤销旧标记和重试。
+  useEffect(() => {
+    const at = tts.at;
+    if (!at || 正文.slice(at.from, at.to) !== at.text) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let cleanup: (() => void) | undefined;
+    const locate = (attempt: number) => {
+      const content = viewer === 'epub' ? 当前内容() : null;
+      const root = viewer === 'epub' ? content?.document.body : 各页文字层(box.current).get(page);
+      if (!root) {
+        if (attempt < 15) timer = setTimeout(() => locate(attempt + 1), 120);
+        return;
+      }
+      const doc = root.ownerDocument;
+      const win = doc.defaultView as (Window & typeof globalThis) | null;
+      if (!win?.CSS?.highlights) return;
+      // EPUB 的 innerText 插入段间换行，按同一句在本节的出现次序匹配。
+      const range = viewer === 'pdf' ? 造Range(root, at.from, at.to - at.from)
+        : 找第几处(root, at.text, 正文.slice(0, at.from).split(at.text).length);
+      if (!range || !box.current) return;
+      const style = doc.createElement('style');
+      style.textContent = '::highlight(reader-voice) { background-color: color-mix(in srgb, '
+        + getComputedStyle(box.current).getPropertyValue('--accent') + ' 26%, transparent); }';
+      doc.head.appendChild(style);
+      win.CSS.highlights.set('reader-voice', new win.Highlight(range));
+      cleanup = () => { win.CSS.highlights.delete('reader-voice'); style.remove(); };
+      if (!tts.follow) return;
+      const rect = range.getBoundingClientRect();
+      const frame = win.frameElement?.getBoundingClientRect();
+      const scroller = (win.frameElement?.closest<HTMLElement>('.epub-container') ?? 找滚的(box.current));
+      const viewport = scroller?.getBoundingClientRect();
+      if (!viewport || !scroller) return;
+      if (content && settings.mode === 'page') {
+        const x = rect.left + (frame?.left ?? 0);
+        if (x < viewport.left || x >= viewport.right) {
+          void 渲染器.current?.display(content.cfiFromRange(range)).catch(() => {});
+        }
+        return;
+      }
+      const top = rect.top + (frame?.top ?? 0);
+      const dock = 朗读层.current?.getBoundingClientRect();
+      const bottom = dock && dock.left < rect.right + (frame?.left ?? 0) ? Math.min(viewport.bottom, dock.top) : viewport.bottom;
+      if (top < viewport.top || top + rect.height > bottom) {
+        scroller.scrollBy({ top: top - viewport.top - Math.max(8, (bottom - viewport.top - rect.height) / 2) });
+      }
+    };
+    locate(0);
+    return () => { clearTimeout(timer); cleanup?.(); };
+  }, [tts.at, tts.follow, 正文, viewer, sec, page, settings.mode, 当前内容]);
 
 
   /*
@@ -2008,9 +2101,10 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
       const a = 页内偏移(头.层, r.startContainer, r.startOffset);
       const b = 页内偏移(头.层, r.endContainer, r.endOffset);
       if (a === null || b === null || b <= a) { set待划(null); return; }
-      const at = 贴着(e.clientX, e.clientY, undefined);
+      const at = 贴着(e.clientX, e.clientY, undefined, r);
       if (!at) return;
       set看笔记(null);
+      set工具层(null);
       set待划({ text, 锚: { 位置: 头.页, 偏移: a, 长: b - a }, at });
     };
 
@@ -2024,6 +2118,8 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
        */
       const 框 = 命中矩形(e.target as Element | null, 划线们Ref.current);
       if (框) {
+        e.stopPropagation();
+        set工具层(null);
         const at2 = 贴着(e.clientX, e.clientY, undefined);
         if (at2) { set待划(null); set看笔记({ h: 框, text: 框.excerpt, at: at2 }); return; }
       }
@@ -2031,9 +2127,11 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
       if (!c) return;
       const h = 命中(c, e.clientX, e.clientY, 划线们Ref.current);
       if (!h) return;
+      e.stopPropagation();
+      set工具层(null);
       let r: Range | null = null;
       try { r = c.还原(h); } catch { r = null; }
-      const at = 贴着(e.clientX, e.clientY, undefined);
+      const at = 贴着(e.clientX, e.clientY, undefined, r);
       if (!at) return;
       set待划(null);
       set看笔记({ h, text: r?.toString() ?? '', at });
@@ -2167,8 +2265,10 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
    */
   const 定位到处 = useRef<(页: number, 词: string, 第几: number) => void>(() => {});
   定位到处.current = (页, 词, 第几) => {
+    const seq = jumpSeq.current;
     let 试 = 0;
     const 走 = () => {
+      if (seq !== jumpSeq.current) return;
       const c = 取画布();
       const 根 = c ? (viewer === 'epub' ? c.document : 各页文字层(box.current).get(页) ?? null) : null;
       if (c && 根 && 词) {
@@ -2202,39 +2302,6 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
       try { 画矩形(box.current, 划线们Ref.current, 色板); } catch { /* 同上 */ }
     }
   };
-
-  /*
-   * **自动滚。判据抄 `Reader.tsx` 那一份**（滚到底自动接下一屏，接不上才停），
-   * 只有一处不一样：**滚的是谁得当场找**——见 `找滚的`。
-   *
-   * `settings.mode === 'page'` 时直接不跑：那一档整屏是不动的，
-   * 加 scrollTop 什么都不会发生（键也是灰的，两头都拦一道）。
-   */
-  useEffect(() => {
-    if (!滚着 || settings.mode === 'page') return;
-    const 滚 = 找滚的(box.current);
-    if (!滚) return;
-    let raf = 0;
-    let last = performance.now();
-    const 走 = (t: number) => {
-      const dt = (t - last) / 1000;
-      last = t;
-      滚.scrollTop += settings.autoScroll * dt;
-      if (滚.scrollTop + 滚.clientHeight >= 滚.scrollHeight - 2) {
-        // 后面还有就接上去接着滚——不然还要手动接一下，等于没解放双手
-        if (还有下一屏.current()) {
-          api.current.next?.();
-          raf = requestAnimationFrame(走);
-          return;
-        }
-        set滚着(false);
-        return;
-      }
-      raf = requestAnimationFrame(走);
-    };
-    raf = requestAnimationFrame(走);
-    return () => cancelAnimationFrame(raf);
-  }, [滚着, settings.autoScroll, settings.mode]);
 
   const 到底了 = useRef<(当前0起: number, 共几: number) => void>(() => {});
   到底了.current = (cur, total) => {
@@ -2273,6 +2340,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
    *
    * Esc 始终逐层收起。自定义退出键做同一件事，输入框里的按键先交给控件。
    */
+  const night = isNightTheme(settings.theme);
   const 键 = (a: Action) => keyLabel(键表.current[a][0]);
   const 按键 = useRef<(e: KeyboardEvent) => void>(() => {});
   按键.current = (e) => {
@@ -2290,7 +2358,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
       // 而这段注释当时已经写着「Esc 先关最上面那一层」，代码没做到，
       // 于是它自己就是那个假的判据。
       if (有浮层) 只开一个(null);
-      else if (纯净) set纯净(false);
+      else if (纯净) 切纯净();
       else onExit();
     };
     if (e.key === 'Escape') {
@@ -2320,74 +2388,16 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
     if (act === 'search') { e.preventDefault(); 切换('搜索'); }
     if (act === 'bookmark') { e.preventDefault(); void 切书签(); }
     // 空格开关自动滚（默认键位）。翻页模式下这一档不成立，按了也不理
-    if (act === 'autoScroll' && settings.mode !== 'page') { e.preventDefault(); set滚着((v) => !v); }
+    if (act === 'autoScroll' && settings.mode !== 'page') { e.preventDefault(); if (!e.repeat) toggleScroll(); }
     if (act === 'immersive') { e.preventDefault(); 切纯净(); }
   };
 
-  /**
-   * 点正文左右两条带子翻页（legado 那套，txt 阅读器的翻页模式一直有）。
-   *
-   * `x` / `w` 都相对**正文那个盒子**：PDF 传的是 `.viewer-stage` 的坐标，
-   * EPUB 传的是 iframe 里 document 自己的坐标（那两个文档不共享坐标系）。
-   * 那两条带子多宽由 `点到哪边` 说了算——和 txt 阅读器同一份。
-   *
-   * 两条不翻的情况和 txt 那边一样：**有选中就不翻**（选完松手那一下顺手翻页，
-   * 复制和划线就没法用了）、**点在链接/按钮上不翻**（EPUB 正文里真的有链接）。
-   */
-  const 点正文 = useRef<(x: number, w: number, 目标: Element | null, 有选中: boolean) => void>(() => {});
-  点正文.current = (x, w, 目标, 有选中) => {
-    /*
-     * **开着浮层的时候，点正文是「收起浮层」，不翻页。**
-     * 判据和 `Reader.tsx` 的 `onBodyClick` 是同一条：面板还开着、书却往前
-     * 跳了一页，是最糟的一种反应。**排在模式判断前面**——「点空白处收面板」
-     * 三档里都该成立，而下面那句 return 会把滚动档的点击整个吃掉。
-     */
-    /*
-     * ⚠️ **有选区就直接走，这一条必须排在最前面。**
-     *
-     * 真鼠标松手之后浏览器**必然再补一个 `click`**。划线是
-     * 「选完 → mouseup 弹卡」，而那张卡自己就算一层浮层——于是紧跟着的
-     * 那一下 `click` 走到下面那句「有浮层就收起来」，**把刚开的卡在同一轮
-     * 事件里又关了**。屏幕上的效果是：划了一段，**什么提示都没有**。
-     *
-     * 这个 bug 在两个阅读界面里各活了一份，而走查一直是绿的：
-     * 它原来派的是合成 `mouseup`，**合成的不会带出 `click`**。
-     * 现在 `cdp.mjs` 的 `拖选` 用的是真鼠标（`Input.dispatchMouseEvent`），
-     * `notes.mjs` 两边各走一遍守着它。
-     */
-    if (有选中) return;
-    /*
-     * ⚠️ **框选模式下，点页面永远不算「点正文」。**
-     *
-     * 和上面那条是同一个 bug 的两个面：拖完松手后浏览器补的那个 `click`，
-     * 会把刚弹出来的卡当成浮层收掉。文字划线靠「有选区」拦得住，
-     * **而框选根本没有选区**——于是同样的症状又来一遍：框了一块，什么都没发生。
-     */
-    if (框选中) return;
-    if (有浮层) { 只开一个(null); return; }
-    /*
-     * ⚠️ **只有翻页档才点两侧翻页**（判据抄 `Reader.tsx` 的 `onBodyClick`）。
-     * 滚动档下这一下翻的是**整整一节**——正在滚着读的人随手点一下正文，
-     * 书就跳走了一章。txt 那边一直有这道闸，查看器这边是补上的。
-     */
-    if (settings.mode !== 'page') return;
-    if (目标?.closest?.('a, button, input, textarea, select')) return;
-    const 边 = 点到哪边(x, w);
-    if (边 === -1) 手动定位('prev');
-    else if (边 === 1) 手动定位('next');
-  };
-
-  // 只注册一次：两个处理器都在 ref 里，不用跟着浮层状态重新挂
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => 按键.current(e);
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  /** 搜过的目录。EPUB 的 nav 通常几十条，直接过一遍就行 */
-  // 换本书当然要清：上一本的搜索词在这一本多半一条都不匹配，
-  // 目录就成了「没有匹配的章节」——看起来像这本书没有目录（判据同 `Reader.tsx`）
-  useEffect(() => { setTocFilter(''); }, [bookId]);
   useEffect(() => {
     let 死了 = false;
     void rpc<Array<{ page: number; title: string }>>('outline.get', { bookId })
@@ -2430,8 +2440,8 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
    */
   const 有目录入口 = toc.length > 0 || viewer === 'pdf';
 
-  const 显示的目录 = tocFilter.trim()
-    ? 全部目录.filter((c) => c.label.toLowerCase().includes(tocFilter.trim().toLowerCase()))
+  const 显示的目录 = tocFilter
+    ? 全部目录.filter((c) => c.label.toLowerCase().includes(tocFilter))
     : 全部目录;
   /**
    * 目录里「现在在哪一条」的那个序号。
@@ -2441,6 +2451,46 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
    * 所以比较之前要挑对——用错了高亮会一直停在第一条。
    */
   const 当前位置 = viewer === 'pdf' ? page : sec;
+  const navigationBox = () => viewer === 'epub'
+    ? box.current?.querySelector<HTMLElement>('.epub-container') ?? 找滚的(box.current)
+    : readingBody.current;
+  const tap = useReaderTap({
+    immersive: 纯净, tapTurn: immersion.tapTurn, paged: settings.mode === 'page',
+    tools: 工具层 === '工具', overlay: 有浮层, show: 只开一个,
+    blocked: 框选中 || busy || !!err,
+    turn: side => 手动定位(side < 0 ? 'prev' : 'next'),
+    scroller: navigationBox,
+    boundary: async side => {
+      if (viewer !== 'epub' || (side > 0 ? !还有下一屏.current() : sec === 0)) return;
+      const seq = ++jumpSeq.current;
+      await 手动定位('goto', sec + side);
+      if (seq !== jumpSeq.current || side > 0) return;
+      const previous = navigationBox();
+      if (previous) previous.scrollTop = previous.scrollHeight;
+    },
+  });
+
+  const captureOrigin = () => {
+    const scroll = navigationBox();
+    return { index: 当前位置, subpage: epubPage.current,
+      top: scroll?.scrollTop ?? 0, left: scroll?.scrollLeft ?? 0 };
+  };
+  const [seekOrigin, setSeekOrigin] = useState<ReturnType<typeof captureOrigin> | null>(null);
+  useEffect(() => setSeekOrigin(null), [bookId, settings.mode]);
+  const restoreOrigin = async (origin: ReturnType<typeof captureOrigin> | null) => {
+    if (!origin) return;
+    clearTimeout(定位计时.current);
+    const seq = ++jumpSeq.current;
+    await api.current.goto?.(origin.index, origin.subpage);
+    if (seq === jumpSeq.current) navigationBox()?.scrollTo(origin.left, origin.top);
+  };
+  const jumpFromPanel = async (index: number, first: boolean, locate: () => void) => {
+    if (first) jumpOrigin.current = captureOrigin();
+    clearTimeout(定位计时.current);
+    const seq = ++jumpSeq.current;
+    await 手动定位('goto', index);
+    if (seq === jumpSeq.current) locate();
+  };
   /** 这一屏的量词：PDF 论「页」、EPUB 论「节」。三个界面共用的面板靠它才不说假话 */
   const 位 = viewer === 'pdf' ? '页' : '节';
 
@@ -2530,12 +2580,15 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
   // 搜索结果要显示章名，而目录是异步取回来的——走 ref，别把大 effect 拖进依赖
   目录名.current = (i) => toc.find((c) => c.index === i)?.label.trim() ?? null;
 
-  const 当前条 = (() => {
-    let 谁: { label: string; index: number } | null = null;
-    for (const c of toc) { if (c.index > 当前位置) break; 谁 = c; }
-    return 谁;
-  })();
-  const 当前章名 = 当前条?.label.trim() ?? null;
+  const entryAt = (index: number) => 全部目录.findLast(c => c.index <= index);
+  const 当前条 = entryAt(当前位置);
+  const jumpFromToc = (index: number) => {
+    setSeekOrigin(captureOrigin());
+    ++jumpSeq.current;
+    手动定位('goto', index);
+    search.setFilter('');
+    setTocOpen(false);
+  };
   const 从这里继续读 = () => {
     查阅.current = false;
     set查阅中(false);
@@ -2562,13 +2615,16 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
           里面的逻辑比那边简单得多：EPUB 的 nav 通常几十条，
           用不着那边为一万章写的分窗加载（`TOC_WINDOW`）——**只搬样式不搬机械**。 */}
       {tocOpen && 有目录入口 && (
-        <aside className="toc" ref={目录层}>
+        <aside className="toc" ref={目录层} onKeyDown={tocKeys}>
           {/* 目录标题、收起和搜索框与 TXT 阅读器共用（`ReaderChrome.tsx`）。
               下面塞进去的那块只有 PDF 有，不属于共用判据 */}
           <TocHead
             bookTitle={bookTitle}
-            filter={tocFilter}
-            setFilter={setTocFilter}
+            {...search}
+            count={显示的目录.length}
+            total={全部目录.length}
+            position={`第 ${viewer === 'pdf' ? page : sec + 1} ${位}`}
+            jump={viewer === 'pdf' ? { unit: '页', max: pages, go: jumpFromToc } : undefined}
             onClose={() => setTocOpen(false)}
           >
             {/* **把这一页加进目录。** 名字先给一个能用的默认（「第 N 页」），
@@ -2578,6 +2634,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
                 className="mini"
                 style={{ marginTop: '.4rem' }}
                 onClick={() => {
+                  search.setFilter('');
                   const 页 = Math.max(1, page || 1);
                   const 名 = `第 ${页} 页`;
                   void 存目录([...自建目录, { page: 页, title: 名 }]);
@@ -2588,7 +2645,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
               </button>
             )}
           </TocHead>
-          <div className="toc-list">
+          <div className="toc-list" key={tocFilter ? 'search' : 'all'}>
             {显示的目录.map((c) => (
               <div key={c.key} style={c.自建 ? { display: 'flex', alignItems: 'center', gap: '.2rem' } : undefined}>
               {c.自建 && 改目录?.key === c.key ? (
@@ -2613,25 +2670,13 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
               ) : (
               <button
                 key={`${c.index}-${c.label}`}
-                ref={c === 当前条 ? 当前节Ref : null}
+                ref={!tocFilter && c === 当前条 ? 当前节Ref : null}
                 className={`toc-item${c.index < 当前位置 ? ' read' : ''}`}
                 aria-current={c === 当前条}
-                /*
-                 * ⚠️ **跳过去之后把搜索词清掉。**判据整段在 `Reader.tsx` 同一处，
-                 * 这边一直没跟上。当场量的：搜「第7章」跳过去、再打开目录——
-                 * **45 条的目录只剩一条**，而「我在哪一节」连个影子都没有。
-                 *
-                 * **只有「跳过去」这个动作清，Esc 和「收起」不清**：
-                 * Esc 从不扔掉你做过的事，做完了的动作才顺手收拾。
-                 * 没找到就按 Esc 走开的人，回来还想接着搜那个词。
-                 */
-                onClick={() => { 手动定位('goto', c.index); setTocOpen(false); setTocFilter(''); }}
+                onClick={() => jumpFromToc(c.index)}
                 title={记号(c.index) ? c.label.trim() + '（' + 记号(c.index) + '）' : c.label.trim()}
               >
-                {/* ⚠️ **标题必须包在 `.toc-t` 里。** `.toc-item` 已经改成 flex
-                    （右边要挂笔记记号），截字的活儿归 `.toc-t`——
-                    不包的话长节名不再省略号，直接把侧栏撑破 */}
-                <span className="toc-t">{c.自建 ? '✦ ' : ''}{c.label}</span>
+                <TocLabel title={(c.自建 ? '✦ ' : '') + c.label} query={tocFilter} number={viewer === 'pdf' ? c.index : c.index + 1} />
                 {记号(c.index) && <span className="toc-mark">{记号(c.index)}</span>}
               </button>
               )}
@@ -2666,59 +2711,51 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
       )}
 
       <div className="reader-main" ref={mainRef}>
-        {纯净 && <ImmersiveExit shortcut={键('immersive')} onExit={() => set纯净(false)} />}
-        {/* **和 txt 阅读器一样分两条轨**（用户：「非 txt 的阅读界面也应该和 txt 一致的，
-            不该分开」）。判据抄 `styles.css` 那条：**左轨在左上放常驻动作，
-            右轨在右下放读的时候临时用一下的**。原来这些键全挤在左边一条上，
-            于是「评价」「夜间」和「上一页」并排——一个是随手标一下，一个是每分钟按几十次。 */}
-        <nav className="reader-rail" aria-label="阅读导航与显示" ref={左轨}>
-          <button onClick={onExit} title="回书架（Esc）">{ICO.back}<span>书架</span></button>
-          {/* **EPUB 要真取到目录才摆这个键**：摆一个点开是空的抽屉比不摆更糟；
-              PDF 一律摆——自建目录的入口在里面（`有目录入口` 那个判据） */}
-          {/* 两轨现在共用一份状态配方，「开着」只认 `aria-current`（整格填充）。
-              原来这里是两套：左轨认 `aria-current` 只改字色、右轨认 `.on` 才填充，
-              而 `.on` 写在左轨上什么都不做。 */}
-          {有目录入口 && (
-            <button
-              ref={目录键}
-              aria-current={tocOpen}
-              onClick={() => 切换('目录')}
-              title={`开关目录侧栏（${键('toc')}）`}
-            >
-              {ICO.toc}<span>目录</span>
-            </button>
-          )}
-          {/* 设置：纸色、字号、行距、正文字体。**和 txt 阅读器同一个面板**
-              （`ReadSettings.tsx`），不是这儿抄一份。
-              ⚠️ PDF 那一页是 canvas 上的一张图，「字」那一组作用不到它——
-              `能改正文` 因此只对 EPUB 成立，那时候整组不摆出来。 */}
-          <button
-            ref={设置键}
-            aria-current={panel}
-            onClick={() => 切换('设置')}
-            title={viewer === 'pdf' ? '阅读方式、纸色和自动滚动速度' : '纸色、字号、行距、繁简'}
-          >
-            {ICO.gear}<span>设置</span>
-          </button>
-          <NightToggle theme={settings.theme} setTheme={(v) => set('theme', v)} />
-          <ImmersiveToggle active={纯净} shortcut={键('immersive')} onToggle={切纯净} />
-          {viewer === 'pdf' && (
-            <>
-              <button onClick={() => setZoom((z) => Math.min(4, Number((z + 0.2).toFixed(1))))}
-                disabled={zoom >= 4} title="放大 PDF 页面">{ICO.up}<span>放大</span></button>
-              <button onClick={() => setZoom((z) => Math.max(0.4, Number((z - 0.2).toFixed(1))))}
-                disabled={zoom <= 0.4} title="缩小 PDF 页面">{ICO.down}<span>缩小</span></button>
-            </>
-          )}
-          {onEdit && (
-            <button onClick={onEdit} title="改书名、作者、封面、简介这些（不离开阅读）">
-              {ICO.info}<span>编辑</span>
-            </button>
-          )}
-        </nav>
-
-        {/* 右轨：读的时候临时用一下的那几样。和 txt 阅读器同一个位置、同一套样式 */}
-        <div className="reader-tools" role="group" aria-label="本书工具" ref={右轨}>
+        <ReaderActions
+          immersion={immersion} shortcut={键('immersive')} onExit={切纯净}
+          panel={工具层} setPanel={set工具层} overlay={有浮层} choose={切换} close={() => 只开一个(null)}
+          moreButton={更多键} right={右轨} reviewing={!!reviewing} onEdit={onEdit}
+          navigation={<>
+              <button onClick={onExit} title={`返回${exitLabel}（Esc）`}>{ICO.back}<span>{exitLabel}</span></button>
+              {/* **EPUB 要真取到目录才摆这个键**：摆一个点开是空的抽屉比不摆更糟；
+                  PDF 一律摆——自建目录的入口在里面（`有目录入口` 那个判据） */}
+              {/* 两轨现在共用一份状态配方，「开着」只认 `aria-current`（整格填充）。
+                  原来这里是两套：左轨认 `aria-current` 只改字色、右轨认 `.on` 才填充，
+                  而 `.on` 写在左轨上什么都不做。 */}
+              {有目录入口 && (
+                <button
+                  ref={目录键}
+                  aria-current={tocOpen}
+                  onClick={() => 切换('目录')}
+                  title={`开关目录侧栏（${键('toc')}）`}
+                >
+                  {ICO.toc}<span>目录</span>
+                </button>
+              )}
+              {/* 设置：纸色、字号、行距、正文字体。**和 txt 阅读器同一个面板**
+                  （`ReadSettings.tsx`），不是这儿抄一份。
+                  ⚠️ PDF 那一页是 canvas 上的一张图，「字」那一组作用不到它——
+                  `能改正文` 因此只对 EPUB 成立，那时候整组不摆出来。 */}
+              <button
+                ref={设置键}
+                aria-current={panel}
+                onClick={() => 切换('设置')}
+                title={viewer === 'pdf' ? '阅读方式、纸色和自动滚动速度' : '纸色、字号、行距、繁简'}
+              >
+                {ICO.gear}<span>设置</span>
+              </button>
+              <NightToggle night={night} setTheme={(v) => set('theme', v)} />
+              <ImmersiveToggle active={纯净} shortcut={键('immersive')} onToggle={切纯净} />
+              {viewer === 'pdf' && (
+                <>
+                  <button onClick={() => setZoom((z) => Math.min(4, Number((z + 0.2).toFixed(1))))}
+                    disabled={zoom >= 4} title="放大 PDF 页面">{ICO.up}<span>放大</span></button>
+                  <button onClick={() => setZoom((z) => Math.max(0.4, Number((z - 0.2).toFixed(1))))}
+                    disabled={zoom <= 0.4} title="缩小 PDF 页面">{ICO.down}<span>缩小</span></button>
+                </>
+              )}
+          </>}
+        >
           {/* **评价是那条「右轨对 PDF/EPUB 一条都不成立」规矩的唯一例外**：
               评分和短评存在 `reading_state` 里、按 book_id 记，和格式一个字的关系都没有。
               理由整段写在 `ReviewCard.tsx` 上面 */}
@@ -2776,10 +2813,13 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
           {/* 自动滚。**和 txt 阅读器同一个键、同一句说明**。
               翻页那一档它是灰的——那一屏根本不滚，摆一个点了没反应的键比没有更糟 */}
           <button
-            aria-current={滚着}
-            disabled={settings.mode === 'page'}
-            onClick={() => set滚着((v) => !v)}
-            title={`自动往下滚，读到底自动接下一${位}（${键('autoScroll')}）。左右翻页模式下用不上`}
+            ref={scroll.button}
+            aria-current={scroll.running}
+            aria-expanded={scroll.open}
+            disabled={settings.mode === 'page' || busy || !!err}
+            onClick={toggleScroll}
+            title={settings.mode === 'page' ? '切换到下滑模式后可自动滚动'
+              : (scroll.running ? '暂停' : '开始') + '自动滚动（' + 键('autoScroll') + '）'}
           >
             {ICO.auto}<span>自动滚</span>
           </button>
@@ -2789,7 +2829,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
             ref={朗读键}
             /* 同 `Reader.tsx`：原来 `.on` 绑在不在念、`aria-current` 绑层开没开，
                两样对不上。一份：**层开着或正在念**都算这一格是活的 */
-            aria-current={ttsOpen || tts.speaking}
+            aria-current={ttsOpen || tts.speaking || tts.paused}
             onClick={() => 切换('朗读')}
             title={
               settings.ttsEngine === 'system'
@@ -2799,15 +2839,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
           >
             {ICO.tts}<span>朗读</span>
           </button>
-          <button
-            ref={评价键}
-            aria-current={!!reviewing}
-            onClick={() => 切换('评价')}
-            title="给这本书打分、写一句短评。读不下去了也记一句，下次在书架上就能看见"
-          >
-            {ICO.star}<span>评价</span>
-          </button>
-        </div>
+        </ReaderActions>
 
         {/* 选中一段文字：**贴着它开**，和 txt 阅读器一套（`.note-pop`）。
             四个色块前面要有个动词——光四个圆点看不出点下去会发生什么 */}
@@ -2816,6 +2848,8 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
             className="note-pop note-pick card" role="dialog" aria-label="刚划的这一段"
             ref={贴住}
             data-anchor-top={待划.at.锚顶}
+            data-anchor-bottom={待划.at.top}
+            data-anchor-left={待划.at.left}
             style={{ top: 待划.at.top, left: 待划.at.left }}
           >
             {待划.锚.偏移 < 0 ? (
@@ -2832,8 +2866,9 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
               </>
             ) : (
               <HighlightPickCard
+                key={待划.cfi ?? 待划.rect ?? [待划.锚.位置, 待划.锚.偏移, 待划.锚.长].join(':')}
                 摘录={待划.text}
-                存划线={(c, n) => 存划线(c, n)}
+                存划线={存划线}
                 取消={() => set待划(null)}
               />
             )}
@@ -2848,12 +2883,15 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
             className="note-pop card" role="dialog" aria-label="这条划线的笔记"
             ref={贴住}
             data-anchor-top={看笔记.at.锚顶}
+            data-anchor-bottom={看笔记.at.top}
+            data-anchor-left={看笔记.at.left}
             style={{ top: 看笔记.at.top, left: 看笔记.at.left, '--note-color': 实色(看笔记.h.color, 色板) } as CSSProperties}
           >
             {/* 卡片里面**和 txt 阅读器共用一份**（`NoteCard`）——
                 这两张卡原来各写各的，而且真的分叉了（那边没笔记的一点就删）。
                 贴在哪儿仍然是这边自己的事：查看器要处理 iframe，算法不一样 */}
             <NoteCard
+              key={看笔记.h.id}
               笔记={看笔记.h.note}
               颜色={看笔记.h.color}
               存笔记={async (note) => {
@@ -2865,7 +2903,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
               }}
               改颜色={async (c) => {
                 await rpc('highlight.setColor', { id: 看笔记.h.id, color: c });
-                set看笔记((v) => (v ? { ...v, h: { ...v.h, color: c } } : v));
+                set看笔记((v) => (v?.h.id === 看笔记.h.id ? { ...v, h: { ...v.h, color: c } } : v));
                 重取划线();
               }}
               删掉={async () => {
@@ -2888,7 +2926,7 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
         )}
 
         {ttsOpen && (
-          <div className="reader-panel" ref={朗读层} style={朗读位}>
+          <div className="reader-panel tts-dock" ref={朗读层} aria-label="朗读">
             <TtsLayer
               收起={() => 切换('朗读')}
               tts={tts}
@@ -2903,8 +2941,9 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
         )}
 
         {panel && (
-          <div className="reader-panel" ref={设置层} style={设置位}>
+          <div className="reader-panel read-options" ref={设置层}>
             <ReadSettingsPanel
+              immersion={immersion} setImmersion={setImmersion}
               收起={() => 切换('设置')}
               settings={settings}
               set={set}
@@ -2944,12 +2983,10 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
             层Ref={搜索层}
             搜={(q) => 搜正文.current(q)}
             上限={搜索上限}
-            onJump={(h, 词) => {
-              if (h.chapterIdx !== 当前位置) 手动定位('goto', h.chapterIdx);
-              else api.current.goto?.(h.chapterIdx);
+            onReturn={() => restoreOrigin(jumpOrigin.current)}
+            onJump={(h, 词, first) => void jumpFromPanel(h.chapterIdx, first, () => {
               if (h.ordinal !== undefined) 定位到处.current(h.chapterIdx, 词, h.ordinal);
-              只开一个(null);
-            }}
+            })}
             onClose={() => 只开一个(null)}
           />
         )}
@@ -2967,12 +3004,10 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
             跳到别的书={onOpenBook}
             chapters={toc.map((c) => ({ idx: c.index, title: c.label.trim() }))}
             兜底位置名={(i) => (viewer === 'pdf' ? `第 ${i} 页` : `第 ${i + 1} 节`)}
-            onJump={(idx, _off, 划线id) => {
-              if (idx !== 当前位置) 手动定位('goto', idx);
-              else api.current.goto?.(idx);
-              只开一个(null);
+            onReturn={() => restoreOrigin(jumpOrigin.current)}
+            onJump={(idx, _off, 划线id, first) => void jumpFromPanel(idx, first, () => {
               if (划线id !== undefined) 定位到.current(划线id);
-            }}
+            })}
             onClose={() => 只开一个(null)}
           />
         )}
@@ -2989,7 +3024,12 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
           />
         )}
 
-        <div className="reader-body viewer-body" ref={readingBody}>
+        <div className="reader-body viewer-body" ref={readingBody}
+          onPointerDownCapture={e => { if (e.target === e.currentTarget) tap.down(e.nativeEvent); }}
+          onClick={e => {
+            if (纯净 && e.target === e.currentTarget) tap.click(e.nativeEvent, e.currentTarget);
+          }}
+        >
           {err && (
             <p className="danger">
               {err.message}
@@ -3047,22 +3087,30 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
           <div
             ref={box}
             className={'viewer-stage' + (框选中 ? ' 框选中' : '')}
-            onClick={(e) => {
-              const r = e.currentTarget.getBoundingClientRect();
-              const 选 = window.getSelection();
-              点正文.current(e.clientX - r.left, r.width, e.target as Element, !!选 && !选.isCollapsed);
-            }}
+            onPointerDownCapture={e => tap.down(e.nativeEvent)}
+            onClick={e => tap.click(e.nativeEvent, e.currentTarget)}
           />
         </div>
 
+        {scroll.open && <ScrollDock scroll={scroll} settings={settings} pixels
+          change={v => set('autoScroll', v)} />}
         <ReaderPager
+          immersive={纯净} toolsOpen={工具层 === '工具'}
           unit="页"
-          position={viewer === 'pdf' ? `${page} / ${pages || '…'} 页` : pct == null ? undefined : `${pct}%`}
+          seek={{
+            unit: 位, index: 当前位置, total: viewer === 'pdf' ? pages : sections,
+            percent: viewer === 'epub' ? pct ?? undefined : undefined,
+            titleAt: i => entryAt(i)?.label, go: jumpFromToc,
+            toc: 有目录入口 ? () => 切换('目录') : undefined,
+          }}
+          position={viewer === 'pdf' ? `缩放 ${Math.round(zoom * 100)}%` : undefined}
           previous={{ run: () => 手动定位('prev'), disabled: viewer === 'pdf' && page <= 1, title: `上一页（${键('prev')}）` }}
           next={{ run: () => 手动定位('next'), disabled: viewer === 'pdf' && page >= pages, title: `下一页（${键('next')}）` }}
         >
           {查阅中 && <ResumeFromLookup disabled={busy || readyBook !== bookId} onResume={从这里继续读} />}
-          <span className="foot-at" title={当前章名 ?? undefined}>{当前章名 !== bookTitle ? 当前章名 : null}</span>
+          {seekOrigin && <button className="foot-return"
+            title={`返回第 ${seekOrigin.index + (viewer === 'pdf' ? 0 : 1)} ${位} · ${entryAt(seekOrigin.index)?.label ?? bookTitle}`}
+            onClick={() => { void restoreOrigin(seekOrigin); setSeekOrigin(null); }}>返回原处</button>}
           {/*
             * **划线漂了要说一声**（判据抄 `Reader.tsx` 那一处）。
             *
@@ -3081,21 +3129,6 @@ export function FileViewer({ bookId, bookTitle, path, viewer, location, onOpenBo
               {漂了} 条划线对不上原文了
             </button>
           )}
-          {/* PDF 才有整本的页码，拖得动；EPUB 那边 epub.js 要先生成 locations 才谈得上按比例跳 */}
-          {viewer === 'pdf' && pages > 1 && (
-            <input
-              className="foot-range"
-              type="range"
-              min={1}
-              max={pages}
-              value={page}
-              style={{ '--foot-fill': `${((page - 1) / (pages - 1)) * 100}%` } as CSSProperties}
-              aria-label="跳到第几页"
-              aria-valuetext={`第 ${page} 页`}
-              onChange={(e) => 手动定位('goto', Number(e.target.value))}
-            />
-          )}
-          {viewer === 'pdf' && <span className="foot-pct" title="缩放比例">{Math.round(zoom * 100)}%</span>}
         </ReaderPager>
       </div>
 

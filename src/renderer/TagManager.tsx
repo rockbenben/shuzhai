@@ -1,3 +1,4 @@
+import { ToolTitle } from './ToolTitle.tsx';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { rpc } from './rpc.ts';
 import type { Tag } from '../core/library.ts';
@@ -91,12 +92,12 @@ export function TagManager({ onClose }: { onClose: (changed: boolean) => void })
     <div className="modal-backdrop" onClick={() => onClose(changed)}>
       <div className="modal tool-modal" onClick={(e) => e.stopPropagation()}>
         <div className="tool-head">
-          <h2>标签管理</h2>
+          <ToolTitle icon="tag">标签管理</ToolTitle>
           {/* 一个标签都没有时不讲「改名即合并」——那是有标签之后才用得上的规矩。
               空状态该说的是**下一步去哪儿**，不是这里的操作语义 */}
           {tags.length > 0 && (
             <p className="muted tool-head-sub">
-              共 {tags.length} 个标签。<strong>改成一个已经存在的名字就是合并</strong>——两个标签的书会并到一起，两边都打过的书只算一次。
+              共 {tags.length} 个标签。点击标签名可改名，改为已有名称时可确认合并。
             </p>
           )}
 
@@ -106,7 +107,7 @@ export function TagManager({ onClose }: { onClose: (changed: boolean) => void })
               type="search"
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="搜标签名。想合并就搜那个词，几个变体会一起出来"
+              placeholder="搜标签名"
               style={{ width: '100%', marginTop: '.55rem' }}
             />
           )}
@@ -178,7 +179,7 @@ export function TagManager({ onClose }: { onClose: (changed: boolean) => void })
                   </>
                 ) : (
                   <button
-                    className="danger"
+                    className="danger tag-delete"
                     onClick={() => setConfirming(t.id)}
                     title="删掉这个标签，以及它在所有书上的关联"
                   >

@@ -61,7 +61,7 @@ const 开书 = async (id) => {
  *
  * ⚠️ **已经开着就先收掉再点。** 右轨那排键是 toggle（`只开一个(开着的 === w ? null : w)`），
  * 面板开着时再点一次是**把它关掉**，于是第二次 `搜()` 拿不到输入框。
- * 一条走查里连点数处就必须收一次，否则第一条之后的每一条都是空的。
+ * 每次独立搜索从新会话开始，连续切换则直接操作收起后的导航条。
  *
  * 卡在哪一步记在 `搜卡` 里，跟着读数一起印出来——走查最怕「一句 0 处」
  * 而分不清是功能坏了还是根本没点着。
@@ -194,12 +194,30 @@ const 搜到了 = await 搜(txt词);
 const 有几处 = await 命中数();
 step('书内搜索列得出命中', 搜到了 && 有几处 >= 3, `拿到 ${有几处} 处`);
 
-/*
- * ⚠️ **每点一条都要重新搜一遍。** 点下去的那一下 `FindInBook` 自己就把面板收了
- * （「开着浮层点正文是收起来」那一族规矩），所以上一条点完，下一处的列表已经没了。
- * 复用旧列表的症状是 `querySelectorAll` 拿到 0 条、于是「第 2 处」根本没被点过，
- * 而断言只是拿到一个空的落点——看起来像落点坏了。
- */
+const 点导航 = (label) => ev(`(() => {
+  const b = [...document.querySelectorAll('.find-panel button')].find(el => el.textContent.trim() === ${JSON.stringify(label)});
+  b?.click();
+  return !!b;
+})()`);
+const 当前命中 = (n) => until(`document.querySelector('.find-count')?.textContent.startsWith('${n} / ')
+  && CSS.highlights.get('reader-match')?.values().next().value.toString() === ${JSON.stringify(txt词)}`);
+const 视口 = "document.querySelector('.reader-body').scrollTop";
+await ev(视口 + ' = 137');
+await wait(250);
+const 原位置 = await ev(视口);
+const 原章 = await ev("document.querySelector('article[data-chapter]').dataset.chapter");
+const 连跳 = await 点第k条(1) && await 当前命中(1)
+  && await 点导航('下一处') && await 当前命中(2)
+  && await 点导航('上一处') && await 当前命中(1);
+step('同一次搜索可连续切换，正文标出选中的词', 连跳);
+const 展开 = await 点导航('结果') && await until("document.querySelector('.find-hit')?.getAttribute('aria-current') === 'true'");
+step('展开列表保留当前结果', 展开);
+const 返回 = await 点第k条(4) && await 当前命中(4) && await 点导航('返回原处')
+  && await until(`!document.querySelector('.find-panel') && document.querySelector('article[data-chapter="${原章}"]')
+    && Math.abs(${视口} - ${原位置}) < 2`);
+step('连续查找再跨章，返回搜索前的滚动位置', 返回, 原位置 + ' → ' + await ev(视口));
+
+// 单独打开搜索，验证每一处作为首次跳转的落点。
 const 点一处 = async (词, k) => {
   if (!(await 搜(词))) return null;
   if (!(await 点第k条(k))) return null;
@@ -318,6 +336,9 @@ if (PDF本) {
   const 进了 = await until("!!document.querySelector('.pdf-page')", 30000);
   step('PDF 的页真的铺开了', 进了);
   if (进了) {
+    await ev(视口 + ' = 120');
+    await wait(350);
+    const pdfTop = await ev(视口);
     const 有 = await 搜(PDF词);
     step('PDF 里搜得到', 有 && (await 命中数()) >= 2,
       `拿到 ${await 命中数()} 处，面板说「${await 读数()}」${搜卡 ? '（卡在' + 搜卡 + '）' : ''}`);
@@ -338,6 +359,9 @@ if (PDF本) {
     step('PDF 落点确实落在它自己那一条上', 落?.页 === 2, `量到第 ${落?.页} 页，本该第 2 页`);
     step('PDF 闪起来那一段的文字正好是搜的词（Range 边界没画歪）', 落?.文字 === PDF词,
       `量到「${落?.文字}」`);
+    const next = await 点导航('下一处') && await until("CSS.highlights.get('shuzhai-flash')?.values().next().value.startContainer.parentElement.closest('.pdf-page')?.dataset.n === '3'");
+    const back = await 点导航('返回原处') && await until(`Math.abs(${视口} - ${pdfTop}) < 2`);
+    step('PDF 连跳后返回原滚动位置', next && back, pdfTop + ' → ' + await ev(视口));
   }
 } else {
   step('测试库里有一本 PDF', false, '没找到——find.mjs 的第二段跑不起来');
@@ -363,6 +387,8 @@ if (EPUB本) {
   step('EPUB 的节真的铺开了（iframe 里有正文）', 进了);
   if (进了) {
     const EPUB词 = '柳暗花明';
+    const epubText = "document.querySelector('iframe')?.contentDocument?.body?.textContent?.slice(0, 120)";
+    const before = await ev(epubText);
     const 有 = await 搜(EPUB词);
     step('EPUB 里搜得到', 有 && (await 命中数()) >= 3,
       `拿到 ${await 命中数()} 处，面板说「${await 读数()}」${搜卡 ? '（卡在' + 搜卡 + '）' : ''}`);
@@ -380,6 +406,8 @@ if (EPUB本) {
     step('EPUB 点第 3 条能落到那一处（闪得起来）', 第3 && 闪了);
     step('EPUB 闪起来那一段的文字正好是搜的词（Range 边界没画歪）', 文字 === EPUB词,
       `读到「${文字}」`);
+    const back = await 点导航('返回原处') && await until(async () => before && before === await ev(epubText));
+    step('EPUB 搜索后返回原节', back);
   }
 } else {
   step('测试库里有一本 EPUB', false, '没找到——find.mjs 的第三段跑不起来');

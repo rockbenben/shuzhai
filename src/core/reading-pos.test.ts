@@ -7,7 +7,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { anchorIndex, anchorOffset, atEndScrolling, atEndPaging, END_SLACK_PX, 点到哪边, 该卸几章 } from './reading-pos.ts';
+import { anchorIndex, anchorOffset, atEndScrolling, atEndPaging, END_SLACK_PX, 点到哪边, 超出窗口, 该卸几章 } from './reading-pos.ts';
 
 test('长章按需量位置，跨块同页取最后一个起点', () => {
   for (const cutoff of [-1, 0, 1, 1337, 4095, 4096]) {
@@ -135,4 +135,21 @@ test('卸章：怎么卸都至少留一章在窗口里', () => {
   assert.equal(该卸几章(窗, 99000, 99, 0), 0, '而「留一章」不能让「保住当前章」失效');
   assert.equal(该卸几章(窗, 5000, 0, 99), 0, '没到上限就一章都不动');
   assert.equal(该卸几章([], 5000, 3, 99), 0, '空窗口');
+});
+
+test('连续阅读按实际段数回收旧长章，短章仍允许向前回看', () => {
+  assert.equal(超出窗口(Array(12).fill(40)), 0);
+  assert.equal(超出窗口(Array(14).fill(40)), 2);
+  assert.equal(超出窗口([2000, 1600, 600]), 1);
+  assert.equal(超出窗口([50, 4000, 600]), 2);
+  assert.equal(超出窗口([1200, 600, 600]), 0);
+});
+
+test('暂停在段距内保存下一段，上一段还露一点时保留上一段', () => {
+  const rows = [{ offset: 13684, pos: -80, bottom: -1.1 }, { offset: 13745, pos: 7.7, bottom: 87 }];
+  assert.equal(anchorOffset(rows, 4, 0), 13745);
+  assert.equal(anchorOffset(rows, 4, -1.2), 13684);
+  assert.equal(anchorOffset(rows, 4, -1.1), 13745);
+  assert.equal(anchorOffset(rows.slice(0, 1), 4, 0), 13684);
+  assert.equal(anchorOffset(rows, -100, -104), 0);
 });

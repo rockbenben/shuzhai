@@ -135,7 +135,7 @@ sed -n '1234,1300p' docs/lessons.md   # 读那一段
 
 ### `src/renderer/resume.ts`
 
-**继续阅读浮钮的三件纯判断**：位置说明（PDF/EPUB 只说「上次读到的位置」，不报第 1 章）、进度弧（**只认 txt 的真实百分比**，PDF/EPUB 没分母就返回 null，连轨道都不画）、选哪一本（**只挑在读且有 `path` 的**）。⚠️ **`选续读` 假定输入已按最后阅读时间排好**——`reading.recent` 必须用 `strftime('%s')` 比时刻，字符串比会让 ISO 写法压过晚一小时的那本，浮钮指错书不报错。
+**继续阅读按钮的三件纯判断**：位置说明（PDF/EPUB 只说「上次读到的位置」，不报第 1 章）、进度弧（**只认 txt 的真实百分比**，PDF/EPUB 没分母就返回 null，连轨道都不画）、选哪一本（**只挑在读且有 `path` 的**）。⚠️ **`选续读` 假定输入已按最后阅读时间排好**——`reading.recent` 必须用 `strftime('%s')` 比时刻，字符串比会让 ISO 写法压过晚一小时的那本，按钮指错书不报错。
 
 ### `src/renderer/NoteCard.tsx`
 
@@ -346,7 +346,7 @@ sed -n '1234,1300p' docs/lessons.md   # 读那一段
 
 ### `src/core/status.ts`
 
-阅读状态、书签、阅读会话（spec §5）。⚠️ **`recentBooks` 的「最近」用 `strftime('%s', last_read_at)` 比时刻，不按字符串**：库里可以同时有 `datetime('now')` 和备份恢复写进来的 ISO，字符串比时 09:00 会压过 10:00；继续阅读浮钮认的就是第一本，指错书不报错。
+阅读状态、书签、阅读会话（spec §5）。⚠️ **`recentBooks` 的「最近」用 `strftime('%s', last_read_at)` 比时刻，不按字符串**：库里可以同时有 `datetime('now')` 和备份恢复写进来的 ISO，字符串比时 09:00 会压过 10:00；继续阅读按钮认的就是第一本，指错书不报错。
 
 ### `src/core/reader.ts`
 
@@ -468,6 +468,10 @@ AI 维护接口的三个端点（spec §13.1）。⚠️ **只读连接必须写
 ### `src/main/isolated-profile.ts`
 
 校验走查启动用的档案路径。主进程在加锁、迁移和开库之前遇到无效路径就退出。走查使用 `scripts/ui-check/launch.mjs`。
+
+### `src/main/window-activation.ts`
+
+复用主窗口，依次复原、显示并聚焦；调用者直接传主窗口引用，不从 Electron 的窗口列表猜。
 
 ### `src/main/renderer-policy.ts`
 

@@ -248,9 +248,10 @@ if (await openTool('标签管理')) {
 // 第一版靠 `minRating: 1` 判断「有没有评过分的书」就开跑，
 // 结果撞上一本 2 分的：`minRating: 3` 后端算 0、界面也 0，
 // **两边都是 0 当然一致，这条断言什么都没证明**。
-const oneBook = ((await rpc('book.list', { limit: 1 })).r ?? [])[0];
-await rpc('reading.setStatus', { bookId: oneBook?.id, rating: 5 });
-const anyRated = ((await rpc('book.matchCount', { filter: { minRating: 3 } })).r ?? {}).n ?? 0;
+// 默认「全部」不展示弃坑书。用可见卡片作为样本，按同一档位核对数量。
+await rpc('reading.setStatus', { bookId: someBooks[0], rating: 5 });
+const shelfCount = async scope => (await rpc('book.counts', { scope })).r?.all;
+const anyRated = await shelfCount({ minRating: 3 });
 if (anyRated > 0) {
   // 开跑前先收拾上一跑留下的同名分类（同本文件开头那段「收拾残局」）
   for (const c of ((await rpc('shelf.list', {})).r ?? [])) {
@@ -261,11 +262,11 @@ if (anyRated > 0) {
   // **等那一排真的出现，别按固定时间猜**（README 第一条：固定等待是假失败的头号来源）
   await until(`[...document.querySelectorAll('.shelf-tabs .chip')].some(c => ${CHIP_LABEL}(c) === '走查·三星以上')`);
   const clicked = await ev(`(() => { const c=[...document.querySelectorAll('.shelf-tabs .chip')].find(x=>${CHIP_LABEL}(x)==='走查·三星以上'); if(!c) return 0; c.click(); return 1; })()`);
-  const expect = ((await rpc('book.matchCount', { filter: { minRating: 3 } })).r ?? {}).n ?? -1;
+  const expect = await shelfCount({ minRating: 3 });
   // 等书架真的收敛到那个数，而不是等一个拍脑袋的毫秒数
   await until(`document.querySelectorAll('.book').length === ${expect}`, 6000);
   const shown = await ev("(() => document.querySelectorAll('.book').length)()");
-  const unfiltered = ((await rpc('book.matchCount', { filter: {} })).r ?? {}).n ?? 0;
+  const unfiltered = await shelfCount({});
   step(
     '按分类筛，书架上剩的和后端算的一致（而且真的筛掉了一些）',
     !!clicked && shown === expect && expect > 0 && expect < unfiltered,
@@ -370,18 +371,17 @@ if (await openTool('批量改状态')) {
 // 「选文件」那两步走 rpc——它们弹的是系统对话框，CDP 从此收不到指令
 // （同 walk.mjs 里「加目录」那步）。**其余全部在界面上验。**
 {
-  const target = ((await rpc('book.list', { limit: 1 })).r ?? [])[0];
-  const title = String(target?.title ?? '');
-  await rpc('reading.setStatus', { bookId: target?.id, rating: 5, comment: '备份走查写的一句' });
+  const bookId = someBooks[0];
+  await rpc('reading.setStatus', { bookId, rating: 5, comment: '备份走查写的一句' });
   const bk = (await rpc('backup.export')).r;
 
   // 丢掉它：清空评分短评，模拟「换了台机器 / 库坏了」
-  await rpc('reading.setStatus', { bookId: target?.id, rating: null, comment: null });
+  await rpc('reading.setStatus', { bookId, rating: null, comment: null });
   await reload();
   // ⚠️ **按 id 认卡片，别按书名**：同名的书是常态（同一本书的 txt 和 epub 各一条
   // 记录，测试库里正好有一对）。按书名拿到的是**第一张**，于是这一段可能在量
   // 另一本书的卡片——而它照样会给出一个「结论」。同本文件 ⑭ ⑮ 那两步栽过一次
-  const cardOf = () => `document.querySelector('.book[data-book-id="${target?.id}"]')`;
+  const cardOf = () => `document.querySelector('.book[data-book-id="${bookId}"]')`;
   /*
    * ⚠️ **`reload()` 之后要等卡片真的铺出来再读 DOM。**
    * 卡片来自 `book.list` 那条异步 rpc，不等就读，`cardOf` 拿到 undefined，
@@ -632,7 +632,9 @@ const cardOf2 = (id) => `document.querySelector('.book[data-book-id="${id}"]')`;
     // 同上：按 id 认卡片
     await ev(`(() => { const a=document.querySelector('.book[data-book-id="${target.id}"]'); if(!a) return 0; a.querySelector('.book-art').click(); return 1; })()`);
     await until("!!document.querySelector('.reader-text')");
-    const btn = "[...document.querySelectorAll('.reader-tools button')].find(b => b.textContent.trim() === '评价')";
+    await ev("document.querySelector('.reader-more').click()");
+    await until("!!document.querySelector('.reader-more-panel')");
+    const btn = "[...document.querySelectorAll('.reader-more-panel button')].find(b => b.textContent.trim() === '评价')";
     const 有按钮 = await ev(`!!(${btn})`);
     if (有按钮) await ev(`(${btn}).click()`);
     await wait(1000);
@@ -1027,7 +1029,9 @@ const cardOf2 = (id) => `document.querySelector('.book[data-book-id="${id}"]')`;
         card.querySelector('.book-art').click(); return 1;
       })()`);
       await until("!!document.querySelector('.reader-text')");
-      await ev("(() => { const b=[...document.querySelectorAll('.reader-tools button')].find(x=>x.textContent.trim()==='评价'); if(b) b.click(); return 1; })()");
+      await ev("document.querySelector('.reader-more').click()");
+      await until("!!document.querySelector('.reader-more-panel')");
+      await ev("(() => { const b=[...document.querySelectorAll('.reader-more-panel button')].find(x=>x.textContent.trim()==='评价'); if(b) b.click(); return 1; })()");
       await until("!!document.querySelector('.reader-main .card .rate-stars')");
     };
     const 回书架 = async () => {
@@ -1463,7 +1467,19 @@ const cardOf2 = (id) => `document.querySelector('.book[data-book-id="${id}"]')`;
       })()`);
       await rpc('reading.save', { bookId: fixture.id, chapterIdx: 0, charOffset: offset });
       await reload();
+      // 低评分的测试书可能已进「弃坑」，默认书架不显示它。
+      if (fixture.reading_status === 'dropped') {
+        if (!await until("!!document.querySelector('.nav-item')") || !await 切到('弃坑')) return false;
+      }
       const card = `.book[data-book-id="${fixture.id}"] .book-art`;
+      // 首批的加载哨兵漏报，仍须能靠实际滚动接上后续段落。下一次 reload 恢复。
+      if (offset === 0) await ev(`(() => {
+        const observe = IntersectionObserver.prototype.observe;
+        IntersectionObserver.prototype.observe = function (el) {
+          if (el.matches('.reader-body > div') && el.textContent.includes('正在加载正文')) return;
+          observe.call(this, el);
+        };
+      })();`);
       if (!await until(`!!document.querySelector(${JSON.stringify(card)})`)) return false;
       await ev(`document.querySelector(${JSON.stringify(card)}).click()`);
       return until("!!document.querySelector('.flow-mode article[data-chapter=\"0\"] p[data-offset]')");
@@ -1502,6 +1518,7 @@ const cardOf2 = (id) => `document.querySelector('.book[data-book-id="${id}"]')`;
         return para?.dataset.offset ?? null;
       })()`);
       await ev(`[...document.querySelectorAll('.reader-rail button')].find(b => b.textContent.trim() === '设置')?.click()`);
+      await ev(`[...document.querySelectorAll('.read-sections button')].find(b => b.textContent === '阅读')?.click()`);
       const modeButton = "[...document.querySelectorAll('.reader-panel button')].find(b => b.textContent.trim() === '按章')";
       const hasMode = await until(`!!(${modeButton})`);
       if (hasMode) await ev(`(${modeButton})?.click()`);

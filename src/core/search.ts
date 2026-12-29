@@ -182,7 +182,7 @@ export function searchMeta(db: DatabaseSync, query: string): unknown[] {
   const like = likeArg(query);
   return db
     .prepare(
-      `select b.id as bookId, b.title, b.author,
+      `select b.id as bookId, b.title, b.author, b.aliases, r.drop_reason as dropReason,
               -- **评分和短评要跟着结果走。** 这个应用的正事是「下次不用再想这本
               -- 我看过没」，而用户最常走的就是在这儿搜书名——卡片上兑现了那句
               -- 「烂尾了别看」，搜索结果里却看不到，等于在最该回答的地方不答。
@@ -220,6 +220,7 @@ export function searchMeta(db: DatabaseSync, query: string): unknown[] {
  * 慢一些，但**有结果**，而不是骗人说没有。
  */
 export interface FullTextHit extends SearchHit {
+  matchStart: number;
   anchor: TextSearchAnchor;
 }
 
@@ -250,6 +251,7 @@ export function searchFullText(db: DatabaseSync, query: string, limit = 200): Fu
 
   const literal = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu');
   const hits: FullTextHit[] = [];
+  const radius = 32;
   for (const { bookId, chapterIdx, content } of rows) {
     // 片段和落点一起从首个可见命中生成，避免插图地址出现在结果里。
     for (const segment of splitImages(content).segments) {
@@ -262,7 +264,8 @@ export function searchFullText(db: DatabaseSync, query: string, limit = 200): Fu
         chapterIdx,
         bookTitle: t?.bookTitle ?? '（未知）',
         chapterTitle: t?.chapterTitle ?? `第 ${chapterIdx + 1} 章`,
-        snippet: makeSnippet(segment.text, match[0], 24, match.index),
+        snippet: makeSnippet(segment.text, match[0], radius, match.index),
+        matchStart: Math.min(match.index, radius + 1),
         anchor: { offset: segment.offset + match.index, text: match[0] },
       });
       if (hits.length === limit) return hits;
@@ -451,7 +454,7 @@ export async function searchInBook(
               bookTitle,
               chapterIdx: c.idx,
               chapterTitle,
-              snippet: makeSnippet(visible.slice(Math.max(0, at - 20), at + q.length + 20), q),
+              snippet: makeSnippet(visible, q, 30, at),
               ordinal: 第几处,
             });
             if (hits.length >= 500) return hits;

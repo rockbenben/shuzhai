@@ -1,3 +1,4 @@
+import { ToolTitle } from './ToolTitle.tsx';
 import { useState } from 'react';
 import { rpc } from './rpc.ts';
 
@@ -48,12 +49,15 @@ export function ExportDialog({ book, onClose }: Props) {
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h2>
+      <div className="modal tool-modal shelf-form" onClick={(e) => e.stopPropagation()}>
+        <header className="tool-head">
+          <ToolTitle icon="download">
           {/* 侧栏那个按钮叫「导出表格」，正文也说「导成一份表格」——
               标题却写「元数据」，同一件事三个说法，而「元数据」还是个系统词 */}
           {book ? `导出《${book.title}》` : '导出书库表格'}
-        </h2>
+        </ToolTitle>
+        </header>
+        <div className="tool-body">
         <p className="muted" style={{ margin: '0 0 0.8rem', fontSize: '0.85rem' }}>
           {/* 这里原来是一整条字符串，里面带着 `**原 txt 一个字节都不会动**`——
               markdown 的星号在 JSX 里不会变成加粗，界面上就是四个星号。
@@ -61,7 +65,7 @@ export function ExportDialog({ book, onClose }: Props) {
           {book ? (
             <>按章节读出来写一份新文件到你选的文件夹。<strong>原 txt 一个字节都不会动</strong>。</>
           ) : (
-            '把全库的书名、作者、字数、阅读状态、评分短评、标签导出来，表格或 JSON 二选一。'
+            '导出全库的书名、作者、字数、阅读状态、评分、短评和标签。'
           )}
         </p>
 
@@ -73,7 +77,7 @@ export function ExportDialog({ book, onClose }: Props) {
             </label>
           )}
 
-          <div className="row">
+          <div className={book ? 'row' : 'export-formats'}>
             {book ? (
               <>
                 <button onClick={() => void run('epub')} disabled={busy}>导出 EPUB</button>
@@ -91,8 +95,8 @@ export function ExportDialog({ book, onClose }: Props) {
               </>
             ) : (
               <>
-                <button onClick={() => void run('csv')} disabled={busy}>导出 CSV</button>
-                <button onClick={() => void run('json')} disabled={busy}>导出 JSON</button>
+                <button onClick={() => void run('csv')} disabled={busy}><strong>导出 CSV</strong><span>用 Excel 或 WPS 打开表格</span></button>
+                <button onClick={() => void run('json')} disabled={busy}><strong>导出 JSON</strong><span>保留结构化数据，方便程序处理</span></button>
               </>
             )}
           </div>
@@ -105,7 +109,8 @@ export function ExportDialog({ book, onClose }: Props) {
         )}
         {error && <p className="danger" style={{ marginBottom: 0 }}>{error}</p>}
 
-        <div className="row modal-actions" style={{ marginTop: '.9rem', justifyContent: 'flex-end' }}>
+        </div>
+        <div className="row modal-actions tool-foot" style={{ justifyContent: 'flex-end' }}>
           <button onClick={onClose}>关闭</button>
         </div>
       </div>

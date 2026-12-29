@@ -266,6 +266,7 @@ const SURFACES = [
   { name: '正文净化', nav: '正文净化' , expect: '.modal' },
   { name: '导出表格', nav: '导出表格' , expect: '.modal' },
   { name: '备份', nav: '备份' , expect: '.modal' },
+  { name: '阅读统计', nav: '阅读统计', expect: '.reading-statistics .stats-kpi-grid', wait: 3200 },
   { name: '设置', nav: '设置' , expect: '.modal' },
   { name: '编辑一本书', card: '编辑' , expect: '.modal' },
   /* 这三样从卡片工具条搬进了「编辑一本书」——卡片那排原来是五个，
@@ -499,7 +500,7 @@ const SURFACES = [
     open: "(() => { const c=[...document.querySelectorAll('.book')].find(x =>"
       + " ((x.querySelector('.book-sub')||{}).textContent||'').includes('章')"
       + " && !/文件缺失|未解析|PDF/.test(x.textContent)); if(!c) return 0; c.querySelector('.book-art').click();"
-      + " let n=0; const t=setInterval(() => { const b=[...document.querySelectorAll('.reader-tools button')].find(x=>/书签、划线/.test(x.title||''));"
+      + " let n=0; const t=setInterval(() => { const b=[...document.querySelectorAll('.reader-tools button')].find(x=>x.textContent.trim()==='书签划线');"
       + "   if (b) { b.click(); clearInterval(t); } else if (++n > 40) clearInterval(t); }, 200); return 1; })()",
     close: "(() => { const b=[...document.querySelectorAll('.modal button')].find(x=>x.textContent.trim()==='关闭'); if(b) b.click();"
       + " const r=[...document.querySelectorAll('.reader-rail button')].find(x=>x.textContent.includes('书架')); if(r) r.click(); return 1; })()" },
@@ -1101,7 +1102,8 @@ const PROBE = String.raw`
       }
     }
     if (!el.children.length && (el.textContent || '').trim().length > 1) {
-      const fg = rgb(s.color);
+      // PDF 的可见文字由画布绘制，透明文字层只用于选字。
+      const fg = s.color === 'rgba(0, 0, 0, 0)' && el.closest('.pdf-page .textLayer') ? null : rgb(s.color);
       if (fg) {
         const ratio = crBg(fg, bgOf(el));
         const px = parseFloat(s.fontSize);
@@ -1190,8 +1192,8 @@ const PROBE = String.raw`
       控件: m.querySelectorAll('input,textarea,select,button').length,
       说明: Math.round([...m.querySelectorAll('.muted')].reduce((a, x) => a + x.getBoundingClientRect().height, 0)),
     });
-    if (r.height > vh - 8 && s.overflowY !== 'auto' && s.overflowY !== 'scroll') {
-      push({ 类: '弹窗超高且不能滚', 元素: '.' + String(m.className).split(/\s+/).join('.'), 值: Math.round(r.height) + ' > ' + vh });
+    if (m.scrollHeight > m.clientHeight && s.overflowY !== 'auto' && s.overflowY !== 'scroll') {
+      push({ 类: '弹窗超高且不能滚', 元素: '.' + String(m.className).split(/\s+/).join('.'), 值: m.scrollHeight + ' > ' + m.clientHeight });
     }
     if (r.top < -1 || r.bottom > vh + 1) {
       push({ 类: '弹窗超出屏幕', 元素: '.' + String(m.className).split(/\s+/).join('.'), 值: Math.round(r.top) + '~' + Math.round(r.bottom) });

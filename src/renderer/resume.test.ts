@@ -16,7 +16,6 @@ const row = (patch: Partial<ResumeRow> = {}): ResumeRow => ({
 
 test('位置：txt 报章号和百分比', () => {
   assert.equal(续读位置(row()), '第 6 章 · 42%');
-  // 0% 和 100% 不报百分比（前者没读进去，后者该是「读完」而不是浮钮）
   assert.equal(续读位置(row({ percent: 0 })), '第 6 章');
   assert.equal(续读位置(row({ percent: 100 })), '第 6 章');
 });
@@ -42,7 +41,7 @@ test('进度弧只认 txt 的真实百分比；其余一律不画', () => {
 
 test('提示带上「上次读多久前」', () => {
   const now = Date.parse('2026-08-12T11:00:00Z');
-  assert.match(续读提示(row(), now), /^第 6 章 · 42% · 1\s*小时/);
+  assert.match(续读提示(row(), now).label, /第 6 章 · 42% · 1\s*小时/);
 });
 
 test('选续读：读完/弃坑/手工书都跳过，挑第一本有文件的在读书', () => {

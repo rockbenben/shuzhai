@@ -1,11 +1,6 @@
 /*
  * 应用外观（spec §6）。**亮 / 暗 / 跟随系统三档**——阅读纸色是另一件事，
  * 由 JS 写成 `--read-*`，只作用在 `.reader` 里（见 settings.ts 的 Appearance）。
- *
- * **这里的亮色是暖的，不是纯白。** 拆分纸色之后有过一版纯白 + 墨绿的应用外观，
- * 结果书架和阅读器像两个应用：一边冷白一边暖纸。书斋这个名字要的是同一张书桌，
- * 所以应用外观也用同一套暖色，只是比正文那张纸更"桌面"一点。
- * 强调色用赭石 `#8a6d3b`（书脊烫金的调子），不是那个到处都是的墨绿。
  */
 
 :root {
@@ -63,9 +58,12 @@
   --cover-font: 'Source Han Serif SC', 'Noto Serif CJK SC', 'Noto Serif SC', 'Songti SC', 'STZhongsong', 'STSong', 'HarmonyOS Sans SC', 'Microsoft YaHei', sans-serif;
 
   /* 阅读器版式，JS 会覆盖 */
-  --read-size: 21px;
+  --read-size: 22px;
   --read-line: 1.8;
-  --read-width: 53em;
+  --read-width: 44em;
+  --read-col: 968px;
+  --read-para: 0.4em;
+  --paper-inset: min(4vw, 2em);
   --read-indent: 2em;
 }
 
@@ -549,6 +547,9 @@ tbody tr:hover {
   font-size: 0.84rem;
   color: var(--muted);
 }
+:root[data-theme='night'] input:is([type='date'], [type='time']) {
+  color-scheme: dark;
+}
 .stats-date input {
   min-height: 2rem;
   font-variant-numeric: tabular-nums;
@@ -823,60 +824,20 @@ tbody tr:hover {
 /* ── 阅读器 ───────────────────────────── */
 
 .reader {
+  --pop-right: max(5.6rem, calc(50% - var(--read-col) / 2));
   position: relative;
   display: flex;
   height: 100vh;
   overflow: hidden;
 }
 
-/*
- * 目录是**浮层，不挤占正文**（参考用户给的 legado 阅读界面：那边目录是一大片
- * 覆盖上来的面板，正文全程占满）。
- *
- * 原来它是 flex 行里一条 17rem 的实心侧栏。量出来的代价：**1280px 上正文栏
- * 842px，只有 40 字一行**，而这个应用自己的默认版口是 53 字；收起来才是 1113px。
- * 1600 以上 `--read-width: 53em` 先封顶，所以这条只在 1450px 以下咬人——
- * 而 1366×768 / 1440×900 正是最常见的笔记本。
- *
- * `left` 让开左轨（轨在 `left: 1.1rem`，标签最长三个字，实测宽 85px），
- * 于是开着目录时那几个键照样点得到——同参考里的样子。
- */
-/*
- * 目录浮层**盖在正文栏上，不是盖满整屏**（用户的原话：「阅读界面的目录、设置等，
- * 都该在书的显示界面内显示，而不是直接用全屏了」）。
- *
- * 原来是 `left: 7rem; right: 0; top: 0; bottom: 0`——整片阅读区都被它铺满，
- * 而正文栏在 1600 下只占中间 1113px：**一张覆盖整个窗口的面板，
- * 去选一本书里的某一章**。现在它和纸同宽、同上沿，落在底栏之上，
- * 看起来就是「在这本书里面翻目录」。
- *
- * `max()` 是窄窗口的兜底：放不下时退回「让开左轨、右边贴边」，
- * 那时正文本来也占满。
- */
-/*
- * **浮层贴的是「正文栏外沿」还是「右边那排键的内沿」，取决于窗口有多宽。**
- *
- * 那排键在栏外面 4.6rem 处（`.reader-tools` 的 `right` 算式），但窗口一窄，
- * 它的 `max(1.1rem, …)` 就把它按在窗口边上——占掉离右边 1.1～4.6rem 那一条。
- * 而浮层原来贴的是 `max(1.1rem, 栏外沿)`，窄下来之后**正好压在那条上面**。
- *
- * 量出来的（高 800）：**901～1200 这一段全撞**，1280 往上才不撞——
- * 因为那时正文栏才够得着它天然的 1113px 宽度，算式和真实边沿才对得上。
- *
- * 所以下限从 1.1rem 提到 **5.6rem**：4.6（键的外沿）+ 1rem 的缝。
- * 四个右锚点（目录 / 设置·朗读那层 / 书内搜索那层 / 阅读器里的对话框）
- * **共用这一个变量**——原来是四处各写一遍同一个算式，改一处漏三处。
- */
-.reader {
-  --pop-right: max(5.6rem, calc(50% - var(--read-col, 1113px) / 2));
-}
-
+/* 左轨外侧放不下时，贴到轨内侧。两种位置都不改变正文的分页尺寸。 */
 .toc {
   position: absolute;
   top: 2rem;
   bottom: 3.4rem;
-  left: max(7rem, calc(50% - var(--read-col, 1113px) / 2));
-  right: var(--pop-right);
+  width: 21.5rem;
+  left: 5.8rem;
   z-index: 8;
   background: var(--panel);
   border: 1px solid var(--line);
@@ -887,7 +848,7 @@ tbody tr:hover {
   overflow: hidden;
 }
 .toc-head {
-  padding: 0.85rem 1rem;
+  padding: .65rem .85rem .35rem;
   border-bottom: 1px solid var(--line);
 }
 .toc-title {
@@ -911,7 +872,42 @@ tbody tr:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.toc-status {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: .78rem;
+  color: var(--muted);
+  margin-top: .25rem;
+  font-variant-numeric: tabular-nums;
+}
+.toc-t mark {
+  background: color-mix(in srgb, var(--accent) 22%, var(--panel));
+  color: var(--fg);
+  border-radius: 3px;
+}
+.toc-number {
+  color: var(--muted);
+  font-size: .77rem;
+  font-variant-numeric: tabular-nums;
+  min-width: 2em;
+  text-align: right;
+}
+.toc-jump, .toc-resume {
+  width: 100%;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: .82rem;
+  padding: .35rem .55rem;
+}
+.toc-jump, .toc-jump:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+}
 .toc-head input[type='search'] {
+  width: 100%;
   min-height: 2rem;
 }
 /* 浮层的出口。做成文字键而不是图标——参考里那排也是文字（收起/倒序/顶部…），
@@ -928,6 +924,7 @@ tbody tr:hover {
 }
 .toc-list {
   overflow-y: auto;
+  overscroll-behavior: contain;
   flex: 1;
   padding: 0.3rem 0;
 }
@@ -964,7 +961,7 @@ tbody tr:hover {
   background: none;
   border: none;
   border-radius: 0;
-  padding: 0.35rem 0.8rem;
+  padding: .55rem .8rem;
   font-size: 0.87rem;
   color: var(--fg);
 }
@@ -1114,10 +1111,10 @@ tbody tr:hover {
   padding: 0;
   font-size: 1.15rem;
   line-height: 1;
-  color: var(--line);
+  color: var(--muted);
 }
 .rate-stars button.on {
-  color: #f0b429;
+  color: var(--accent);
 }
 .rate-stars .muted {
   margin-left: 0.4rem;
@@ -1384,6 +1381,7 @@ button.toc-more:hover {
 .toc-list .toc-item {
   border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
 }
+.toc-item:focus-visible { outline-offset: -3px; }
 .toc-item:hover {
   background: var(--bg);
 }
@@ -1392,7 +1390,13 @@ button.toc-more:hover {
   box-shadow: inset 3px 0 var(--accent);
   font-weight: 600;
 }
-.toc-item.read {
+.toc-item[aria-current='true']::after {
+  content: '在读';
+  flex: none;
+  font-size: .75rem;
+  color: var(--fg);
+}
+.toc-item.read:not([aria-current='true']) {
   color: var(--muted);
 }
 .toc-vol {
@@ -1438,6 +1442,7 @@ button.toc-more:hover {
   --line: var(--read-edge);
   --muted: var(--read-muted);
   --accent: var(--read-accent);
+  --on-accent: var(--panel);
   --read-scroll-thumb: color-mix(in srgb, var(--read-ink) 65%, transparent);
   background: var(--bg);
   color: var(--fg);
@@ -1503,8 +1508,6 @@ button.toc-more:hover {
 }
 .reader-foot .foot-at:empty { display: none; }
 
-/* 进度条原来用浏览器默认样式，在暖纸和夜间纸上都是一条突兀的蓝灰。
-   轨道用 --line、滑块用 --accent，跟着纸色走 */
 /*
  * **视觉上是一条细线，可点区是 24px 高。**
  *
@@ -1513,9 +1516,11 @@ button.toc-more:hover {
  * 做法：input 自己撑到 24px 高、背景透明，细线画在 track 伪元素上。
  */
 .reader-foot .foot-range {
-  flex: 1;
-  min-width: 4rem;
   appearance: none;
+  margin: 0;
+  min-width: 0;
+  width: 100%;
+  touch-action: pan-y;
   height: 24px;
   border: 0;
   padding: 0;
@@ -1525,24 +1530,7 @@ button.toc-more:hover {
 .reader-foot .foot-range::-webkit-slider-runnable-track {
   height: 3px;
   border-radius: 3px;
-  background: linear-gradient(
-    to right,
-    color-mix(in srgb, var(--accent) 55%, transparent) 0%,
-    color-mix(in srgb, var(--accent) 55%, transparent) var(--foot-fill, 0%),
-    color-mix(in srgb, var(--line) 75%, transparent) var(--foot-fill, 0%),
-    color-mix(in srgb, var(--line) 75%, transparent) 100%
-  );
-}
-.reader-foot:hover .foot-range::-webkit-slider-runnable-track,
-.reader-foot:focus-within .foot-range::-webkit-slider-runnable-track,
-.reader-foot .foot-range:active::-webkit-slider-runnable-track {
-  background: linear-gradient(
-    to right,
-    var(--accent) 0%,
-    var(--accent) var(--foot-fill, 0%),
-    var(--line) var(--foot-fill, 0%),
-    var(--line) 100%
-  );
+  background: linear-gradient(to right, var(--accent) var(--foot-fill, 0%), var(--line) var(--foot-fill, 0%));
 }
 
 .reader-foot .foot-range::-webkit-slider-thumb {
@@ -1555,23 +1543,19 @@ button.toc-more:hover {
   box-shadow: 0 0 0 2px var(--bg);
   cursor: grab;
   opacity: 0;
-  transform: scale(0.5);
-  transition: opacity 0.14s ease, transform 0.14s ease;
+  transform: scale(0.8);
+  transition: transform 0.14s ease;
   /* track 现在有自己的高度了，滑块要自己往上提才能骑在线上
      （(3 - 11) / 2 = -4） */
   margin-top: -4px;
 }
-.reader-foot:hover .foot-range::-webkit-slider-thumb,
-.reader-foot:focus-within .foot-range::-webkit-slider-thumb,
-.reader-foot .foot-range:active::-webkit-slider-thumb {
+/* 静止时画全书进度，操作时按可跳转的章、节或页对齐滑块。 */
+.reader-foot .foot-range:is(:hover, :focus-visible, [data-preview="true"]):enabled::-webkit-slider-runnable-track {
+  background: linear-gradient(to right, var(--accent) var(--seek-fill), var(--line) var(--seek-fill));
+}
+.reader-foot .foot-range:is(:hover, :focus-visible, [data-preview="true"]):enabled::-webkit-slider-thumb {
   opacity: 1;
   transform: scale(1);
-}
-@media (hover: none) {
-  .reader-foot .foot-range::-webkit-slider-thumb {
-    opacity: 1;
-    transform: scale(1);
-  }
 }
 .reader-foot .foot-range:hover::-webkit-slider-thumb {
   transform: scale(1.15);
@@ -1593,48 +1577,22 @@ button.toc-more:hover {
  * ⚠️ 用 `--read-col`（像素）不能用 `--read-width`（em）：后者在这两个元素上
  * 会按它们自己的字号解析，算出来是个不相干的数。
  */
+.reader-actions { display: contents; }
+
 .reader-rail,
 .reader-tools {
   position: absolute;
   z-index: 5;
   display: flex;
   flex-direction: column;
-  /* 半透明 + 模糊：轨道压在正文上方，实心会切掉一条 */
-  backdrop-filter: blur(6px);
-  background: color-mix(in srgb, var(--panel) 78%, transparent);
-  border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
-  border-radius: 10px;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
-  overflow: hidden;
-  transition: background-color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
-}
-.reader-rail:hover,
-.reader-rail:focus-within,
-.reader-tools:hover,
-.reader-tools:focus-within {
-  background: color-mix(in srgb, var(--panel) 94%, transparent);
-  border-color: var(--line);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
+  gap: .18rem;
 }
 
 .reader-rail {
   top: 2rem;
-  left: max(1.1rem, calc(50% - var(--read-col, 1113px) / 2 - 4.6rem));
+  left: max(1.1rem, calc(50% - var(--read-col) / 2 - 4.6rem));
 }
 
-/*
- * **两条轨一份配方。** 原来 `.reader-rail button` 和 `.reader-tools button` 各写一份，
- * 盒模型 + `+ button` + hover + disabled **四条逐字节相同**，只有「开着」那一条
- * 各自长出了另一份（左轨认 `aria-current` → 字变棕，右轨认 `.on` → 整格填充）——
- * 同一个界面里挨着的两条竖轨，同一个意思两种画法，而这两份谁都不会替对方跟上。
- *
- * ⚠️ **「开着」只认 `aria-current` 这一份。** 纯视觉的 `.on` 在这两条轨上撤掉了：
- * 眼睛和读屏从此是**同一件事**，想漏都漏不掉。原来 `Reader.tsx` 的「搜索」「书签划线」
- * 两样都没有（点开浮层后键上一个像素都不变），而查看器同名两颗两样都有——
- * 那是分叉；`朗读` 那颗 `.on` 绑「在不在念」而 `aria-current` 绑「层开没开」——
- * 那是两个状态互相冒充。现在都不成立了。
- * `disabled` 也不再自己写一档（原来轨上 0.35、全局 0.45，同一个「点不了」两种灰）。
- */
 .reader-rail button,
 .reader-tools button {
   display: flex;
@@ -1644,38 +1602,27 @@ button.toc-more:hover {
   width: 3.4rem;
   padding: 0.4rem 0.2rem;
   border: 0;
-  border-radius: 0;
+  border-radius: 8px;
   background: none;
   color: var(--muted);
   font-size: 0.72rem;
   line-height: 1.1;
 }
 
-.reader-rail button + button,
-.reader-tools button + button { border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
-.reader-rail button:hover:not(:disabled),
-.reader-tools button:hover:not(:disabled),
-.reader-rail button:focus-visible,
-.reader-tools button:focus-visible {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+.reader-actions button:is(:hover:not(:disabled), :focus-visible) {
+  background: color-mix(in srgb, var(--accent) 11%, var(--panel));
   color: var(--fg);
 }
-.reader-rail button[aria-current="true"],
-.reader-tools button[aria-current="true"],
-.reader-rail button[aria-current="true"]:hover:not(:disabled),
-.reader-tools button[aria-current="true"]:hover:not(:disabled) {
+.reader-actions button[aria-current="true"],
+.reader-actions button[aria-current="true"]:hover {
   background: var(--accent);
   color: var(--on-accent);
 }
-
-/* 工具轨裁圆角，外描边会被裁成横线。把键盘焦点圈画进按钮。 */
-.reader-rail button:focus-visible,
-.reader-tools button:focus-visible {
+.reader-actions button:focus-visible {
   outline-color: var(--accent);
   outline-offset: -3px;
 }
-.reader-rail button[aria-current="true"]:focus-visible,
-.reader-tools button[aria-current="true"]:focus-visible {
+.reader-actions button[aria-current="true"]:focus-visible {
   outline-color: var(--on-accent);
 }
 
@@ -1685,41 +1632,140 @@ button.toc-more:hover {
    最要命的是「自动滚」的▷和「朗读」的耳机挨着，而看起来最像播放声音的那个不是声音。 */
 .reader-tools {
   /* 右下：贴着正文栏的右外沿，落在底部状态条上方 */
-  bottom: 3.4rem;
-  right: max(1.1rem, calc(50% - var(--read-col, 1113px) / 2 - 4.6rem));
+  bottom: 4rem;
+  right: max(1.1rem, calc(50% - var(--read-col) / 2 - 4.6rem));
+}
+@media (min-width: 901px) {
+  .reader:not(.immersive) :is(.reader-rail, .reader-tools):not(:hover, :focus-within)
+    button:not([aria-current="true"], :disabled) svg {
+    opacity: .82;
+  }
+  .reader:not(.immersive) .reader-actions button { padding-block: .34rem; }
+  .reader:not(.immersive) :is(.reader-rail button:first-child, .reader-more) { position: relative; }
+  .reader:not(.immersive) .reader-rail button:first-child { margin-bottom: .5rem; }
+  .reader:not(.immersive) .reader-more { margin-top: .5rem; }
+  .reader:not(.immersive) :is(.reader-rail button:first-child, .reader-more)::after {
+    content: "";
+    position: absolute;
+    inset-inline: .8rem;
+    border-top: 1px solid var(--line);
+    bottom: -.38rem;
+  }
+  .reader:not(.immersive) .reader-more::after { top: -.38rem; bottom: auto; }
 }
 
 /* 纯净阅读：同时收起左右轨和底栏，只留正文与右上角出口 */
 .reader.immersive {
   --rail-clear: 1.5rem;
 }
-.reader.immersive .reader-rail,
-.reader.immersive .reader-tools,
+.reader.immersive .reader-actions,
 .reader.immersive .reader-foot {
   display: none;
 }
-.immersive-exit {
+/* 保留相同的页脚留白，开关提示不改变分栏页数或滚动位置。 */
+.immersive-status {
+  order: 5;
+  position: relative;
+  flex: 0 0 1.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-inline: 6rem;
+  gap: .85rem;
+  font-size: .76rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: none;
+}
+.status-chapter {
+  max-width: 30em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.immersive-status time {
+  padding-left: .85rem;
+  border-left: 1px solid var(--line);
+  line-height: 1;
+}
+.immersive-status button {
   position: absolute;
-  top: 0.9rem;
-  right: 1.1rem;
+  right: .75rem;
+  height: 100%;
+  padding: 0 .6rem;
+  font: inherit;
+  color: inherit;
+  border: none;
+  background: transparent;
+}
+.immersive-status button:is(:hover, :focus-visible) {
+  color: var(--fg);
+  background: var(--line);
+  outline-offset: -2px;
+}
+.immersive-corner {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .14s ease;
+  position: absolute;
+  top: 0.4rem;
+  right: 0.75rem;
   z-index: 5;
+  display: flex;
+  gap: .25rem;
+}
+.immersive-corner[data-reveal="true"],
+.immersive-corner:has(button:focus-visible) {
+  opacity: 1;
+  pointer-events: auto;
+}
+/* 从右边缘移向工具时，退出按钮不能因悬停而扩展到工具原来的位置。 */
+.immersive-corner button {
+  display: flex;
+  align-items: center;
+  min-width: 2rem;
   min-height: 2rem;
-  padding: 0.25rem 0.65rem;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
-  background: color-mix(in srgb, var(--panel) 72%, transparent);
-  backdrop-filter: blur(6px);
+  justify-content: center;
+  padding: 0.3rem;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
   color: var(--muted);
   font-size: 0.78rem;
-  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
 }
-.immersive-exit:hover,
-.immersive-exit:focus-visible {
+.immersive-corner button:is(:hover, :focus-visible, [aria-expanded=true]) {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.immersive-corner button:focus-visible { outline-offset: -2px; }
+
+.reader.immersive .reader-actions[data-reveal="true"] {
+  display: flex;
+  position: absolute;
+  bottom: 1.75rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  width: max-content;
+  max-width: calc(100% - 1rem);
+  align-items: center;
+  gap: .4rem;
+  padding: .25rem;
   background: var(--panel);
-  border-color: var(--line);
-  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: .85rem;
+  box-shadow: 0 4px 18px rgb(0 0 0 / 12%);
 }
-.immersive-exit:focus-visible { outline-offset: -2px; }
+@media (min-width: 901px) {
+  .reader.immersive :is(.reader-rail, .reader-tools) {
+    position: static;
+    flex-direction: row;
+  }
+  .reader.immersive .reader-tools {
+    padding-left: .4rem;
+    border-left: 1px solid var(--line);
+  }
+}
 
 /* 这一轨的盒模型和四条状态归上面那份（`.reader-rail button, .reader-tools button`）——
    原来这里逐字节又抄了一遍，只有「开着」那条各写各的。别在这里加第三条。 */
@@ -1761,25 +1807,7 @@ button.toc-more:hover {
   background: var(--panel);
 }
 
-/* 设置浮层挨着左轨的「设置」那一格，别飘到屏幕中间去 */
-/*
- * 阅读设置浮层。**贴着正文栏的左上角**，不是贴窗口左上角——
- * 同目录那条（用户：「都该在书的显示界面内显示」）。
- * 原来是 `left: 5.2rem`，宽屏上它飘在正文左边几百像素的空桌子上。
- */
 .reader-panel {
-  /*
-   * **两个入口、两个锚点。** 「阅读设置」贴左轨的「设置」键（`left-top`），
-   * 「朗读」那层贴右轨的「朗读」键（`right-bottom`）——坐标由 `anchor.ts` 按调用方
-   * 给的方位算（`Reader.tsx` 的 `设置位` / `朗读位` 两行），这里的 `bottom` / `right`
-   * 只是没接上锚点时的兜底。
-   *
-   * 原来两处共用一个「都贴右下角」的约定，判据是「两个入口一个浮层，位置只能有一个」；
-   * 阅读设置搬进阅读器、成为独立的一层之后，这条就不成立了。
-   *
-   * `right` 算到正文栏外沿：右边那排键在栏外面（1600 宽时栏右沿 1357、
-   * 键在 1374–1430），所以**贴着栏边就不会盖住键**。
-   */
   position: absolute;
   bottom: 3.4rem;
   right: var(--pop-right);
@@ -1890,6 +1918,15 @@ button.toc-more:hover {
   .reader,
   .reader.immersive { --rail-clear: 1rem; }
 
+  .reader-actions {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-self: center;
+    justify-content: center;
+    gap: 0.4rem;
+    order: 2;
+  }
   .reader-rail,
   .reader-tools,
   .reader-panel {
@@ -1899,23 +1936,21 @@ button.toc-more:hover {
     max-width: 100%;
   }
   .reader-rail,
-  .reader-tools { flex-direction: row; }
-  .reader-rail button + button,
-  .reader-tools button + button { border-top: 0; border-left: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
-
-  /*
-   * ⚠️ **窄屏这套是竖向排的，两条轨会被上面的浮层挤扁。** 量出来（760×520）：
-   * 浮层全关时轨的键是 54×50，开排版浮层剩 54×26，开朗读那一层只剩 **54×23**
-   * ——低于 24×24 那条最小点击目标，走查当场报「点击目标偏小且挨得近」。
-   *
-   * 挤的是 flex 收缩，所以判据是**别让它们收缩**：够大就不用去谈间距豁免
-   * （同「书库文件夹」那批复选框窄屏直接给 24×24 那条）。
-   * 让出来的地方由正文那一栏出——它本来就自己滚。
-   */
-  .reader-rail,
-  .reader-tools { flex-shrink: 0; }
-  .reader-rail button,
-  .reader-tools button { min-height: 2.2rem; }
+  .reader-tools {
+    flex-flow: row wrap;
+    justify-content: center;
+    gap: .1rem;
+  }
+  .reader-tools {
+    border-left: 1px solid var(--line);
+    padding-left: 0.4rem;
+  }
+  .reader-actions button {
+    flex: none;
+    min-width: 2.75rem;
+    width: auto;
+    padding: 0.27rem 3px;
+  }
 
   /*
    * 浮层在流里就是一段面板了，别让它把正文顶出屏幕。
@@ -1935,6 +1970,12 @@ button.toc-more:hover {
    * 那是单独一轮设计，不是这里的一行 CSS。
    */
   .reader-panel { width: min(22rem, 100%); max-height: 60vh; overflow-y: auto; }
+
+  /* 翻页按正文可用高度分列。窄窗面板必须覆盖正文，不能挤掉行高或沿用侧轨坐标。 */
+  .reader-main:has(> .page-mode) > .reader-panel:not(.read-options, .tts-dock) {
+    position: absolute;
+    inset: auto auto 6rem 1rem !important;
+  }
 
   /*
    * ⚠️ **两个绝对定位的浮层也要跟着窄屏改，不然它们盖住的正是刚排到下面的那两条轨。**
@@ -1962,7 +2003,9 @@ button.toc-more:hover {
    * `top` 和 `left` 漏进来。第一版就是这样，量出来「没盖住」是
    * **过约束碰巧解对了**，不是规则起了作用——下一个人动一下基础规则就散。
    */
-  .reader .toc,
+  .reader .toc {
+    inset: 1rem auto 6rem 1rem;
+  }
   .reader .reader-pop {
     top: 2rem;
     bottom: auto;
@@ -1974,8 +2017,6 @@ button.toc-more:hover {
 
   .reader-body { order: 0; }
   .reader-panel { order: 1; }
-  .reader-rail { order: 2; }
-  .reader-tools { order: 3; }
   .tts-fallback { order: 4; }
   .reader-foot { order: 5; }
 }
@@ -1996,7 +2037,7 @@ button.toc-more:hover {
   border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
   border-radius: 8px;
   box-shadow: 0 2px 14px rgba(0, 0, 0, 0.05);
-  padding: 2.4rem clamp(1rem, 4vw, 3rem) 3rem;
+  padding: 2em calc(var(--paper-inset) - 1px) 3rem;
   /*
    * **纸至少要有一屏高。** 短章节在 2560×1440 上只占屏幕上面三分之一，
    * 剩下一大片空桌子——「桌上放着一张纸」这个模型当场就断了，看起来像
@@ -2055,6 +2096,34 @@ button.toc-more:hover {
   z-index: 6;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14), 0 2px 8px rgba(0, 0, 0, 0.06);
 }
+.reader-pop.reader-more-panel {
+  width: 10rem;
+  padding: .35rem;
+  bottom: 4rem;
+}
+.reader-more-panel button {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  width: 100%;
+  min-height: 2.25rem;
+  font-size: .85rem;
+  border: none;
+  background: transparent;
+  color: var(--fg);
+}
+.reader-more-panel button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+}
+.reader-more-extra {
+  border-top: 1px solid var(--line);
+  margin-top: .25rem;
+  padding-top: .25rem;
+}
+@media (max-width: 900px) {
+  .reader-pop.reader-more-panel { right: 1rem; bottom: 6.6rem; }
+}
+.immersive .reader-pop.reader-more-panel { right: max(1rem, 50% - 20rem); bottom: 5.8rem; }
 
 /* 书签与划线是个真的对话框（有遮罩、点外面关掉），**只把盒子挪到右下**，
    遮罩那套行为一个字不动——它是「点外面就关」的唯一实现 */
@@ -2086,7 +2155,7 @@ button.toc-more:hover {
  * 得出一个不相干的数（本文件为底栏那条记过同样的坑）。
  */
 .reader-body > .card {
-  max-width: min(var(--read-col, 1113px), 100%);
+  max-width: min(var(--read-col), 100%);
   margin-left: auto;
   margin-right: auto;
 }
@@ -2100,7 +2169,7 @@ button.toc-more:hover {
  * 看着像定位算错了，其实是两条规则在抢同一件事。
  */
 .reader .modal {
-  max-width: min(var(--read-col, 1113px), 100%);
+  max-width: min(var(--read-col), 100%);
 }
 
 
@@ -2130,7 +2199,7 @@ button.toc-more:hover {
    * 写 2rem 的话翻页模式下轨照样压在字上——1200 的窗口算出来只有 43.5px，
    * 而左轨要 72px。滚动模式修好了、翻页模式还坏着，是最难发现的一种「修好了」
    */
-  --page-gutter: max(var(--rail-clear), calc((100% - var(--read-width)) / 2));
+  --page-gutter: max(var(--rail-clear), calc((100% - var(--read-width)) / 2 + var(--paper-inset)));
 
   overflow: hidden;
   font-size: var(--read-size);
@@ -2167,6 +2236,17 @@ button.toc-more:hover {
    */
   background: var(--panel);
 }
+.reader.immersive .reader-main:has(> .reader-body:not(.viewer-body)) {
+  background: var(--panel);
+}
+.reader.immersive .reader-body:not(.page-mode) .reader-text {
+  border-color: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
+.reader.immersive .flow-mode .reader-text + .reader-text {
+  border-top-color: var(--line);
+}
 /*
  * **纸铺满之后，浮在正文上的那几张卡就没有底了。**
  *
@@ -2180,6 +2260,7 @@ button.toc-more:hover {
  * 其实当时没有任何断言管它；现在那份测试里补了一条专门量 fg vs bg 的，
  * 十张纸都在 4.5–15 之间。
  */
+.reader.immersive .reader-body:not(.viewer-body) > .card,
 .reader-body.page-mode > .card {
   background: var(--bg);
 }
@@ -2198,6 +2279,7 @@ button.toc-more:hover {
   .reader-foot .foot-range::-webkit-slider-thumb,
   .reader-rail,
   .reader-tools,
+  .immersive-corner,
   .immersive-exit,
   button,
   input,
@@ -2217,6 +2299,9 @@ button.toc-more:hover {
 }
 .page-mode .reader-block {
   display: contents;
+  /* display: contents 时没有块框，不能把零高度记作切回滚动后的占位高度。 */
+  content-visibility: visible;
+  contain-intrinsic-block-size: none;
 }
 
 .reader-text {
@@ -2239,6 +2324,7 @@ button.toc-more:hover {
    */
   font-weight: 400;
   line-height: var(--read-line);
+  line-break: strict;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -2273,19 +2359,45 @@ button.toc-more:hover {
 
 .reader-text p {
   margin: 0 0 var(--read-para);
+  text-wrap: pretty;
   text-indent: var(--read-indent);
 }
 
 /* 书内搜索面板 */
 /* 书内搜索：位置和别的右轨浮层共用 `.reader-pop`，这里只剩它自己的那点差别。
    原来是 `top: 3.2rem; right: 1rem`——右上角、还贴着窗口边而不是正文栏 */
-.find-panel {
+.reader .find-panel {
+  inset: auto var(--pop-right) 3.4rem auto;
+  width: min(23rem, calc(100% - 2rem));
   display: flex;
   flex-direction: column;
   padding: 0;
   overflow: hidden;
   max-height: min(60vh, 30rem);
 }
+.reader .find-compact {
+  width: fit-content;
+  max-width: calc(100% - 2rem);
+  padding: .32rem .45rem;
+}
+@media (max-width: 900px) {
+  .reader .find-panel { right: 1rem; bottom: 6rem; max-height: 54vh; }
+}
+.find-nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .35rem;
+}
+.find-compact .find-nav:focus { outline: none; }
+.find-count {
+  font-size: .8rem;
+  font-variant-numeric: tabular-nums;
+  padding: 0 .25rem;
+}
+.find-nav .find-return, .find-nav .find-expand { color: var(--accent); }
+.find-status > span { flex: 1; overflow-wrap: anywhere; }
+.find-status:has(> span:only-child:empty) { display: none; }
 .find-head {
   flex: 0 0 auto;
   padding: 0.6rem 0.75rem 0.5rem;
@@ -2335,11 +2447,24 @@ button.toc-more:hover {
 .find-hit-card:last-child {
   margin-bottom: 0;
 }
+.find-hit-card[aria-current="true"] {
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+  border-left-color: var(--accent);
+}
+.find-hit-snippet mark, ::highlight(reader-match) {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  color: inherit;
+}
+.find-hit-snippet mark { font-weight: 650; }
 .find-hit-card:hover {
   border-left-color: var(--accent);
   background: var(--panel);
 }
 .find-hit-chap {
+  display: flex;
+  justify-content: space-between;
+  gap: .75rem;
+  overflow-wrap: anywhere;
   font-size: 0.75rem;
   margin-bottom: 0.15rem;
 }
@@ -2352,18 +2477,28 @@ button.toc-more:hover {
   font-weight: 600;
   letter-spacing: 0.05em;
   text-indent: 0;
-  margin: 0 0 1.35em;
-  padding-bottom: 0.7em;
+  margin: 0 0 1.25em;
+  line-height: 1.45;
+  text-wrap: balance;
   text-align: center;
   position: relative;
 }
 .reader-text h2::after {
   content: '';
   display: block;
-  width: 3.2rem;
-  height: 1px;
-  background: color-mix(in srgb, var(--line) 90%, transparent);
+  width: 2.2em;
+  height: 2px;
+  background: color-mix(in srgb, var(--accent) 48%, transparent);
   margin: 0.65em auto 0;
+}
+
+@media (max-height: 650px) {
+  .reader-body:not(.page-mode) .reader-text { padding-top: 1.25rem; }
+  .reader-text h2 {
+    margin-bottom: 0.9em;
+    padding-bottom: 0;
+  }
+  .reader-text h2::after { margin-top: 0.4em; }
 }
 
 /*
@@ -2380,9 +2515,9 @@ button.toc-more:hover {
  */
 .reader-foot {
   flex: none;
-  border-top: 1px solid color-mix(in srgb, var(--line) 45%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--line) 30%, transparent);
   background: var(--bg);
-  padding: 0.2rem max(var(--rail-clear), calc(50% - var(--read-col, 1113px) / 2));
+  padding: 0.2rem max(var(--rail-clear), calc(50% - var(--read-col) / 2));
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 0.8rem;
@@ -2394,7 +2529,66 @@ button.toc-more:hover {
    浏览器默认的滑块，轨道仍是系统灰。上面 `.foot-range` 是整条自己画的 */
 
 
+.foot-progress {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.foot-info, .foot-chapter {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: .65rem;
+}
+.foot-info {
+  height: 1.55rem;
+  font-size: .8rem;
+  font-variant-numeric: tabular-nums;
+}
+.foot-chapter {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  color: var(--fg);
+  background: transparent;
+  font-size: inherit;
+  white-space: nowrap;
+}
+.foot-chapter :is(.foot-title, .foot-preview) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.foot-info .foot-at { flex-shrink: 0; }
+/* 有足够空间才横排，给章名、进度条和页码各自保留点击区。 */
+@container (min-width: 31rem) {
+  .foot-progress {
+    display: flex;
+    align-items: center;
+    gap: .65rem;
+  }
+  .foot-info { display: contents; }
+  .foot-info .foot-chapter { flex: 0 1 auto; max-width: 36%; height: 2rem; }
+  .reader-foot .foot-range { order: 1; flex: 1; min-width: 5rem; width: auto; height: 2rem; }
+  .foot-info :is(.foot-at, .pager-n, .foot-pct) { order: 2; white-space: nowrap; }
+}
+.reader-foot .foot-pct { min-width: 3.2em; text-align: right; }
+.foot-chapter strong, .reader-foot .foot-pct {
+  color: var(--accent);
+  font-weight: 600;
+}
+button.foot-chapter:hover { color: var(--accent); background: transparent; }
+.foot-chapter:has(.foot-preview) { color: var(--accent); }
+.reader-foot .foot-range:disabled { cursor: default; }
+.reader-foot .foot-return {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
 .reader-position {
+  container-type: inline-size;
+  position: relative;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -2413,16 +2607,18 @@ button.toc-more:hover {
   font-size: 0.78rem;
   white-space: nowrap;
 }
-.reader-foot > button,
-.reader-foot .foot-return {
+.reader-foot > button {
   background: transparent;
   border-color: transparent;
   color: var(--muted);
 }
-:is(.reader-foot > button, .reader-foot .foot-return):is(:hover:not(:disabled), :focus-visible) {
-  border-color: transparent;
-  background: color-mix(in srgb, var(--fg) 7%, transparent);
+.reader-foot > button:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
   color: var(--fg);
+}
+:is(.reader-foot > button, .reader-foot .foot-return):is(:hover:not(:disabled), :focus-visible) {
+  background: var(--accent);
+  color: var(--on-accent);
 }
 .reader-foot :is(.foot-return, .foot-resume) {
   flex: none;
@@ -2464,10 +2660,12 @@ button.toc-more:hover {
   justify-content: flex-end;
   align-items: stretch;
   padding: 0;
-  background: rgb(0 0 0 / 24%);
+  background: transparent;
+  backdrop-filter: none;
 }
 .modal.notes-drawer {
-  width: min(31rem, 100%);
+  width: min(clamp(24rem, 45vw, 28rem), 100%);
+  box-shadow: -6px 0 24px rgb(0 0 0 / 10%);
   height: 100%;
   max-height: 100%;
   border-radius: 0;
@@ -2479,6 +2677,54 @@ button.toc-more:hover {
   overflow: hidden;
   padding: 0;
 }
+.notes-drawer .notes-head, .notes-drawer .notes-body, .notes-drawer .notes-foot {
+  padding: .65rem .9rem;
+}
+.notes-local-filter {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  font-size: .8rem;
+  white-space: nowrap;
+}
+.notes-local-filter select {
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.notes-drawer select { font-size: .82rem; }
+.notes-drawer button.note-quote {
+  display: block;
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border: 0;
+  border-left: 3px solid var(--quote-bar);
+}
+.notes-drawer button.note-quote:hover {
+  background: color-mix(in srgb, var(--accent) 9%, var(--panel));
+}
+.notes-drawer .note-item { gap: .5rem; padding: .7rem .35rem; }
+.notes-drawer .note-item[aria-current] {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  box-shadow: inset 2px 0 var(--accent);
+}
+.note-item mark {
+  background: color-mix(in srgb, var(--accent) 25%, transparent);
+  color: inherit;
+}
+.notes-drawer .note-item .note-result-actions {
+  flex-direction: column;
+  align-items: stretch;
+}
+.notes-drawer .note-result-actions button:first-child { color: var(--accent); }
+.notes-drawer .notes-color-filter {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.notes-drawer .notes-color-filter > * { flex: none; }
 .modal.library-notes {
   width: min(56rem, 100%);
   height: min(46rem, 100%);
@@ -2797,6 +3043,17 @@ button.toc-more:hover {
   overflow-wrap: anywhere;
 }
 .library-result:hover:not(:disabled) { background: var(--panel); border-color: var(--line); }
+.library-result[aria-current=true] {
+  background: color-mix(in srgb, var(--accent) 7%, var(--panel));
+  box-shadow: inset 3px 0 var(--accent);
+}
+.library-result mark {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: var(--fg);
+  font-weight: 650;
+  border-radius: 3px;
+}
+.library-search-foot > span { margin-right: auto; font-size: 0.8rem; }
 .library-result-heading {
   display: flex;
   align-items: baseline;
@@ -2805,6 +3062,7 @@ button.toc-more:hover {
   font-size: 0.96rem;
 }
 .library-result-heading .book-rating { flex: none; }
+.library-result-heading:has(.library-result-meta) { justify-content: flex-start; flex-wrap: wrap; row-gap: 0; }
 .library-result-meta {
   display: block;
   margin-top: 0.25rem;
@@ -2910,7 +3168,7 @@ button.toc-more:hover {
    * 会按它自己的字号解析，算出来是个不相干的数——两条工具轨那儿栽过同一次。
    */
   width: 100%;
-  max-width: var(--read-col, 1113px);
+  max-width: var(--read-col);
   margin: 0 auto;
   min-height: 100%;
   display: flex;
@@ -3003,25 +3261,130 @@ button.toc-more:hover {
   color: var(--on-accent);
 }
 
-/*
- * 排版那几项：**两列**。
- *
- * 它们原来是六行「标签 值 [−][＋]」，一行一个、长得一模一样——
- * 六行里只有「字号」和「行距」是天天动的，「顶部留白」大概一辈子调一次，
- * 而版面上它们完全等重。两列排下来高度砍掉一半，节奏也断开了
- * （同一行的两项是一对：字号↔行距、缩进↔段距）。
- *
- * 「每行」不进这个网格：它后面挂着一句「约 1484px」，是唯一双高的一项，
- * 塞进格子会把那一整行撑高。它自己占满一行，反而读得出「这一项不一样」。
- */
-.step-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: .15rem .5rem;
+/* 调排版时保持正文可用高度不变，避免翻页重新分列。 */
+.reader-main > .reader-panel.read-options {
+  position: absolute;
+  inset: auto 0 3.5rem;
+  margin-inline: auto;
+  width: min(52rem, 100% - 11rem);
+  max-height: min(52vh, 23rem);
+  overflow: hidden;
+  padding: 0 .9rem .75rem;
+  gap: .65rem;
+  border-radius: 14px;
 }
-.step-grid > .row { min-width: 0; }
-/* 两列之后每格只有约 130px，加减键要收紧一点才放得下标签 */
-.step-grid button { padding: .12em .4em; }
+@media (max-width: 900px) {
+  .reader-main > .reader-panel.read-options {
+    width: calc(100% - 2rem);
+    bottom: 6rem;
+  }
+}
+.reader-main > .reader-panel.read-options:has([data-top="true"]) {
+  top: .85rem;
+  bottom: auto;
+}
+.read-options-head, .read-sections, .adjust-label, .adjust-track {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+}
+.read-options-head {
+  padding-block: .45rem;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+  white-space: nowrap;
+}
+.read-options-head .pop-title { margin: 0 .6rem 0 0; }
+.read-options-head button, .read-preset {
+  font-size: .81rem;
+  color: var(--muted);
+}
+.read-options-head button { padding: .3rem .55rem; min-height: 2rem; }
+.read-sections button { border-color: transparent; background: transparent; }
+.read-sections button[aria-pressed="true"], .read-sections button:hover {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+}
+.read-sections button[aria-pressed="true"] { font-weight: 600; }
+.read-preset { margin-left: auto; display: flex; align-items: center; gap: 1rem; }
+.read-options-head .dock-toggle { margin-left: auto; }
+.read-preset + .dock-toggle { margin-left: .4rem; }
+.read-options-body {
+  display: grid;
+  gap: .75rem;
+  overflow-y: auto;
+  padding: .15rem;
+}
+.read-adjustments, .read-behavior {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+}
+.read-behavior { grid-template-rows: auto auto; gap: .6rem 2rem; }
+.immersive-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .45rem 1rem;
+  border-top: 1px solid var(--line);
+  padding-top: .6rem;
+  font-size: .82rem;
+}
+.immersive-options-title, .immersive-options label {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+.immersive-options-title { width: 100%; }
+.immersive-options-title span { font-size: .76rem; }
+.immersive-options label { cursor: pointer; min-height: 2rem; }
+.immersive-options input { margin: 0; width: 1rem; height: 1rem; accent-color: var(--accent); }
+.immersive-options select { font-size: inherit; }
+.adjust-label {
+  justify-content: space-between;
+  margin-bottom: .35rem;
+  font-size: .84rem;
+}
+.adjust-label span { color: var(--accent); font-variant-numeric: tabular-nums; }
+.adjust-track button {
+  padding: 0;
+  width: 1.9rem;
+  height: 1.9rem;
+  flex: none;
+  font-size: 1rem;
+  border-radius: 50%;
+}
+.adjust-track input {
+  flex: 1;
+  min-width: 0;
+  height: 1.9rem;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+  appearance: none;
+  border: 0;
+  background: linear-gradient(var(--accent), var(--accent)) left center no-repeat;
+}
+.adjust-track input::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--fg) 19%, transparent);
+}
+.adjust-track input::-webkit-slider-thumb {
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.adjust-track input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
 
 
 /*
@@ -3044,6 +3407,64 @@ button.toc-more:hover {
  * 它取代的是一个「开始/停止」双态大按钮——那个按钮之外，念起来之后
  * 界面上再没有第二个可以按的东西，也说不出念到哪儿了。
  */
+.reader-main > .reader-panel.tts-dock {
+  position: absolute;
+  inset: auto var(--pop-right) 3.5rem auto;
+  width: min(24.5rem, calc(100% - 2rem));
+  max-height: min(31rem, calc(100% - 5rem));
+  overflow: hidden;
+  gap: 0;
+  padding: 0;
+  font-size: .83rem;
+  box-shadow: 0 6px 25px rgb(0 0 0 / 12%);
+}
+@media (max-width: 900px) {
+  .reader-main > .reader-panel.tts-dock {
+    inset: auto 1rem 6rem auto;
+    max-height: calc(100% - 8rem);
+  }
+}
+.reader-main > .reader-panel.tts-dock[data-lift="true"] { top: 1rem; bottom: auto; }
+.tts-dock .voice { padding: .6rem .75rem; }
+.tts-dock .voice[data-compact="true"] { padding: .4rem .6rem; }
+.tts-dock .voice-keys { gap: .4rem; }
+.tts-dock .voice-keys select { font-size: .8rem; height: 1.9rem; padding-inline: .25rem; }
+.tts-dock .voice-keys .mini { font-size: .78rem; }
+.tts-dock .voice-keys .primary { font-size: .85rem; }
+.tts-dock .voice-row label { display: inline-flex; align-items: center; gap: .3rem; }
+.tts-dock .voice-row input[type=checkbox] { width: 1rem; height: 1rem; margin: 0; }
+.tts-dock .pop-title { margin: 0 .4rem 0 0; }
+.tts-dock .voice-keys button { white-space: nowrap; min-height: 1.9rem; }
+.tts-dock .voice-say { align-items: center; }
+.tts-dock .voice-text { flex: 1; }
+.tts-dock p { margin: 0; font-size: .78rem; }
+.voice-options {
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: .55rem;
+  padding: .65rem .75rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.voice-row, .voice-custom, .voice-rate {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+}
+.voice-rate label, .voice-row select { flex: 1; min-width: 0; }
+.voice-rate > button { width: 1.8rem; height: 1.8rem; }
+.voice-row select { width: 0; font-size: .83rem; }
+.voice-row button { flex-shrink: 0; }
+.voice-row summary { cursor: pointer; color: var(--muted); }
+.voice-row:has(details[open]) { flex-wrap: wrap; }
+.voice-row details:not([open]) label { display: none; }
+.voice-row details[open], .voice-row details[open] label { width: 100%; }
+.voice-custom input { width: 4.4rem; }
+.voice-options .tts-timer { gap: .4rem; }
+.voice-options .tts-timer button { padding: .2rem .45rem; flex: auto; }
+
 .voice {
   display: flex;
   flex-direction: column;
@@ -3212,8 +3633,7 @@ button.toc-more:hover {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.note-pick-bar,
-.note-pick-colors {
+.note-pick-bar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -3226,7 +3646,47 @@ button.toc-more:hover {
 .note-pick-label {
   font-size: 0.8rem;
 }
-.note-say {
+.note-pop.card {
+  padding: .5rem .65rem;
+  gap: .5rem;
+  border-radius: .65rem;
+  max-height: min(23rem, 58vh);
+  overscroll-behavior: contain;
+}
+.note-pop:has(textarea), .note-pop:has(.note-say) { width: 23rem; }
+.note-pop .note-editor-wrap { margin: 0; }
+.note-pop .note-editor { min-height: 4.5rem; }
+.note-pop .note-editor-actions, .note-pop .note-keys {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.note-pop :is(.note-editor-actions, .note-keys) > .muted {
+  font-size: .74rem;
+  margin-right: auto;
+}
+.note-pop .note-keys button.danger {
+  margin-left: auto;
+  color: var(--danger-ink);
+  background: transparent;
+  border-color: transparent;
+}
+.note-pop .note-keys button.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+.note-pop .note-card-head > span { overflow-wrap: anywhere; }
+.note-pop .note-pick-bar .hl-dot { width: 1.4rem; height: 1.4rem; }
+.note-pop .note-pick-bar { gap: .55rem; }
+.note-pop .note-pick-bar .quick-mark { color: var(--accent); font-weight: 600; }
+.note-pop .note-say:hover { background: var(--bg); }
+.note-pop .note-say {
+  display: block;
+  text-align: left;
+  padding: .2rem .3rem;
+  border: 0;
+  background: transparent;
+  max-height: 25vh;
+  overflow: auto;
+  cursor: text;
   margin: 0;
   font-family: var(--say-font);
   font-size: max(0.9rem, calc(var(--read-size, 1rem) * 0.8));
@@ -3519,7 +3979,7 @@ button.toc-more:hover {
 .cond-range input { flex: 1; min-width: 0; }
 /* 字号/行距那几档的 −/＋。两行之间原来只剩 2px，而这两颗只有 32px 高——
    按下一档的「＋」容易点到上一档的「−」。纵向让开 0.3rem */
-.stepper { margin: 0.3rem 0; }
+
 /* 批量归入那一块不许被压扁：上面那个名单占满了剩下的高度（`.cat-hit-list` 的
    `flex: 1`），不给这一条的话「把这 N 本都放进…」会跟着缩 */
 .cat-batch {
@@ -3899,3 +4359,38 @@ button.toc-more:hover {
  */
 .viewer-stage.框选中 .textLayer { pointer-events: none; user-select: none; }
 .viewer-stage.框选中 .pdf-page { cursor: crosshair; }
+
+/* 控制栏在进度条上方独占一行，收起后正文恢复原高。 */
+.scroll-dock {
+  flex: none;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  font-size: .82rem;
+  font-variant-numeric: tabular-nums;
+}
+.scroll-controls, .scroll-timer.voice-options {
+  width: min(100%, 32rem);
+  margin-inline: auto;
+  padding: .35rem .6rem;
+}
+.scroll-controls {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  white-space: nowrap;
+}
+.scroll-controls button { min-height: 1.85rem; font-size: inherit; }
+.scroll-controls input { cursor: pointer; }
+.scroll-controls span { min-width: 6.2em; text-align: center; }
+.scroll-timer.voice-options {
+  border-top: 0;
+  max-height: 30vh;
+  grid-template-columns: auto 1fr;
+}
+.scroll-timer .voice-row:first-child .muted { display: none; }
+.scroll-timer .voice-row:last-child { grid-column: 1 / -1; }
+@media (max-width: 900px) {
+  .scroll-dock { order: 3; }
+}
+.reader-main:has(.scroll-dock) .viewer-stage:has(.epub-container) { height: 100%; }
+.reader-main:has(.scroll-dock) .epub-container { max-height: 100%; }
