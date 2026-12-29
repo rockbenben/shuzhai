@@ -2,6 +2,9 @@
   "platforms": [
     "windows-x64"
   ],
+  "installerLanguage": {
+    "electron": "zh_CN"
+  },
   "deviations": [
     {
       "rule": "platforms",
